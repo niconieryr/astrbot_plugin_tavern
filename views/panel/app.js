@@ -388,6 +388,13 @@ function showTrace(){
   }
   const group=el("div","","columns report-grid"),right=el("div","","facts");
   right.append(el("h3","本次处理"),el("p","第 "+r.step+" 步 · "+r.transport+(r.tools.length?" · "+r.tools.join("、"):"")));
+  if(r.summary_chars!=null){
+    const state=r.summary_mode==="关闭"?"关闭":r.summary_chars?r.summary_chars+" 字":"未生成";
+    for(const [label,value] of [["本轮小总结",state],["会话快照",r.storage]]){
+      const row=el("div","","row");
+      row.append(el("span",label),el("strong",value));right.append(row);
+    }
+  }
   for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"原生回复回放",active:"话题命中",memories:"临时记忆",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
     const row=el("div","","row");
     row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);

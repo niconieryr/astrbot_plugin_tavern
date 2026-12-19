@@ -4,7 +4,8 @@ import json
 import unittest
 
 from astrbot.api import FunctionTool, ToolSet
-from astrbot.api.provider import LLMResponse
+from astrbot.api.provider import LLMResponse, ProviderRequest
+from astrbot.core.utils.image_input import prepare_request_images
 from astrbot_plugin_tavern.bridge import Bridge, NAME
 from astrbot_plugin_tavern.clean import visible
 from astrbot_plugin_tavern.preset import (
@@ -192,6 +193,49 @@ class Fake:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_request_parts_rebuilt_after_hook(self):
+        b = Bridge()
+        p = Fake()
+        a, c = turn("A", p, force_reply=True, summaries="必填"), turn("B", p)
+        for t in (a, c):
+            t.request = ProviderRequest(prompt="原样", extra_user_content_parts=t.parts)
+            self.assertTrue(b.start(t))
+            await prepare_request_images(t.request, None, max_size=512, prepared={})
+            self.assertIsNot(t.parts, t.request.extra_user_content_parts)
+
+        def prepare(parts):
+            return b.prepare(
+                p,
+                dict(
+                    contexts=[user("原样")],
+                    conversation_id="cid",
+                    extra_user_content_parts=parts,
+                ),
+            )
+
+        self.assertIsNone(prepare(a.parts)[0])
+        self.assertIsNone(prepare([])[0])
+        matched, request = prepare(a.request.extra_user_content_parts)
+        self.assertIs(matched, a)
+        self.assertIs(a.parts, a.request.extra_user_content_parts)
+        self.assertIn("init_world", dumps(request["contexts"]))
+        self.assertIn("sync", dumps(request["contexts"]))
+        self.assertEqual(request["tool_choice"], "required")
+        self.assertIn(
+            "summary", request["func_tool"].get_tool(NAME).parameters["required"]
+        )
+        self.assertIs(prepare(c.request.extra_user_content_parts)[0], c)
+        previous = a.parts
+        await prepare_request_images(a.request, None, max_size=512, prepared={})
+        self.assertIsNone(prepare(previous)[0])
+        self.assertIs(prepare(a.current_parts())[0], a)
+        c.request.extra_user_content_parts = a.current_parts()
+        self.assertIsNone(prepare(a.parts)[0])
+        b.finish(a)
+        b.finish(c)
+        self.assertIsNone(prepare(a.parts)[0])
+        b.close()
+
     async def test_isolation(self):
         b = Bridge()
         p = Fake()

@@ -262,6 +262,12 @@ class Turn:
     suppress_replay: bool = False
     cleared: bool = False
     original: list = field(default_factory=list)
+    request: object | None = field(default=None, repr=False)
+
+    def current_parts(self):
+        if self.request is not None:
+            return self.request.extra_user_content_parts
+        return self.parts
 
 
 class Preset:

@@ -174,6 +174,10 @@ class ProtocolTests(unittest.TestCase):
         b.preset.project(t, [user("约定")], True)
         r = output({"game_content": "记得", "summary": "约定时间"})
         b.complete(t, r)
+        self.assertEqual(b.traces[0]["tools"], [NAME])
+        self.assertEqual(b.traces[0]["summary_chars"], 4)
+        self.assertEqual(b.traces[0]["storage"], "待写入")
+        self.assertNotIn("约定时间", dumps(list(b.traces)))
         h = [user("约定"), answer("记得"), user("几点")]
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
@@ -198,7 +202,7 @@ class ProtocolTests(unittest.TestCase):
 
         t = turn(force_reply=True, summaries="关闭")
         t.provider = Provider()
-        b.active[id(t.parts)] = t
+        b.active[id(t)] = t
         kwargs = dict(
             contexts=[user("hi")],
             extra_user_content_parts=t.parts,

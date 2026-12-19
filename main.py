@@ -131,6 +131,7 @@ class Tavern(Star):
             req.extra_user_content_parts,
             cid,
             provider,
+            request=req,
         )
         original = getattr(req.conversation, "history", None)
         if isinstance(original, str) and original:
@@ -158,6 +159,9 @@ class Tavern(Star):
         turn = event.get_extra(TURN)
         if turn:
             event.set_extra(TURN, None)
+            last = turn.steps[-1] if turn.steps else {}
+            if last.get("storage") == "待写入":
+                last["storage"] = "未写入"
             if (
                 turn.pending
                 and turn.config.get("ledger", True)
@@ -170,7 +174,9 @@ class Tavern(Star):
                             await asyncio.to_thread(
                                 self.ledger.save, turn.scope, *turn.pending
                             )
+                            last["storage"] = "已写入"
                 except Exception as exc:
+                    last["storage"] = "写入失败"
                     logger.warning("酒馆摘要写入失败 (%s)", type(exc).__name__)
             self.bridge.finish(turn)
             s = turn.stats
@@ -178,10 +184,13 @@ class Tavern(Star):
                 info = f"最近请求 {turn.mode} · 原文 {s['recent']} 轮 · 归档 {s['archived']} 轮 · 注入 {s['active']} 条"
                 if s["media"]:
                     info += " · 原生媒体"
+                if "summary_chars" in last:
+                    info += f" · {last['transport']} · 小总结 {last['summary_chars']} 字 · 快照{last['storage']}"
                 if llm_response is None or llm_response.role == "err":
                     info += " · 未正常完成"
             else:
                 info = "最近请求未进入 Gemini 酒馆组装。"
+                logger.warning("安安酒馆未匹配到本轮 Gemini 请求，未生成酒馆记录")
             self.record(session(event), info)
 
     async def terminate(self):

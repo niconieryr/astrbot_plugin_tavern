@@ -96,26 +96,33 @@ class Bridge:
     def start(self, turn):
         if not self.bind(turn.provider):
             return False
-        self.active[id(turn.parts)] = turn
+        self.active[id(turn)] = turn
         return True
 
     def finish(self, turn):
-        self.active.pop(id(turn.parts), None)
+        self.active.pop(id(turn), None)
 
     def prepare(self, provider, kwargs):
-        # The runner passes the request's own list on each tool step. Identity
-        # isolates simultaneous requests even for identical prompts and cids.
+        # AstrBot rebuilds the list after OnLLMRequest even for text-only
+        # messages. Compare against the live request, never a cid alone.
         parts = kwargs.get("extra_user_content_parts")
-        turn = self.active.get(id(parts))
         if (
-            turn is None
-            or turn.parts is not parts
-            or turn.provider is not provider
-            or kwargs.get("conversation_id") != turn.cid
+            parts is None
             or kwargs.get("prompt") is not None
             or not kwargs.get("contexts")
         ):
             return None, kwargs
+        matches = [
+            t
+            for t in self.active.values()
+            if t.provider is provider
+            and t.cid == kwargs.get("conversation_id")
+            and t.current_parts() is parts
+        ]
+        if len(matches) != 1:
+            return None, kwargs
+        turn = matches[0]
+        turn.parts = parts
         try:
             messages = [dump_message(m) for m in kwargs["contexts"]]
             turn.model = (
@@ -206,7 +213,18 @@ class Bridge:
             self.preset.remember(turn, body, summary or short, chapter, signature)
         else:
             transport = "工具调用"
-        record(turn, reply, transport, list(reply.tools_call_name))
+        record(turn, reply, transport, list(names))
+        if not reply.tools_call_name:
+            step = turn.steps[-1]
+            step["summary_chars"] = len((summary or short)[:200])
+            step["summary_mode"] = turn.config.get("summaries", "可选")
+            step["storage"] = (
+                "未开启"
+                if not turn.config.get("ledger", True)
+                else "待写入"
+                if turn.pending
+                else "未写入"
+            )
         self.traces.appendleft(turn.steps[-1])
         if body != reply.completion_text:
             reply.completion_text = body
