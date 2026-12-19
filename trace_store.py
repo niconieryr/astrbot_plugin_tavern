@@ -7,38 +7,13 @@ import threading
 import zlib
 from pathlib import Path
 
+from .input_view import describe, input_steps
+
 
 def encode(value):
     return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
     ).encode()
-
-
-def question(body):
-    for m in reversed(body.get("contents") or body.get("contexts") or []):
-        if not isinstance(m, dict) or m.get("role") not in ("user", "tool"):
-            continue
-        parts = m.get("parts") or m.get("content") or []
-        for p in reversed(parts if isinstance(parts, list) else [parts]):
-            if isinstance(p, dict):
-                f = p.get("functionResponse") or p.get("function_response")
-                if f:
-                    if f.get("name") != "soliumbra_reply":
-                        continue
-                    p = (f.get("response") or {}).get("content")
-                else:
-                    p = p.get("text")
-            if isinstance(p, str) and p.lstrip().startswith("{"):
-                try:
-                    obj = json.loads(p)
-                except (ValueError, RecursionError):
-                    continue
-                if isinstance(obj.get("user_input"), str):
-                    sender = obj.get("sender") or {}
-                    return obj["user_input"], str(
-                        sender.get("name") or ""
-                    ) if isinstance(sender, dict) else ""
-    return "", ""
 
 
 class TraceStore:
@@ -78,11 +53,17 @@ class TraceStore:
         meta = encode(step)
         with self.lock, self.db:
             if initial:
-                q, sender = question(data["request"])
+                view = describe(data["request"])
                 self.db.execute(
                     """INSERT OR IGNORE INTO conversations
                 (turn_id,at,scope,question,sender,steps,tools) VALUES(?,?,?,?,?,0,0)""",
-                    (uid, step["at"], step["scope"], q, sender),
+                    (
+                        uid,
+                        step["at"],
+                        step["scope"],
+                        view.get("question", ""),
+                        view.get("sender", ""),
+                    ),
                 )
                 cur = self.db.execute(
                     "INSERT OR IGNORE INTO requests VALUES(?,?,?,?,?)",
@@ -144,11 +125,21 @@ class TraceStore:
                     (before or 2**63 - 1, limit + 1),
                 ).fetchall()
             result = [dict(row) for row in rows[:limit]]
-            return dict(
-                turns=result,
-                more=len(rows) > limit,
-                revision=max([since] + [r["revision"] for r in result]),
-            )
+        # Derive the display from stored snapshots so old conversations benefit too.
+        for row in result:
+            row["followups"] = []
+            for index, step in enumerate(input_steps(self.steps(row["latest"]))):
+                data = self.get(step["detail_id"])
+                view = describe(data["request"])
+                if index == 0:
+                    row.update(view)
+                elif view.get("steer"):
+                    row["followups"].append(dict(view, at=step["at"]))
+        return dict(
+            turns=result,
+            more=len(rows) > limit,
+            revision=max([since] + [r["revision"] for r in result]),
+        )
 
     def get(self, key):
         with self.lock:

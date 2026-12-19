@@ -456,12 +456,34 @@ scroller.onscroll=()=>{$("#jump").hidden=nearBottom();};
 function dateText(at){
   return new Date(at*1000).toLocaleDateString("zh-CN",{month:"long",day:"numeric",year:"numeric"});
 }
+function inputContent(host,row){
+  for(const quote of row.quotes||[]){
+    const card=el("blockquote","","quoted-message");
+    card.append(el("b",quote.name?"引用 · "+quote.name:"引用消息"),el("div",quote.text));
+    host.append(card);
+  }
+  if(row.question){
+    const body=el("div","","user-copy");
+    const bot="@夏目安安";
+    if(row.question.startsWith(bot)){
+      body.append(el("span",bot,"bot-mention"),row.question.slice(bot.length));
+    }else body.textContent=row.question;
+    host.append(body);
+  }
+  if(row.media)host.append(el("span",row.media+" 个媒体片段 · 内容已隐藏","msg-meta"));
+  if(!row.question&&!row.media&&!row.quotes?.length)host.append(el("span","未提取到文字","msg-meta"));
+}
 function bubble(turn,running){
   const block=el("div","","chat-pair");
-  const stamp=turn.at?clockText(turn.at):"刚刚";
-  const user=el("div","","chat-message from-user");
-  user.append(el("span",[turn.sender||"用户",stamp,turn.scope].join(" · "),"who"),
-    el("div",turn.question||"〔媒体或未提取的输入〕","bubble"));
+  for(const row of [turn,...(turn.followups||[])]){
+    const stamp=row.at?clockText(row.at):"刚刚";
+    const user=el("div","","chat-message from-user");
+    const who=row.steer?"补充发言 · 发言人未确认":row.sender||"用户";
+    const content=el("div","","bubble user-card");
+    inputContent(content,row);
+    user.append(el("span",[who,stamp,turn.scope].join(" · "),"who"),content);
+    block.append(user);
+  }
   const bot=el("div","","chat-message from-bot");
   const info=el("span","夏目安安","who");
   const button=el("button","","bubble bot-card");
@@ -474,7 +496,7 @@ function bubble(turn,running){
     button.disabled=true;
   }
   bot.append(info,button);
-  block.append(user,bot);
+  block.append(bot);
   return block;
 }
 function drawChat(disabled,prepend){
@@ -540,8 +562,7 @@ async function readDetail(key){
     const turn=groupTurns(d.requests)[0];
     if(!turn||turn.id!==uid)throw new Error("请求与对话不匹配");
     detailId=key;
-    detailState.questions=new Map(d.timeline.filter(t=>Object.hasOwn(t,"question")).map(t=>[t.step,{
-      preview:t.question,meta:t.sender,fields:[] }]));
+    detailState.questions=new Map(d.timeline.filter(t=>Object.hasOwn(t,"question")).map(t=>[t.step,t]));
     $("#turnTitle").textContent="本轮请求 · "+turn.steps.length+" 次";
     renderDetail(d,turn,detailState);
     showTrace(turn);
@@ -585,18 +606,29 @@ function segments(body){
     }
     function payload(v){
       if(v.user_input!==undefined){
-        const sender=v.sender||{};
+        const notes=Array.isArray(v.notices)?v.notices:[];
+        const steer=notes.some(s=>String(s).startsWith("This is a steer for the current turn"));
+        const sender=steer?{name:"补充发言 · 发言人未确认"}:v.sender||{};
         const who=[sender.name,sender.id,sender.chat,v.group,v.time].filter(Boolean);
-        const input=asText(v.user_input).replace(/\[Image (\d+)( in quoted message)?: original path [^\]\r\n]+\]/g,
+        let input=asText(v.user_input).replace(/\[Image (\d+)( in quoted message)?: original path [^\]\r\n]+\]/g,
           (_,n,quoted)=>"〔"+(quoted?"引用图片":"图片")+" "+n+"〕");
+        const quotes=Array.isArray(v.quoted_messages)?[...v.quoted_messages]:[];
+        const embedded=steer&&input.match(/\n\n<Quoted Message>\s*\(([^()\n]+)\): (.*?)\n<\/Quoted Message>\s*$/s);
+        if(embedded){
+          quotes.push({name:embedded[1],text:embedded[2]});
+          input=input.slice(0,embedded.index);
+        }
+        const hasExtras=Array.isArray(parts)&&parts.some(p=>p?.inlineData||p?.inline_data||p?.fileData||p?.file_data||p?.text?.startsWith?.("@"));
+        if(quotes.length||hasExtras)input=input.replace(/^<attachment>(?:\n(?=@)|$)/,"");
         field("",input,"用户消息");
+        if(!input&&(quotes.length||hasExtras))card.fields.pop();
         card.title=num+"用户消息";
         card.meta=who.join(" · ");
         card.preview=input;
         latest=card;
-        for(const q of v.quoted_messages||[])field("引用"+(q.name?" · "+q.name:""),q.text??q);
+        for(const q of quotes)field("引用"+(q.name?" · "+q.name:""),q.text??q);
         for(const h of v.tool_history||[])field("历史工具摘录 · "+h.tool,h.excerpt);
-        if(v.notices?.length)field("附加提醒",v.notices.join("\n"));
+        if(notes.length)field("附加提醒",notes.join("\n"));
       }
       for(const [key,value] of Object.entries(v)){
         if(["context","user_input","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
@@ -744,8 +776,9 @@ function rowBrowser(host,rows,mode){
 function questionBox(row,label){
   const box=el("div","","question");
   box.append(el("strong",label));
-  if(row?.meta)box.append(el("span",row.meta,"msg-meta"));
-  box.append(el("pre",row?.preview||"未提取到文字，请查看本次输入。"));
+  const who=row?.steer?"发言人未确认":row?.sender;
+  if(who)box.append(el("span",who,"msg-meta"));
+  inputContent(box,row||{});
   return box;
 }
 function renderDetail(d,turn,state){

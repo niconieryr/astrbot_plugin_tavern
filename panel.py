@@ -8,6 +8,7 @@ from astrbot.api.web import error_response, json_response, request
 
 from .clean import visible
 from .inspection import clean
+from .input_view import describe
 from .context_policy import LIMITS
 from .bridge import reply_tool
 from .metrics import metrics
@@ -238,8 +239,9 @@ class Panel:
                 "turn_id": t.turn_id,
                 "scope": t.scope[:8],
                 "step": len(t.steps) + 1,
-                "question": clean(t.user),
+                "question": clean(t.user) if t.user != "<attachment>" else "",
                 "sender": clean(t.sender.get("name", "")),
+                **describe((t.capture or {}).get("body") or {}),
             }
             for t in list(bridge.active.values())
             if t.config.get("inspect_body") and not t.cleared and (t.user or t.capture)

@@ -6,7 +6,8 @@ import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
-from .trace_store import TraceStore, encode, question
+from .trace_store import TraceStore, encode
+from .input_view import describe, input_steps
 
 _CURRENT = ContextVar("tavern_request", default=None)
 HIDDEN = "〔已隐藏〕"
@@ -244,7 +245,7 @@ class Inspector:
     def detail(self, key):
         steps = self.store.steps(key)
         timeline = []
-        previous = None
+        starts = {s["step"] for s in input_steps(steps)}
         selected = None
         for step in steps:
             data = self.get(step["detail_id"])
@@ -253,13 +254,8 @@ class Inspector:
             info = {k: step[k] for k in ("step", "at", "transport")} | {
                 "output": data["output"]
             }
-            stats = step.get("stats", {})
-            point = sum(
-                stats.get(k, 0) for k in ("recent", "archived", "budget_dropped")
-            )
-            if not timeline or point != previous:
-                info["question"], info["sender"] = question(data["request"])
-            previous = point
+            if step["step"] in starts:
+                info.update(describe(data["request"]) or {"question": "", "sender": ""})
             timeline.append(info)
             if step["detail_id"] == key:
                 selected = data
