@@ -8,45 +8,71 @@
 <script defer src="./app.js"></script>
 </head>
 <body>
-<main>
-<header>
+<div class="shell">
+<aside>
   <div class="brand">
-    <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><rect width="48" height="48" rx="14" fill="currentColor"/><g fill="none" stroke="#fff6df" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 21v-9l8 5q4-2 9 0l7-5v12q0 11-12 11T10 21m24 1c11-3 10 10-2 9M10 38h26M17 23v1m10-1v1m-8 4 3 2 3-2"/></g></svg>
-    <h1>安安酒馆</h1>
+    <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
+      <rect width="40" height="40" rx="12" fill="currentColor"/>
+      <path d="M8 20V9l8 5q4-1 8 0l8-5v11q2 11-12 11T8 20" fill="#fff6f2" stroke="#fff6f2" stroke-width="2" stroke-linejoin="round"/>
+      <g fill="none" stroke="#783548" stroke-width="1.8" stroke-linecap="round"><path d="M14 21v1m12-1v1m-9 3q1.5 2.5 3 0 1.5 2.5 3 0"/></g>
+      <path d="m20 4 1.5 3L25 8.5 21.5 10 20 13l-1.5-3L15 8.5 18.5 7Z" fill="#fff5b8"/>
+    </svg>
+    <strong>安安<span>酒馆</span></strong>
+    <button id="menu" aria-controls="drawer" aria-expanded="false" data-icon="menu">菜单</button>
   </div>
-  <div class="actions"><span id="status" role="status">读取中…</span><button id="reload" title="重新载入服务器配置" aria-label="重新载入" data-icon="refresh"></button><button class="primary" id="save" data-icon="save" disabled>保存更改</button></div>
-</header>
-<div id="notice" role="alert" hidden></div>
-<div id="loader">正在读取酒馆配置…</div>
-<div id="ready" hidden>
-<nav aria-label="酒馆设置">
-  <button data-tab="guides" data-icon="book" aria-current="page">引导方案</button>
-  <button data-tab="topics" data-icon="layers">话题注入</button>
-  <button data-tab="sessions" data-icon="tune">会话设置</button>
-  <button data-tab="preview" data-icon="play">组装预览</button>
-  <button data-tab="inspector" data-icon="chart">上下文透视</button>
-</nav>
+  <div id="drawer">
+    <nav aria-label="酒馆功能">
+      <div class="caption">编排</div>
+      <button data-tab="guides" data-icon="book" aria-current="page">引导方案</button>
+      <button data-tab="topics" data-icon="layers">话题注入</button>
+      <button data-tab="sessions" data-icon="chat">会话设置</button>
+      <button data-tab="engine" data-icon="tune">上下文与回复</button>
+      <div class="caption">调试</div>
+      <button data-tab="preview" data-icon="play">组装预览</button>
+      <button data-tab="inspector" data-icon="chart">上下文透视</button>
+    </nav>
+    <div class="sidebar-bottom">
+      <button id="live" title="查看已保存的上下文与回复设置">
+        <span class="label">已保存配置</span>
+        <strong id="liveMode">正在读取…</strong><span id="liveTool"></span><span id="liveSummary"></span>
+      </button>
+      <div class="appearance" role="group" aria-label="当前页面外观">
+        <button data-look="auto" data-icon="monitor" title="跟随 AstrBot" aria-label="跟随 AstrBot" aria-pressed="true"></button>
+        <button data-look="light" data-icon="sun" title="浅色" aria-label="浅色" aria-pressed="false"></button>
+        <button data-look="dark" data-icon="moon" title="深色" aria-label="深色" aria-pressed="false"></button>
+      </div>
+    </div>
+  </div>
+</aside>
+<main>
+  <header>
+    <h1 id="title" tabindex="-1">引导方案</h1>
+    <div class="actions"><span id="status" role="status">读取中…</span><button id="reload" title="重新载入服务器配置" aria-label="重新载入" data-icon="refresh"></button><button class="primary" id="save" data-icon="save" disabled>保存更改</button></div>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <div id="loader">正在读取酒馆配置…</div>
+  <div id="ready" hidden>
 <section id="guides">
-  <div class="row heading"><h2>引导对话</h2><label class="inline">全局方案<select id="mode" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></label></div>
+  <div class="row heading"><h2>编辑方案</h2><label class="inline">全局方案<select id="mode" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></label></div>
   <div class="cards">
-    <button data-guide="A" class="card morning" aria-pressed="true"><span class="letter">A</span><strong>友人引导</strong><span class="caption">像朋友一样，聊聊日常</span><span class="badge" hidden>全局</span></button>
-    <button data-guide="B" class="card evening" aria-pressed="false"><span class="letter">B</span><strong>猫神引导</strong><span class="caption">小猫之神的俏皮提醒</span><span class="badge" hidden>全局</span></button>
+    <button data-guide="A" class="card morning" aria-pressed="true"><span class="guide-label"><span>A</span>友人引导</span><span class="badge" hidden>全局</span></button>
+    <button data-guide="B" class="card evening" aria-pressed="false"><span class="guide-label"><span>B</span>猫神引导</span><span class="badge" hidden>全局</span></button>
   </div>
-  <div class="columns">
+  <div class="columns editors">
     <article>
-      <div class="bar"><h3 data-icon="pen">编辑引导词</h3><button id="reset" class="link" data-icon="undo">恢复默认</button></div>
+      <div class="bar"><h3 data-icon="pen"><span id="editing">引导词</span></h3><button id="reset" class="link" data-icon="undo">恢复默认</button></div>
       <textarea id="script" aria-label="引导词" spellcheck="false" maxlength="32000"></textarea>
       <div class="foot"><span id="marker"></span><span id="count"></span></div>
     </article>
     <article>
       <div class="bar"><h3 data-icon="chat">对话预览</h3><button class="link" id="goPreview">查看组装 →</button></div>
       <div id="chat" tabindex="0" aria-label="引导对话预览"></div>
-      <div class="foot">只用于引导模型，聊天记录不会出现这些对白。</div>
+      <div class="foot">选择卡片只切换编辑对象。切换全局方案后需保存。</div>
     </article>
   </div>
 </section>
 <section id="topics" hidden>
-  <div class="row heading"><h2>话题注入</h2><button id="addTopic" data-icon="plus">添加条目</button></div>
+  <div class="row heading"><h2>关键词条目</h2><button id="addTopic" data-icon="plus">添加条目</button></div>
   <article class="padded">
     <div class="row"><label for="scan">关键词回看轮数</label><input id="scan" data-key="scan" type="number" min="1" max="12"></div>
     <p>含本轮发言。多个关键词用逗号分隔，匹配任意一个即生效。填 * 表示常驻。</p>
@@ -63,15 +89,22 @@
   </div>
 </section>
 <section id="sessions" hidden>
-  <div class="row heading"><h2>会话方案</h2><button id="addRoute" data-icon="plus">指定会话</button></div>
+  <div class="row heading"><h2>群聊与私聊</h2><button id="addRoute" data-icon="plus">指定会话</button></div>
   <article class="padded">
     <div class="row"><label for="mode2">全局方案</label><select id="mode2" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></div>
     <p>优先使用管理员命令指定的方案，其次使用下方规则，最后跟随全局。发送 <code>/酒馆 跟随</code> 可取消命令指定。</p>
     <div id="routes-list"></div>
     <details class="raw"><summary>批量编辑原文</summary><p>每行一条，例如 群:123=A 或 私:456=关闭。</p><textarea data-key="routes" id="routes" aria-label="会话原文"></textarea></details>
   </article>
-  <h2 class="heading">上下文与回复</h2><div class="columns controls">
-  <article class="padded">
+  <article class="padded commands"><h3 data-icon="tune">管理员命令</h3>
+  <div class="row"><code>/酒馆 状态</code><span>查看当前方案和最近一轮统计</span></div>
+  <div class="row"><code>/酒馆 A</code><span>使用友人引导，换成 B 可切换至猫神引导</span></div>
+  <div class="row"><code>/酒馆 关闭</code><span>关闭当前聊天的酒馆引导</span></div>
+  <div class="row"><code>/酒馆 跟随</code><span>恢复后台配置</span></div></article>
+</section>
+<section id="engine" hidden>
+  <div class="columns controls">
+  <article class="padded"><h2 data-icon="layers">历史与记忆</h2>
     <div class="row"><label for="archive">历史归档</label><select data-key="archive" id="archive"><option>关闭</option><option>短</option><option>标准</option><option>高</option><option>超高</option></select></div>
     <p id="archiveHelp"></p>
     <div class="row divided"><label for="ledger">持久化摘要与话题快照</label><input type="checkbox" role="switch" id="ledger" data-key="ledger"></div>
@@ -83,7 +116,7 @@
     <label class="block" for="director">当轮指令</label>
     <textarea id="director" data-key="director" placeholder="独立放在同步区，不进入历史快照。"></textarea>
   </article>
-  <article class="padded">
+  <article class="padded"><h2 data-icon="chat">回复工具</h2>
     <div class="row"><label for="structured">结构化回复</label><input id="structured" type="checkbox" role="switch" data-key="structured"></div>
     <p>关闭后用纯文本答复。原生媒体解析仍走媒体插件的回复流程。</p>
     <div id="toolOptions">
@@ -99,7 +132,7 @@
   </article></div>
 </section>
 <section id="preview" hidden>
-  <div class="row heading"><h2>组装预览</h2><button id="run" class="primary" data-icon="play">运行预览</button></div>
+  <div class="row heading"><h2>草稿测试</h2><button id="run" class="primary" data-icon="play">运行预览</button></div>
   <div class="columns preview-grid">
     <article class="padded">
       <h3>模拟群聊</h3><p>用当前草稿组装，不读取聊天记录，不调用模型。</p>
@@ -114,15 +147,16 @@
   </div>
 </section>
 <section id="inspector" hidden>
-  <div class="row heading"><h2>上下文透视</h2><button id="refreshTraces" data-icon="refresh">刷新记录</button></div>
+  <div class="row heading"><h2>最近调用</h2><div class="actions"><label class="inline" title="每 10 秒更新一次">自动刷新<input id="watch" type="checkbox" role="switch" aria-label="每十秒自动刷新"></label><button id="refreshTraces" data-icon="refresh">刷新</button></div></div>
   <article class="padded">
-    <div class="row trace-top"><label for="request">模型请求</label><select id="request" aria-label="选择模型请求"></select></div>
+    <div class="row trace-top request-row"><label for="request">模型请求</label><select id="request" aria-label="选择模型请求"></select></div>
     <p>最近 40 次已完成的模型调用。按会话短码区分，重载后清空。这里只显示统计和工具名称，不保留消息正文与工具参数。</p>
     <div id="report" aria-live="polite"></div>
   </article>
 </section>
 </div>
 </main>
+</div>
 <div id="toast" hidden role="status"></div>
 <dialog aria-labelledby="prompt"><h3 id="prompt"></h3><p id="hint"></p><div class="actions"><button id="cancel">取消</button><button class="primary" id="accept">确定</button></div></dialog>
 </body>

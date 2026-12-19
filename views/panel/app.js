@@ -3,6 +3,10 @@ const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const icons = {
+  menu:"M3 6h18M3 12h18M3 18h18",
+  monitor:"M3 4h18v13H3zM12 17v4M7 21h10",
+  sun:"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0",
+  moon:"M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
   chart:"M3 3v18h18M8 16v-4m5 4V6m5 10V9",
   save:"M5 4h12l3 3v13H4V4h1Zm3 0v6h8V4M8 20v-6h8v6",
   refresh:"M20 11a8 8 0 1 0-2 6m2-13v7h-7",
@@ -64,6 +68,9 @@ function status(){
   $("#save").disabled=busy||!changed;
   $("#reload").disabled=busy;
   $("#ready").inert=busy;
+  $("nav").inert=busy||!server;
+  $("#live").disabled=busy||!server;
+  $("#save").title=changed?"保存所有页面的更改 (Ctrl + S)":"没有未保存的更改";
   $("#status").textContent=busy?"同步中…":changed?"未保存":server?"已同步":"未连接";
   $("#status").classList.toggle("dirty",!!changed);
 }
@@ -113,6 +120,7 @@ function chat(){
 }
 function editGuide(name){
   guide=name;
+  $("#editing").textContent=guide+" · 引导词";
   all(".card").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.guide===guide)));
   $("#script").value=draft[guideKey()];
   $("#script").scrollTop=0;
@@ -130,6 +138,41 @@ $("#reset").onclick=async()=>{
   }
 };
 all(".card").forEach(b=>b.onclick=()=>editGuide(b.dataset.guide));
+const compact=matchMedia("(max-width: 768px)");
+function menu(open){
+  $("aside").classList.toggle("open",open);
+  $("#menu").setAttribute("aria-expanded",String(open));
+  if(open)$("nav [aria-current]").focus();
+}
+$("#menu").onclick=()=>menu($("#menu").getAttribute("aria-expanded")!=="true");
+compact.addEventListener("change",()=>menu(false));
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&$("aside").classList.contains("open")){
+    menu(false);
+    $("#menu").focus();
+  }
+});
+document.addEventListener("pointerdown",e=>{
+  if(!e.target.closest("aside")&&compact.matches)menu(false);
+});
+document.addEventListener("focusin",e=>{
+  if(!e.target.closest("aside")&&compact.matches)menu(false);
+});
+const looks=all("button[data-look]");
+looks.forEach(b=>b.onclick=()=>{
+  document.body.dataset.look=b.dataset.look;
+  looks.forEach(n=>n.setAttribute("aria-pressed",String(n===b)));
+});
+$("#live").onclick=()=>tab("engine");
+let watching;
+function updateWatch(){
+  clearInterval(watching);
+  if(!$("#inspector").hidden&&$("#watch").checked&&!document.hidden){
+    watching=setInterval(()=>{if(!$("#refreshTraces").disabled)loadTraces();},10000);
+  }
+}
+$("#watch").onchange=updateWatch;
+document.addEventListener("visibilitychange",updateWatch);
 function tab(id){
   all("[data-tab]").forEach(b=>{
     if(b.dataset.tab===id)b.setAttribute("aria-current","page");
@@ -137,6 +180,11 @@ function tab(id){
   });
   if(id==="inspector")loadTraces();
   all("section").forEach(s=>s.hidden=s.id!==id);
+  $("#title").textContent=$("nav [aria-current]").textContent;
+  menu(false);
+  $("#ready").scrollTop=0;
+  $("#title").focus({preventScroll:true});
+  updateWatch();
 }
 all("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 $("#goPreview").onclick=()=>{tab("preview");simulate();};
@@ -312,7 +360,7 @@ function chart(values){
   node.append(band);
   entries.forEach(([label,count],i)=>{
     const part=el("div"),row=el("div","","slice");
-    const color=["#d87445","#9481ce","#57a497","#d7a744","#6d9dcc","#cf788b","#88a859","#96776c","#868796"][i%9];
+    const color=["#da608b","#9381db","#4ea693","#d69c50","#6d9dcc","#dd7769","#88a859","#96776c","#868796"][i%9];
     const percent=(100*count/total).toFixed(1)+"%";
     part.style.background=color;
     part.style.width=percent;
@@ -353,8 +401,13 @@ async function loadTraces(){
   try{
     const data=await bridge.apiGet("traces");
     if(id!==traceId)return;
+    const prior=select.selectedIndex>0?traces[select.selectedIndex]:null;
     traces=data.requests;select.replaceChildren();
-    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleString("zh-CN",{hour12:false})+" · "+r.scope+" · "+r.mode+" · "+r.transport,i)));
+    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleTimeString("zh-CN",{hour12:false})+" · "+r.mode+" · "+r.transport+" · "+r.scope,i)));
+    if(prior){
+      const index=traces.findIndex(r=>r.at===prior.at&&r.scope===prior.scope&&r.step===prior.step&&r.transport===prior.transport);
+      if(index>=0)select.selectedIndex=index;
+    }
     select.disabled=!traces.length;
     if(!traces.length)select.add(new Option("暂无请求",""));
     showTrace();
@@ -367,6 +420,10 @@ $("#refreshTraces").onclick=loadTraces;
 function render(snapshot,initial){
   server=snapshot;
   draft={...snapshot.values};
+  $("#liveMode").textContent="全局 · "+draft.mode;
+  $("#liveTool").textContent=draft.structured?(draft.force_reply?"强制调用":"自动选择"):"纯文本";
+  $("#liveSummary").textContent=draft.structured?"小总结 · "+draft.summaries:"";
+  $("#live").classList.toggle("off",draft.mode==="关闭");
   all("[data-key]").forEach(node=>{
     const value=draft[node.dataset.key];
     if(node.type==="checkbox")node.checked=value;
