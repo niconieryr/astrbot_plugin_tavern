@@ -430,13 +430,14 @@ function chart(values){
   });
   return node;
 }
-let traces=[],traceId=0,detailId=null,detailTimer;
+let turns=[],traceId=0,detailId=null,detailTimer;
 function closeDetail(){
   clearTimeout(detailTimer);
   detailId=null;
+  detailState=null;
   $("#detailView").hidden=true;
   $("#detailView").replaceChildren();
-  $("#openDetail").textContent="查看请求与本轮过程";
+  $("#openDetail").textContent="查看对话过程";
   detailVersion=null;
 }
 function parsePart(v){
@@ -535,8 +536,7 @@ function segments(body){
 }
 function outputRows(step,full){
   const o=step.output, rows=[];
-  const prefix=full?"第 "+step.step+" 步 · ":"";
-  const add=(title,...fields)=>rows.push({title:prefix+title,fields});
+  const add=(title,...fields)=>rows.push({title,fields});
   if(!o){add("详情不可用",["","该步未记录、已过期或被清除。"]);return rows;}
   if(o.text&&(!full||o.text!==o.visible))add("模型返回文本",["",o.text]);
   let index=0;
@@ -554,7 +554,10 @@ function outputRows(step,full){
       const hits=parsePart(call.result)?.results;
       if(Array.isArray(hits))label+=" · "+hits.length+" 条记忆";
     }
-    add("调用 "+(++index)+" · "+call.name,["调用参数",asText(call.args)],[label+(source?" · "+source:""),value]);
+    add("工具 "+(++index)+" · "+call.name,["调用参数",asText(call.args)],[label+(source?" · "+source:""),value]);
+    const row=rows.at(-1);
+    row.preview=[call.args?.query??call.args?.keyword??asText(call.args),label,source||"未确认"].join(" · ");
+    row.tool=true;
   }
   if(o.visible||o.summary||o.chapter){
     const fields=[];
@@ -562,86 +565,191 @@ function outputRows(step,full){
     if(o.summary)fields.push(["本轮小总结",o.summary]);
     if(o.chapter)fields.push(["阶段总结",o.chapter]);
     add(step.transport==="工具调用"?"中间文本":"最终回复",...fields);
+    rows.at(-1).open=true;
   }
   return rows;
 }
-function renderDetail(d,r,state){
-  const host=$("#detailView");
-  const tabs=el("div","","inspect-tabs"),list=el("div"),search=el("input");
-  const source={gemini:"Gemini 请求体",projected:"发送前组装副本（未捕获网络请求）",limited:"请求体超限"}[d.source];
-  const timeline=d.timeline||[{...r,output:d.output}];
-  const count=timeline.reduce((n,s)=>n+(s.output?.calls||[]).filter(c=>!c.reply).length,0);
-  const path=el("div","","step-path");
-  for(const s of timeline){
-    const button=el("button","第 "+s.step+" 步 · "+s.transport);
-    button.disabled=!s.output||s.step===r.step;
-    button.setAttribute("aria-current",s.step===r.step?"step":"false");
-    button.onclick=()=>{
-      const i=traces.findIndex(t=>t.turn_id===r.turn_id&&t.step===s.step);
-      if(i<0)return;
-      $("#request").selectedIndex=i;showTrace();$("#openDetail").click();
-    };
-    path.append(button);
+const clockText=at=>new Date(at*1000).toLocaleTimeString("zh-CN",{hour12:false});
+const amount=n=>Number.isFinite(n)?n.toLocaleString():"—";
+function groupTurns(requests){
+  const groups=new Map();
+  for(const r of requests){
+    const id=r.turn_id||r.detail_id||"single-"+groups.size;
+    if(!groups.has(id))groups.set(id,{id,steps:[]});
+    groups.get(id).steps.push(r);
   }
-  host.replaceChildren(el("div",d.model+" · 第 "+r.step+" 步 · "+source,"info"),path,
-    el("p","点击步骤切换请求。已隐藏媒体数据、签名和常见凭据。"),tabs,list);
-  const views=[["请求消息",()=>segments(d.request)],["本轮过程 · "+count+" 次工具",()=>timeline.flatMap(s=>outputRows(s,true))],
-    ["模型输出",()=>outputRows({...r,output:d.output},false)],["JSON",()=>[{title:"所选请求与本轮输出",fields:[["",asText(d)]]}]]];
-  const buttons=views.map(([name],i)=>{
-    const button=el("button",name);
-    button.onclick=()=>{state.mode=i;state.query=search.value="";draw();};
-    tabs.append(button);return button;
+  return [...groups.values()].map(group=>{
+    const steps=group.steps.sort((a,b)=>a.step-b.step);
+    const last=steps.at(-1);
+    const tools=steps.flatMap(s=>s.tools.filter(name=>name!=="soliumbra_reply"));
+    return {...group,last,tools,partial:steps.length!==last.step};
   });
-  search.type="search";search.placeholder="搜索标题或内容";search.setAttribute("aria-label","搜索详情");
-  search.value=state.query;
-  const expand=el("button","全部展开","link");
-  expand.onclick=()=>{
-    const items=[...list.querySelectorAll("details")],open=items.some(n=>!n.open);
-    items.forEach(n=>n.open=open);expand.textContent=open?"全部折叠":"全部展开";
-  };
-  tabs.append(search,expand);
-  function draw(){
-    const mode=state.mode;
-    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===mode)));
-    const query=state.query.trim().toLowerCase();
-    const view=views[mode];
-    view.rows??=view[1]();
-    const rows=view.rows.filter(row=>!query||[row.title,row.meta,...row.fields.flat()].join(" ").toLowerCase().includes(query));
-    list.replaceChildren();
-    const open=mode!==0||!!query;
-    expand.textContent=open?"全部折叠":"全部展开";
-    if(mode===1&&timeline[0]?.step>1)list.append(el("p","更早的步骤已超出保留范围。"));
-    for(const row of rows){
-      const box=el("details"),heading=el("summary",row.title);
-      box.open=open||!!row.open;
-      if(row.meta)heading.append(el("span",row.meta,"msg-meta"));
-      if(row.preview)heading.append(el("span",row.preview.slice(0,110),"msg-preview"));
-      box.append(heading);
-      for(const [label,value] of row.fields){
-        const group=el("div","",label.startsWith("引用")?"part quote":"part");
-        if(label)group.append(el("div",label,"part-label"));
-        group.append(el("pre",value,mode===3?"json":""));
-        box.append(group);
-      }
-      list.append(box);
+}
+function currentTurn(){return turns[$("#request").selectedIndex];}
+function optionTitle(turn){
+  const {steps,last,tools,partial}=turn;
+  return [clockText(steps[0].at),steps.length+" 次请求",tools.length+" 次工具",
+    partial?"部分记录":last.transport==="工具调用"?"工具调用":"已回复",last.mode,last.scope].join(" · ");
+}
+function stepTitle(step){
+  if(step.transport!=="工具调用")return "生成回复";
+  const names=step.tools.filter(n=>n!=="soliumbra_reply");
+  const titles={web_search_deepseek:"网页搜索",recall_long_term_memory:"查询长期记忆",get_group_message_history:"查询群聊历史",bili_search:"搜索 B 站",bili_play:"点播",bili_understand:"理解视频",bili_subtitle:"提取字幕",bili_info:"查看视频信息"};
+  const kinds=[...new Set(names.map(n=>Object.hasOwn(titles,n)?titles[n]:n))];
+  return (kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
+}
+function drawRows(list,rows,query,mode="flow"){
+  const matches=rows.filter(row=>!query||[row.title,row.meta,row.preview,...row.fields.flat()].join(" ").toLowerCase().includes(query));
+  list.replaceChildren();
+  for(const row of matches){
+    const box=el("details"),heading=el("summary",row.title);
+    box.open=!!query||!!row.open||mode==="json"||mode==="output";
+    if(row.tool)box.classList.add("tool-card");
+    if(row.meta)heading.append(el("span",row.meta,"msg-meta"));
+    if(row.preview)heading.append(el("span",row.preview.slice(0,160),"msg-preview"));
+    box.append(heading);
+    for(const [label,value] of row.fields){
+      const group=el("div","",label.startsWith("引用")?"part quote":"part");
+      if(label)group.append(el("div",label,"part-label"));
+      group.append(el("pre",value,mode==="json"?"json":""));
+      box.append(group);
     }
-    if(!rows.length)list.append(el("p",query?"没有匹配的内容。":"没有可显示的内容。"));
+    list.append(box);
   }
-  search.oninput=()=>{state.query=search.value;draw();};draw();
+  if(!matches.length)list.append(el("p",query?"没有匹配的内容。":"没有可显示的内容。"));
+}
+function rowBrowser(host,rows,mode){
+  const controls=el("div","","inspect-tabs"),list=el("div"),search=el("input"),expand=el("button","全部展开");
+  search.type="search";search.placeholder="搜索这次请求";search.setAttribute("aria-label","搜索这次请求");
+  function draw(){
+    drawRows(list,rows,search.value.trim().toLowerCase(),mode);
+    expand.textContent=list.querySelector("details:not([open])")?"全部展开":"全部折叠";
+  }
+  expand.onclick=()=>{
+    const open=!!list.querySelector("details:not([open])");
+    list.querySelectorAll("details").forEach(n=>n.open=open);
+    expand.textContent=open?"全部折叠":"全部展开";
+  };
+  search.oninput=draw;
+  controls.append(search,expand);host.append(controls,list);draw();
+}
+function inputPoint(step){
+  const s=step.stats;
+  return (s.recent||0)+(s.archived||0)+(s.budget_dropped||0);
+}
+function questionBox(row,label){
+  const box=el("div","","question");
+  box.append(el("strong",label));
+  if(row?.meta)box.append(el("span",row.meta,"msg-meta"));
+  box.append(el("pre",row?.preview||"未提取到文字，请查看本次输入。"));
+  return box;
+}
+function renderDetail(d,turn,state){
+  const host=$("#detailView");
+  const timeline=new Map(d.timeline.map(s=>[s.step,s]));
+  const source={gemini:"Gemini 实际请求",projected:"发送前组装副本",limited:"请求体超限"}[d.source];
+  const [start]=state.questions.keys();
+  const first=questionBox(state.questions.get(start),start===1?"用户发言":"最早可查看的输入");
+  const controls=el("div","","inspect-tabs"),search=el("input"),expand=el("button","展开所有工具");
+  search.type="search";search.placeholder="搜索本轮工具、返回和回复";search.setAttribute("aria-label",search.placeholder);
+  search.value=state.query;
+  controls.append(search,expand);
+  host.replaceChildren(first,controls);
+  const cards=[];
+  for(const step of turn.steps){
+    const s=timeline.get(step.step);
+    const node=el("div","","flow-step"),heading=el("div","","flow-head");
+    if(step.step!==start&&state.questions.has(step.step)){
+      const row=state.questions.get(step.step);
+      const steer=row?.fields.some(([k,v])=>k==="附加提醒"&&v.includes("This is a steer for the current turn"));
+      node.append(questionBox(row,steer?"用户补充发言":"本次输入有变化"));
+    }
+    const title=el("strong",stepTitle(step));
+    heading.append(el("span",String(step.step),"step-num"),title,el("span",clockText(step.at),"step-time"));
+    node.append(heading);
+    const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
+    node.append(meta);
+    const actions=el("div","","inspect-tabs step-actions"),extra=el("div","","step-data"),list=el("div","","step-results");
+    const rows=outputRows(s||step,true);
+    cards.push({list,rows,node});
+    node.append(actions,extra,list);
+    if(s?.output&&step.available){
+      for(const [key,label] of [["input","查看输入"],["output","查看输出"],["json","JSON"]]){
+        const button=el("button",label);
+        button.setAttribute("aria-label","第 "+step.step+" 次请求 · "+label);
+        const selected=state.step===step.step&&state.mode===key;
+        button.setAttribute("aria-pressed",String(selected));
+        button.onclick=()=>{
+          state.mode=selected?"":key;
+          state.step=selected?null:step.step;
+          const target=state.step?step:turn.steps.find(r=>r.available);
+          if(!target)return;
+          if(target.detail_id===detailId&&detailVersion){
+            renderDetail(d,turn,state);
+          }else{
+            detailId=target.detail_id;
+            detailVersion=null;
+            readDetail(target,turn);
+          }
+        };
+        actions.append(button);
+      }
+      if(state.step===step.step){
+        const mode=state.mode;
+        extra.append(el("div","第 "+step.step+" 次请求 · "+({input:source,output:"模型输出与工具返回",json:"过滤后的输入与输出"})[mode],"info"));
+        const rows=mode==="input"?segments(d.request):mode==="output"?outputRows(s,false):
+          [{title:"请求与输出 JSON",fields:[["",asText({source:d.source,model:d.model,request:d.request,output:d.output})]]}];
+        rowBrowser(extra,rows,mode);
+      }
+    }
+    host.append(node);
+  }
+  function drawFlow(){
+    const q=state.query.trim().toLowerCase();
+    for(const {list,rows,node} of cards){
+      drawRows(list,rows,q);
+      node.hidden=!!q&&!list.querySelector("details");
+    }
+    expand.textContent=q?"收起所有工具":"展开所有工具";
+    expand.disabled=!turn.tools.length;
+    empty.hidden=cards.some(c=>!c.node.hidden);
+  }
+  const empty=el("p","本轮没有匹配的工具或回复。");
+  host.append(empty,el("p","时间为每次模型返回的时刻。已过滤媒体数据、签名和常见凭据。","flow-note"));
+  search.oninput=()=>{state.query=search.value;drawFlow();};
+  expand.onclick=()=>{
+    const items=cards.filter(c=>!c.node.hidden).flatMap(c=>[...c.list.querySelectorAll(".tool-card")]);
+    const open=items.some(n=>!n.open);
+    items.forEach(n=>n.open=open);
+    expand.textContent=open?"收起所有工具":"展开所有工具";
+  };
+  drawFlow();
 }
 let detailState,detailVersion,readId=0;
-function versionOf(r){
-  return traces.filter(s=>s.turn_id===r.turn_id).map(s=>[s.step,s.available,s.responses,s.result_error].join("/")).join(",");
+function versionOf(turn){
+  return turn.steps.map(s=>[s.step,s.available,s.responses,s.result_error].join("/")).join(",");
 }
-async function readDetail(r){
-  const requestId=++readId;
-  const host=$("#detailView");
-  const version=versionOf(r);
+async function readDetail(r,turn){
+  const requestId=++readId,host=$("#detailView");
+  const version=versionOf(turn);
   try{
-    const data=await bridge.apiPost("detail",{id:r.detail_id});
-    if(detailId!==r.detail_id||requestId!==readId)return;
+    const state=detailState;
+    // A follow-up can arrive during execution. Read the input at each change
+    // in the number of conversation rounds, not every intermediate request.
+    const available=turn.steps.filter(s=>s.available);
+    const anchors=available.filter((s,i)=>!i||inputPoint(s)!==inputPoint(available[i-1]));
+    const missing=anchors.filter(s=>s!==r&&!state.questions.has(s.step));
+    const [data,...others]=await Promise.all([r,...missing].map(s=>bridge.apiPost("detail",{id:s.detail_id})));
+    if(detailId!==r.detail_id||requestId!==readId||turn.id!==currentTurn()?.id)return;
+    const questions=new Map();
+    for(const s of anchors){
+      const snapshot=s===r?data:others[missing.indexOf(s)];
+      const row=snapshot?segments(snapshot.request).find(row=>row.open):state.questions.get(s.step);
+      questions.set(s.step,row);
+    }
+    state.questions=questions;
     detailVersion=version;
-    renderDetail(data,r,detailState);
+    renderDetail(data,turn,detailState);
     clearTimeout(detailTimer);
     detailTimer=setTimeout(()=>{closeDetail();loadTraces();},Math.max(1,data.remaining??1800)*1000);
   }catch(e){
@@ -653,13 +761,13 @@ async function readDetail(r){
 }
 $("#openDetail").onclick=async()=>{
   if(detailId){closeDetail();return;}
-  const r=traces[Number($("#request").value)];
-  if(!r?.available)return;
+  const turn=currentTurn(),r=turn?.steps.find(s=>s.available);
+  if(!r)return;
   detailId=r.detail_id;
-  detailState={mode:0,query:""};
-  $("#openDetail").textContent="收起详情";
+  detailState={mode:"",step:null,query:"",questions:new Map()};
+  $("#openDetail").textContent="收起对话过程";
   const host=$("#detailView");host.hidden=false;host.replaceChildren(el("p","正在读取…"));
-  await readDetail(r);
+  await readDetail(r,turn);
 };
 $("#clearDetails").onclick=async()=>{
   if(!await confirmAction("清空所有会话的请求和输出详情？","保留统计、小总结和原始聊天记录。"))return;
@@ -667,12 +775,18 @@ $("#clearDetails").onclick=async()=>{
   catch(e){toast(e.message||"清空失败");}
 };
 function showTrace(){
-  const out=$("#report"),r=traces[Number($("#request").value)];
-  if(!r?.available||r.detail_id!==detailId)closeDetail();
-  else if(detailId&&versionOf(r)!==detailVersion)readDetail(r);
+  const out=$("#report"),top=$("#turnStats"),turn=currentTurn(),r=turn?.last;
+  const available=turn?.steps.findLast(s=>s.available);
+  if(!available||!detailId||!turn.steps.some(s=>s.detail_id===detailId&&s.available))closeDetail();
+  else if(versionOf(turn)!==detailVersion){
+    const target=turn.steps.find(s=>s.step===detailState.step&&s.available)||turn.steps.find(s=>s.available);
+    detailId=target.detail_id;
+    readDetail(target,turn);
+  }
   $("#detailBar").hidden=!r;
-  $("#openDetail").disabled=!r?.available;
-  $("#detailHint").textContent=r?.available?"":r?.detail_error?"记录失败":"未记录、已过期或已清除";
+  $("#openDetail").disabled=!available;
+  $("#detailHint").textContent=available?(turn.steps.some(s=>!s.available)?"部分请求详情已过期或未记录":""):(r?.detail_error?"记录失败":"未记录、已过期或已清除");
+  top.replaceChildren();
   out.replaceChildren();
   if(!r){
     out.append(el("div","暂无记录。启用 A 或 B 后，下一次 Gemini 对话会出现在这里。","empty"));
@@ -680,11 +794,19 @@ function showTrace(){
     demo.onclick=()=>{tab("preview");simulate();};out.append(demo);return;
   }
   const summary=el("div","","totals");
-  for(const [label,v] of [["输入 tokens",r.input],["其中命中缓存",r.cached],["输出 tokens",r.output]]){
-    const cell=el("div");cell.append(el("span",label),el("strong",v==null?"—":v.toLocaleString()));summary.append(cell);
+  const {steps,partial}=turn;
+  for(const [label,key] of [["累计输入","input"],["其中命中缓存","cached"],["累计输出","output"]]){
+    const values=steps.map(s=>s[key]);
+    const complete=values.every(Number.isFinite);
+    const total=complete?values.reduce((a,b)=>a+b,0):null;
+    const cell=el("div");cell.append(el("span",label),el("strong",amount(total)));summary.append(cell);
+  }
+  top.append(summary,el("p",partial?"仅统计仍保留的请求，较早的步骤已移出列表。":"本轮 "+steps.length+" 次模型请求的 token 合计，缺少用量时显示 —。"));
+  if(!available){
+    for(const s of steps)top.append(el("p",clockText(s.at)+" · 第 "+s.step+" 次请求 · "+stepTitle(s),"step-meta"));
   }
   const group=el("div","","columns report-grid"),right=el("div","","facts");
-  right.append(el("h3","本次处理"),el("p","第 "+r.step+" 步 · "+r.transport+(r.tools.length?" · "+r.tools.join("、"):"")));
+  right.append(el("h3","消息与记忆"),el("p","第 "+r.step+" 次请求 · "+r.transport));
   if(r.summary_chars!=null){
     const state=r.summary_mode==="关闭"?"关闭":r.summary_chars?r.summary_chars+" 字":"未生成";
     for(const [label,value] of [["本轮小总结",state],["会话快照",r.storage]]){
@@ -697,7 +819,7 @@ function showTrace(){
     row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);
   }
   group.append(chart(r.sizes),right);
-  out.append(summary,budgetReport(r.stats),group,el("p","顶部输入、缓存和输出来自供应商回报。缺少统计时显示 —，每个工具步骤单独计数。"));
+  out.append(el("h3","最近一次请求的上下文 · 第 "+r.step+" 次"),budgetReport(r.stats),group);
 }
 async function loadTraces(){
   const id=++traceId, select=$("#request");
@@ -705,21 +827,25 @@ async function loadTraces(){
   try{
     const data=await bridge.apiGet("traces");
     if(id!==traceId)return;
-    const prior=detailId||select.selectedIndex>0?traces[select.selectedIndex]:null;
-    traces=data.requests;select.replaceChildren();
-    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleTimeString("zh-CN",{hour12:false})+" · "+r.mode+" · 第 "+r.step+" 步 · "+r.transport+" · "+r.scope,i)));
+    const prior=detailId||select.selectedIndex>0?currentTurn()?.id:null;
+    turns=groupTurns(data.requests);select.replaceChildren();
+    turns.forEach(turn=>select.add(new Option(optionTitle(turn),turn.id)));
     if(prior){
-      const index=traces.findIndex(r=>prior.detail_id?r.detail_id===prior.detail_id:r.at===prior.at&&r.scope===prior.scope&&r.step===prior.step&&r.transport===prior.transport);
+      const index=turns.findIndex(turn=>turn.id===prior);
       if(index>=0)select.selectedIndex=index;
     }
-    select.disabled=!traces.length;
-    if(!traces.length)select.add(new Option("暂无请求",""));
+    select.disabled=!turns.length;
+    if(!turns.length)select.add(new Option("暂无对话",""));
     showTrace();
   }catch(e){
-    closeDetail();$("#detailBar").hidden=true;select.replaceChildren();$("#report").replaceChildren(el("p",e.message||"读取失败，请重新载入。"));
+    closeDetail();$("#detailBar").hidden=true;select.replaceChildren();$("#turnStats").replaceChildren();$("#report").replaceChildren(el("p",e.message||"读取失败，请重新载入。"));
   }finally{if(id===traceId)$("#refreshTraces").disabled=false;}
 }
-$("#request").onchange=showTrace;
+$("#request").onchange=()=>{
+  const keepOpen=!!detailId;
+  closeDetail();showTrace();
+  if(keepOpen&&!$("#openDetail").disabled)$("#openDetail").click();
+};
 $("#refreshTraces").onclick=loadTraces;
 function render(snapshot,initial){
   server=snapshot;
