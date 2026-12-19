@@ -124,7 +124,7 @@
       <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
       <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>
-      <p>只影响回复工具字段。小总结用于归档，不作为聊天正文发送。</p>
+      <p>小总结用于归档。有真实工具返回时，最终回复还需单独提交整轮工具摘要。两种摘要都不会发到聊天中。</p>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
       <div class="row divided"><label for="replay">原生回放已签名的回复</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
@@ -139,7 +139,7 @@
     <p>按 UTF-8 每 3 字节约 1 token 估算，填 0 不限该段。当前消息、本轮工具返回、人设、规则和阶段归档单独保留。</p>
     <div class="quota-grid">
       <label>近期对话<input id="historyBudget" data-key="history_budget" type="number" min="0" max="131072" step="1"><small>从最近一轮开始保留完整问答，超出部分仅在本次请求中省略。</small></label>
-      <label>历史工具<input id="toolBudget" data-key="tool_budget" type="number" min="0" max="131072" step="1"><small>优先保留近期摘录。即使不限额，也会清除空查询和重复结果。</small></label>
+      <label>历史工具摘要<input id="toolBudget" data-key="tool_budget" type="number" min="0" max="131072" step="1"><small>优先保留最近几轮的完整工具摘要。放不下时整条省略。</small></label>
       <label>自动召回记忆<input id="memoryBudget" data-key="memory_budget" type="number" min="0" max="131072" step="1"><small id="memoryBudgetHint">按完整条目取舍，不截断人物和时间。主动查询的当轮结果始终保留。</small></label>
     </div>
     <p id="budgetSum" aria-live="polite"></p>
@@ -150,7 +150,7 @@
     <h3 class="divided">始终执行的清洗</h3>
     <div class="policy-list"><p><b>示例隔离</b>人设对白只用于学习语气，不计入聊天轮次、关键词或归档。</p>
     <p><b>消息分段</b>正文、发言人、时间和引用分开传递。只保留可核实的发言人。</p>
-    <p><b>工具压缩</b>旧工具成对移除，保留结果摘录。本轮调用和签名仍按原顺序发送。</p></div>
+    <p><b>工具摘要</b>当轮保留完整调用和返回。结束后由主模型概括每次调用和结果，后续对话只带整轮摘要。缺少摘要时不截取原文。</p></div>
   </article>
   <article class="padded" id="budgetPreview" hidden></article>
 </section>

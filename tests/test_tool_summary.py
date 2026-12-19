@@ -1,0 +1,162 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from astrbot.api.provider import LLMResponse
+from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
+from astrbot_plugin_tavern.clean import visible
+from astrbot_plugin_tavern.ledger import Ledger
+from astrbot_plugin_tavern.preset import Preset, Turn, dumps
+
+
+def make(**config):
+    return Turn(config, "A", "sample", {"name": "雨"}, [], "cid", None)
+
+
+def user(s):
+    return dict(role="user", content=s)
+
+
+def assistant(s):
+    return dict(role="assistant", content=s)
+
+
+def tools():
+    return [
+        dict(
+            role="assistant",
+            tool_calls=[
+                dict(id=str(i), function=dict(name=n, arguments="{}"))
+                for i, n in enumerate(["search", "recall"])
+            ],
+        ),
+        dict(role="tool", tool_call_id="0", content="原始返回" * 90),
+        dict(role="tool", tool_call_id="1", content="[]"),
+    ]
+
+
+def final(**fields):
+    return LLMResponse(
+        "tool",
+        tools_call_name=[NAME],
+        tools_call_args=[dict(game_content="见面吧", **fields)],
+        tools_call_ids=["abc"],
+        tools_call_extra_content={"abc": {"google": {"thought_signature": "c2ln"}}},
+    )
+
+
+class ToolSummaryTests(unittest.TestCase):
+    def setUp(self):
+        self.b = Bridge()
+        self.addCleanup(self.b.close)
+        self.p = self.b.preset
+
+    def test_whole_turn_replay_and_budget(self):
+        t = make(summaries="必填")
+        self.p.project(t, [user("哪里")], True)
+        self.assertNotIn("tool_summary", reply_tool(t).parameters["properties"])
+        history = [user("哪里"), *tools()]
+        before = dumps(history)
+        out = self.p.project(t, history, True)
+        self.assertEqual(out[-3:], tools())
+        self.assertEqual(t.tool_names, ["search", "recall"])
+        self.assertIn("tool_summary", reply_tool(t).parameters["required"])
+        brief = "查询活动场地，" + "首选室内。" * 60 + "记忆查询无匹配。"
+        r = final(summary="约好见面", tool_summary=brief)
+        self.b.complete(t, r)
+        self.assertEqual(r.completion_text, "见面吧")
+        self.assertEqual(t.pending[1]["tool_summary"], brief)
+        self.assertEqual(t.pending[1]["summary"], "约好见面")
+        self.assertNotIn(brief, dumps(t.steps))
+        self.assertEqual(before, dumps(history))
+        history += [assistant("见面吧"), user("带什么")]
+        nxt = make()
+        replay = self.p.project(nxt, history, True)
+        self.assertEqual(nxt.stats["replayed"], 1)
+        self.assertEqual(dumps(replay).count(brief), 1)
+        self.assertNotIn("原始返回", dumps(replay))
+        self.assertNotIn("tool_summary", reply_tool(nxt).parameters["required"])
+        nxt.config["tool_budget"] = 1
+        capped = self.p.project(nxt, history, True)
+        self.assertEqual(nxt.stats["replayed"], 0)
+        self.assertEqual(nxt.stats["omitted_tools"], 1)
+        self.assertNotIn(brief, dumps(capped))
+        self.assertIn("见面吧", dumps(capped))
+        self.assertNotIn("原始返回", dumps(capped))
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Ledger(Path(tmp) / "db")
+            db.save(t.scope, *t.pending)
+            nxt = make(tool_budget=0)
+            nxt.records = db.read(t.scope)
+            restored = Preset().project(nxt, [history[0], *history[-2:]], True)
+            self.assertEqual(
+                json.loads(restored[2]["content"])[NAME]["tool_summary"], brief
+            )
+            self.assertEqual(nxt.stats["tool_summaries"], 1)
+            changed = Preset().project(nxt, [user("改动"), *history[-2:]], True)
+            self.assertNotIn(brief, dumps(changed))
+
+    def test_steer_and_legacy(self):
+        marker = "<system_reminder>This is a steer for the current turn. If needed, adjust.</system_reminder>"
+        steer = user(
+            [dict(type="text", text="再查一次"), dict(type="text", text=marker)]
+        )
+        t = make(history_budget=1, summaries="关闭")
+        msgs = [user("搜一下"), *tools(), steer, *tools()]
+        out = self.p.project(t, msgs, True)
+        self.assertEqual(t.tool_names, ["search", "recall"] * 2)
+        self.assertEqual(dumps(out).count("原始返回"), 180)
+        self.assertEqual(
+            reply_tool(t).parameters["required"], ["game_content", "tool_summary"]
+        )
+        self.b.complete(t, final())
+        self.assertEqual(t.steps[-1]["tool_summary_chars"], 0)
+        self.assertEqual(t.pending[1]["tool_summary"], "")
+        later = self.p.project(
+            make(), [*msgs, assistant("见面吧"), user("下一题")], True
+        )
+        self.assertNotIn("原始返回", dumps(later))
+        self.assertNotIn("tool_history", dumps(later))
+
+    def test_media_plain_reply(self):
+        t = make()
+        marker = "[nm:" + "1" * 32 + "] video"
+        messages = self.p.project(
+            t,
+            [user("看一下"), *tools(), dict(role="tool", name="watch", content=marker)],
+            True,
+        )
+        self.assertFalse(t.structured)
+        self.assertIn("<tool_summary>", messages[0]["content"])
+        r = LLMResponse(
+            "assistant",
+            completion_text="看到了。<think><tool_summary>不保存</tool_summary></think>\n<tool_summary>搜索后读取了短片，记忆查询无结果。</tool_summary>\n[[NM_a1]]媒体记录",
+        )
+        self.b.complete(t, r)
+        self.assertEqual(r.completion_text, "看到了。")
+        self.assertEqual(
+            t.pending[1]["tool_summary"], "搜索后读取了短片，记忆查询无结果。"
+        )
+
+    def test_summary_is_private(self):
+        self.assertEqual(visible("回复<tool_summary>摘要</tool_summary>"), ("回复", ""))
+        self.assertEqual(visible('{"tool_summary":"摘要"}'), ("", ""))
+        t = make()
+        self.p.project(t, [user("早")], True)
+        self.b.complete(t, final(tool_summary="凭空生成"))
+        self.assertFalse(t.pending[1]["tool_summary"])
+        self.assertNotIn(
+            "凭空生成",
+            dumps(
+                self.p.project(
+                    make(), [user("早"), assistant("见面吧"), user("晚")], True
+                )
+            ),
+        )
+        self.p.project(t, [user("重新查"), *tools()], True)
+        self.b.complete(
+            t, final(tool_summary="查询无结果<think>隐藏</think> 密码=private")
+        )
+        self.assertNotIn("private", dumps(t.pending))
+        self.assertNotIn("隐藏</think>", dumps(t.pending))

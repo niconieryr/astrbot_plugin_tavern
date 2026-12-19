@@ -53,9 +53,9 @@
   },
   "tool_budget": {
     "type": "int",
-    "description": "历史工具摘录预算",
+    "description": "历史工具摘要预算",
     "default": 1200,
-    "hint": "仅影响已结束的历史轮次。0 不限摘录总量，仍会去重和清理空结果。"
+    "hint": "按轮保留模型生成的完整工具摘要，优先近期轮次。0 不限总量。本轮真实工具返回不受影响。"
   },
   "memory_budget": {
     "type": "int",

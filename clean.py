@@ -5,7 +5,7 @@ import re
 
 _HIDDEN = (
     r"think_nya~?|report_nya~?|think|thought|thinking|os|background|options|"
-    r"summary|comment|updatevariable|variableupdate|update_variable|statusblock|"
+    r"summary|tool_summary|comment|updatevariable|variableupdate|update_variable|statusblock|"
     r"memory_briefing|analysis|reasoning|details|cot|reflection|thoughts|"
     r"update_analysis|json_patch|jsonpatch|status_current_variable|bbi_image|"
     r"status|state|status_bar|choices|memory|variables|script|style|chapter"
@@ -27,6 +27,7 @@ _PRIVATE = {
     "think_nya",
     "report_nya",
     "summary",
+    "tool_summary",
     "json_patch",
     "chapter",
     "options",
@@ -34,7 +35,7 @@ _PRIVATE = {
     "analysis",
 }
 _ENVELOPE = re.compile(
-    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|json_patch|chapter|report_nya|analysis)"\s*:'
+    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|tool_summary|json_patch|chapter|report_nya|analysis)"\s*:'
 )
 
 
@@ -62,7 +63,7 @@ def decode_args(value):
     return obj if isinstance(obj, dict) else {}
 
 
-def visible(text: str, depth=0) -> tuple[str, str]:
+def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
     if depth > 4:
         return "", ""
     raw = text.strip().encode("utf-8", "replace").decode()
@@ -81,6 +82,8 @@ def visible(text: str, depth=0) -> tuple[str, str]:
             body = next((item[k] for k in _FIELDS if isinstance(item.get(k), str)), "")
             out, short = visible(body, depth + 1)
             note = item.get("summary")
+            if tool_notes is not None and isinstance(item.get("tool_summary"), str):
+                tool_notes.append(visible(item["tool_summary"], depth + 1)[0])
             if isinstance(note, str):
                 short = visible(note, depth + 1)[0][:200] or short
             return out, short
@@ -103,15 +106,19 @@ def visible(text: str, depth=0) -> tuple[str, str]:
         if m[1]:
             if stack and stack[-1] == tag:
                 if (
-                    stack == ["summary"]
+                    len(stack) == 1
+                    and tag in ("summary", "tool_summary")
                     and start_summary == end
                     and "<" not in raw[end : m.start()]
-                    and not summary
                 ):
-                    summary = raw[end : m.start()].strip()[:200]
+                    value = raw[end : m.start()].strip()
+                    if tag == "summary" and not summary:
+                        summary = value[:200]
+                    if tag == "tool_summary" and tool_notes is not None:
+                        tool_notes.append(value)
                 stack.pop()
         elif not m[0].endswith("/>"):
-            if not stack and tag == "summary":
+            if not stack and tag in ("summary", "tool_summary"):
                 start_summary = m.end()
             stack.append(tag)
         end = m.end()

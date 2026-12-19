@@ -12,7 +12,7 @@ from astrbot.api.provider import LLMResponse
 
 from .clean import visible, decode_args
 from .metrics import metrics, record
-from .inspection import Inspector
+from .inspection import Inspector, clean
 from .preset import Preset
 
 NAME = "soliumbra_reply"
@@ -63,6 +63,13 @@ def reply_tool(turn):
         props.pop("summary")
     if summary == "必填":
         required.append("summary")
+    if turn.tool_names:
+        props["tool_summary"] = {
+            "type": "string",
+            "minLength": 1,
+            "description": "归纳本轮所有真实工具调用及结果，包括失败和空结果。简明保留工具名、查询要点、可核实结论和必要标识。只写事实，不含隐私、内部推理和原始返回。",
+        }
+        required.append("tool_summary")
     if turn.chapter_key:
         props["chapter"] = {
             "type": "string",
@@ -85,7 +92,7 @@ def dump_message(m):
     return data
 
 
-def signed_call(reply, body):
+def signed_call(reply, body, tool_summary):
     if not body or len(reply.tools_call_ids) != 1:
         return None
     key = reply.tools_call_ids[0]
@@ -97,7 +104,8 @@ def signed_call(reply, body):
     if (
         not isinstance(args, dict)
         or args.get("game_content") != body
-        or set(args) - {"game_content", "summary", "chapter"}
+        or set(args) - {"game_content", "summary", "chapter", "tool_summary"}
+        or args.get("tool_summary", "") != tool_summary
     ):
         return None
     if any(not isinstance(v, str) or visible(v)[0] != v for v in args.values()):
@@ -192,7 +200,7 @@ class Bridge:
         if reply.role == "err":
             return
         raw = reply.completion_text or ""
-        summary = chapter = ""
+        summary = chapter = tool_summary = ""
         names = reply.tools_call_name
         output = None
         if turn.capture is not None:
@@ -253,24 +261,40 @@ class Bridge:
                     if isinstance(answer.get("summary"), str):
                         short = visible(answer["summary"])[0] or short
                     summary = summary or short
+                    if turn.tool_names and isinstance(answer.get("tool_summary"), str):
+                        brief = clean(visible(answer["tool_summary"])[0])
+                        if brief and brief not in tool_summary.split("\n"):
+                            tool_summary = "\n".join(
+                                filter(None, [tool_summary, brief])
+                            )
                     if turn.chapter_key and isinstance(answer.get("chapter"), str):
                         chapter = visible(answer["chapter"])[0]
                 raw = "\n".join(bodies) or raw
                 if turn.config.get("replay", True) and len(answers) == 1:
-                    signature = signed_call(reply, raw)
+                    signature = signed_call(reply, raw, tool_summary)
                 transport = "结构化回复"
             else:
                 raw = ""
             keep_calls(reply, keep)
-        body, short = visible(raw)
+        tool_notes = []
+        body, short = visible(raw, tool_notes=tool_notes)
         if not reply.tools_call_name:
+            if turn.tool_names and not tool_summary and transport == "纯文本":
+                tool_summary = clean("\n".join(dict.fromkeys(filter(None, tool_notes))))
             if not body and (
                 raw or not (reply.result_chain and reply.result_chain.chain)
             ):
                 body = "刚才那句没说清楚，等我重新捋捋。"
             if turn.config.get("summaries") == "关闭":
                 summary = short = ""
-            self.preset.remember(turn, body, summary or short, chapter, signature)
+            self.preset.remember(
+                turn,
+                body,
+                summary or short,
+                chapter,
+                signature,
+                tool_summary=tool_summary,
+            )
         else:
             transport = "工具调用"
         record(turn, reply, transport, list(names))
@@ -279,6 +303,9 @@ class Bridge:
         if not reply.tools_call_name:
             step = turn.steps[-1]
             step["summary_chars"] = len((summary or short)[:200])
+            if turn.tool_names:
+                step["tool_summary_chars"] = len(tool_summary)
+                step["tool_results"] = len(turn.tool_names)
             step["summary_mode"] = turn.config.get("summaries", "可选")
             step["storage"] = (
                 "未开启"
@@ -291,6 +318,8 @@ class Bridge:
             output["visible"] = body
             output["summary"] = summary or short
             output["chapter"] = chapter
+            if turn.tool_names and not reply.tools_call_name:
+                output["tool_summary"] = tool_summary
             self.inspector.finish(turn, request, output, turn.steps[-1])
         self.traces.appendleft(turn.steps[-1])
         if body != reply.completion_text:

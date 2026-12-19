@@ -134,7 +134,7 @@ function budgetReport(s){
     row.append(el("span",label),bars,count);box.append(row);
   }
   const chips=el("div","","chips");
-  for(const [k,name] of Object.entries({examples:"示例隔离",reminders:"分离提醒",quotes:"分离引用",past_tools:"历史工具",empty_tools:"空结果",duplicate_tools:"重复结果",omitted_tools:"工具超额省略",budget_dropped:"对话超额省略",memory_items:"自动记忆",memory_mentions:"含本人线索",memory_omitted:"记忆超额省略",recalled:"主动召回"})){
+  for(const [k,name] of Object.entries({examples:"示例隔离",reminders:"分离提醒",quotes:"分离引用",past_tools:"历史工具返回",tool_summaries:"已带入工具摘要",missing_tool_summaries:"缺少工具摘要",empty_tools:"空结果",duplicate_tools:"重复结果",omitted_tools:"超额省略的工具摘要",budget_dropped:"对话超额省略",memory_items:"自动记忆",memory_mentions:"含本人线索",memory_omitted:"记忆超额省略",recalled:"主动召回"})){
     if(s[k])chips.append(el("span",name+" "+s[k]+(["examples","budget_dropped"].includes(k)?" 轮":" 条")));
   }
   box.append(chips,el("p","灰色为处理前，粉色为处理后。总量含引导和当轮工具交互，按文本估算，不含工具定义、媒体和签名。"));
@@ -581,7 +581,7 @@ function parsePart(v){
 function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 function segments(body){
   const rows=[];
-  const labels={memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",chapter_request:"阶段总结要求"};
+  const labels={memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
     const text=p?.text??p;
@@ -642,6 +642,7 @@ function segments(body){
       field("",args?.game_content??args,"安安的回复");
       card.preview=asText(args?.game_content??args);
       if(args?.summary)field("小总结",args.summary);
+      if(args?.tool_summary)field("历史工具摘要",args.tool_summary);
       if(args?.chapter)field("阶段总结",args.chapter);
     }
     function invoke(name,args){
@@ -707,10 +708,11 @@ function outputRows(step,full){
     row.preview=[call.args?.query??call.args?.keyword??asText(call.args),label,source||"未确认"].join(" · ");
     row.tool=true;
   }
-  if(o.visible||o.summary||o.chapter){
+  if(o.visible||o.summary||o.chapter||o.tool_summary){
     const fields=[];
     if(o.visible)fields.push(["正文",o.visible]);
     if(o.summary)fields.push(["本轮小总结",o.summary]);
+    if(Object.hasOwn(o,"tool_summary"))fields.push(["本轮工具摘要",o.tool_summary||"未生成，历史不会截取工具原文。"]);
     if(o.chapter)fields.push(["阶段总结",o.chapter]);
     add(step.transport==="工具调用"?"中间文本":"最终回复",...fields);
     rows.at(-1).open=true;
@@ -876,7 +878,9 @@ function showTrace(turn){
   right.append(el("h3","消息与记忆"),el("p","第 "+r.step+" 次请求 · "+r.transport));
   if(r.summary_chars!=null){
     const state=r.summary_mode==="关闭"?"关闭":r.summary_chars?r.summary_chars+" 字":"未生成";
-    for(const [label,value] of [["本轮小总结",state],["会话快照",r.storage]]){
+    const fields=[["本轮小总结",state],["会话快照",r.storage]];
+    if(r.tool_results)fields.splice(1,0,["工具摘要 · "+r.tool_results+" 次返回",r.tool_summary_chars?r.tool_summary_chars+" 字":"未生成"]);
+    for(const [label,value] of fields){
       const row=el("div","","row");
       row.append(el("span",label),el("strong",value));right.append(row);
     }

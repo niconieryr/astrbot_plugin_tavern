@@ -61,10 +61,11 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(t, past, True)
         self.assertEqual(past, orig)
         self.assertEqual(out[-2:], current)
-        self.assertEqual(len(payload(out[1])["tool_history"]), 1)
+        self.assertNotIn("tool_history", payload(out[1]))
+        self.assertNotIn("旧工具内容", dumps(out))
         self.assertNotIn("thought_signature", dumps(out[:-2]))
-        self.assertEqual(t.stats["empty_tools"], 1)
-        self.assertEqual(t.stats["duplicate_tools"], 1)
+        self.assertEqual(t.stats["missing_tool_summaries"], 1)
+        self.assertEqual(t.tool_names, ["lookup"])
         self.assertLess(t.stats["after"]["tokens"], t.stats["before"]["tokens"])
         t.config["tool_budget"] = 1
         out = Preset().project(t, past, True)
@@ -180,6 +181,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(stats["memory_items"], 2)
         self.assertEqual(stats["memory_mentions"], 1)
         self.assertEqual(stats["past_tools"], 3)
-        self.assertEqual(stats["empty_tools"], 1)
+        self.assertEqual(stats["tool_summaries"], 1)
+        self.assertIn("demo_calendar 查询三次", dumps(data["messages"]))
         for row in stats["budgets"].values():
             self.assertLessEqual(row["after"], row["limit"])

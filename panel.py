@@ -92,9 +92,10 @@ def preview(body):
         history[-1]["content"] = [{"type": "text", "text": lines[-1]}, memory_part]
         if body.get("repeat") is True:
             history[-1]["content"].append(memory_part)
+    preset = Preset()
     if body.get("demo") is True:
-        history = demo_history(history)
-    messages = Preset().project(turn, history, True)
+        history = demo_history(history, preset, turn)
+    messages = preset.project(turn, history, True)
     tool = reply_tool(turn) if turn.structured else None
     text, summary = visible(output)
     return {
@@ -114,7 +115,7 @@ def preview(body):
     }
 
 
-def demo_history(history):
+def demo_history(history, preset, turn):
     """Synthetic examples and completed exchanges for the budget simulator."""
     examples = [
         {"role": "user", "content": "晚安啦", "_no_save": True},
@@ -142,6 +143,14 @@ def demo_history(history):
             ]
         )
     past.append({"role": "assistant", "content": "周五晚七点，蓝莓琴房。"})
+    turn.cid = "preview"
+    turn.user = items[0]["text"]
+    preset.remember(
+        turn,
+        past[-1]["content"],
+        "确认排练时间地点",
+        tool_summary="demo_calendar 查询三次，两次确认周五晚七点在蓝莓琴房排练，一次未返回记录。",
+    )
     latest = history[-1].copy()
     if isinstance(latest["content"], str):
         latest["content"] = [{"type": "text", "text": latest["content"]}]
