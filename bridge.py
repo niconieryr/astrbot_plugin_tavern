@@ -63,13 +63,12 @@ def reply_tool(turn):
         props.pop("summary")
     if summary == "必填":
         required.append("summary")
-    if turn.tool_names:
-        props["tool_summary"] = {
-            "type": "string",
-            "minLength": 1,
-            "description": "归纳本轮所有真实工具调用及结果，包括失败和空结果。简明保留工具名、查询要点、可核实结论和必要标识。只写事实，不含隐私、内部推理和原始返回。",
-        }
-        required.append("tool_summary")
+    # Keep the declaration identical before and after a tool returns.
+    props["tool_summary"] = {
+        "type": "string",
+        "description": "本轮无真实工具返回时填空字符串。否则必须依据本轮完整调用与返回，按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。忽略历史轮次和回复工具，不含隐私、凭据、推理和原始数据。",
+    }
+    required.append("tool_summary")
     if turn.chapter_key:
         props["chapter"] = {
             "type": "string",

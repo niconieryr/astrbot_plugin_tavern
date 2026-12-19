@@ -54,12 +54,15 @@ class ToolSummaryTests(unittest.TestCase):
 
     def test_whole_turn_replay_and_budget(self):
         t = make(summaries="必填")
-        self.p.project(t, [user("哪里")], True)
-        self.assertNotIn("tool_summary", reply_tool(t).parameters["properties"])
+        first = self.p.project(t, [user("哪里")], True)
+        declaration = reply_tool(t).parameters
         history = [user("哪里"), *tools()]
         before = dumps(history)
         out = self.p.project(t, history, True)
         self.assertEqual(out[-3:], tools())
+        self.assertEqual(out[:-3], first)
+        self.assertEqual(declaration, reply_tool(t).parameters)
+        self.assertNotIn("tool_summary_request", dumps(out))
         self.assertEqual(t.tool_names, ["search", "recall"])
         self.assertIn("tool_summary", reply_tool(t).parameters["required"])
         brief = "查询活动场地，" + "首选室内。" * 60 + "记忆查询无匹配。"
@@ -76,7 +79,8 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(nxt.stats["replayed"], 1)
         self.assertEqual(dumps(replay).count(brief), 1)
         self.assertNotIn("原始返回", dumps(replay))
-        self.assertNotIn("tool_summary", reply_tool(nxt).parameters["required"])
+        self.assertIn("tool_summary", reply_tool(nxt).parameters["required"])
+        self.assertEqual(nxt.tool_names, [])
         nxt.config["tool_budget"] = 1
         capped = self.p.project(nxt, history, True)
         self.assertEqual(nxt.stats["replayed"], 0)
@@ -96,6 +100,20 @@ class ToolSummaryTests(unittest.TestCase):
             self.assertEqual(nxt.stats["tool_summaries"], 1)
             changed = Preset().project(nxt, [user("改动"), *history[-2:]], True)
             self.assertNotIn(brief, dumps(changed))
+
+    def test_only_append_tool_results(self):
+        for structured in (True, False):
+            t = make(structured=structured)
+            history = [user("找场地")]
+            previous = self.p.project(t, history, True)
+            for i in range(2):
+                batch = tools()
+                for call, result in zip(batch[0]["tool_calls"], batch[1:]):
+                    call["id"] = result["tool_call_id"] = f"{i}-{call['id']}"
+                history.extend(batch)
+                current = self.p.project(t, history, True)
+                self.assertEqual(current, previous + batch)
+                previous = current
 
     def test_steer_and_legacy(self):
         marker = "<system_reminder>This is a steer for the current turn. If needed, adjust.</system_reminder>"
