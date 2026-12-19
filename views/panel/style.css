@@ -230,6 +230,19 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 .slice i{width:9px;height:9px;border-radius:3px}
 .slice span:last-child{color:var(--muted);text-align:right}
 .facts .row{padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.inspect-actions,.inspect-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#detailBar{margin-top:15px;color:var(--muted);font-size:13px}
+#detailView{margin-top:14px;padding:14px;background:var(--soft);border-radius:14px}
+.inspect-tabs{margin:12px 0;gap:6px}
+.inspect-tabs button{min-height:32px;font-size:13px;padding:5px 10px}
+.inspect-tabs button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
+.inspect-tabs input{flex:1;min-width:min(150px,100%);width:160px}
+#detailView details{background:var(--paper);border:1px solid var(--line);border-radius:10px;margin-top:6px;overflow:hidden}
+#detailView summary{padding:10px 12px;font-weight:600;overflow-wrap:anywhere}
+#detailView details[open] summary{color:var(--accent);border-bottom:1px solid var(--line)}
+#detailView pre{background:var(--paper);border-radius:8px;line-height:1.7;max-height:55vh;white-space:pre-wrap;word-break:break-word}
+#detailView .json{font:12px/1.7 Consolas,monospace}
+#detailView .info{color:var(--accent);font-weight:600;overflow-wrap:anywhere}
 @media(max-width:540px){
   .distribution,.facts{padding:12px}
   .totals{gap:5px}

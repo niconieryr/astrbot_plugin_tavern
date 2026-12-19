@@ -112,6 +112,8 @@ class Panel:
         for path, handler, method, title in (
             ("settings", self.settings, "GET", "读取酒馆设置"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
+            ("detail", self.detail, "POST", "查看单次模型请求和输出"),
+            ("clear_details", self.clear_details, "POST", "清空请求和输出详情"),
             ("save", self.save, "POST", "保存酒馆设置"),
             ("preview", self.simulate, "POST", "模拟上下文与清洗"),
         ):
@@ -126,10 +128,37 @@ class Panel:
     async def traces(self):
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
+        inspector = self.plugin.bridge.inspector
+        inspector.expire()
         return json_response(
-            {"requests": list(self.plugin.bridge.traces)},
+            {
+                "requests": [
+                    {**item, "available": item.get("detail_id") in inspector.items}
+                    for item in self.plugin.bridge.traces
+                ]
+            },
             headers={"Cache-Control": "no-store"},
         )
+
+    async def detail(self):
+        data = await request.json(default={})
+        key = data.get("id") if isinstance(data, dict) else None
+        if (
+            self.closed
+            or not self.plugin.config.get("inspect_body")
+            or not isinstance(key, str)
+        ):
+            return error_response("未开启请求详情或插件已重载。", status_code=200)
+        detail = self.plugin.bridge.inspector.get(key)
+        if detail is None:
+            return error_response("详情已过期或被清除。", status_code=200)
+        return json_response(detail, headers={"Cache-Control": "no-store"})
+
+    async def clear_details(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新。", status_code=200)
+        self.plugin.bridge.inspector.clear()
+        return json_response({"cleared": True}, headers={"Cache-Control": "no-store"})
 
     async def settings(self):
         if self.closed:
@@ -170,4 +199,8 @@ class Panel:
             return error_response(
                 "写入失败，已保留上次设置，请稍后再试。", status_code=200
             )
+        if before.get("inspect_body") and not values["inspect_body"]:
+            for turn in self.plugin.bridge.active.values():
+                turn.config["inspect_body"] = False
+            self.plugin.bridge.inspector.clear()
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})

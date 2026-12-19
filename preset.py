@@ -263,6 +263,7 @@ class Turn:
     cleared: bool = False
     original: list = field(default_factory=list)
     request: object | None = field(default=None, repr=False)
+    capture: dict | None = field(default=None, repr=False)
 
     def current_parts(self):
         if self.request is not None:
@@ -384,7 +385,9 @@ class Preset:
                 reply, summary = visible(message_text(final))
             if reply and reply != message_text(final):
                 cleaned += 1
-            key = digest(turn.scope, user, reply)
+            # Host reminders and quoted messages are separate parts on the
+            # live turn. Match the same original input after history restore.
+            key = digest(turn.scope, user_parts(group[0], True)[0], reply)
             saved = (
                 (self.notes.get(key) or turn.records.get(key))
                 if reply and turn.cid

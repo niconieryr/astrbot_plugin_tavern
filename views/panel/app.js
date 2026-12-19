@@ -179,6 +179,7 @@ function tab(id){
     else b.removeAttribute("aria-current");
   });
   if(id==="inspector")loadTraces();
+  else closeDetail();
   all("section").forEach(s=>s.hidden=s.id!==id);
   $("#title").textContent=$("nav [aria-current]").textContent;
   menu(false);
@@ -373,9 +374,122 @@ function chart(values){
   });
   return node;
 }
-let traces=[],traceId=0;
+let traces=[],traceId=0,detailId=null,detailTimer;
+function closeDetail(){
+  clearTimeout(detailTimer);
+  detailId=null;
+  $("#detailView").hidden=true;
+  $("#detailView").replaceChildren();
+  $("#openDetail").textContent="查看请求和输出";
+}
+function parsePart(v){
+  if(typeof v==="string"&&/^[\s]*[\[{]/.test(v)){
+    try{return JSON.parse(v);}catch{}
+  }
+  return v;
+}
+function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
+function segments(body){
+  const rows=[];
+  const add=(label,value)=>rows.push([label,asText(value)]);
+  const labels={init_world:"初始设定",sync:"末尾同步",user_input:"用户输入",sender:"发言人",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"归档",soliumbra_reply:"历史回复",activated_info:"新增背景",activated_rules:"新增规则"};
+  function part(label,p){
+    const call=p?.functionCall||p?.function_call;
+    const result=p?.functionResponse||p?.function_response;
+    if(call)return add(label+" · 工具调用 · "+call.name,call.args??call);
+    if(result)return add(label+" · 工具返回 · "+result.name,parsePart(result.response?.content??result.response));
+    const value=parsePart(p?.text??p);
+    if(value&&typeof value==="object"&&("user_input" in value||"context" in value||"soliumbra_reply" in value)){
+      const head=value.context?label+" · "+(labels[value.context]||value.context):label;
+      for(const [key,v] of Object.entries(value)){
+        if(key!=="context")add(head+" · "+(labels[key]||key),Array.isArray(v)&&v.every(x=>typeof x==="string")?v.join("\n\n"):v);
+      }
+    }else add(label,value);
+  }
+  const sys=body.systemInstruction??body.system_instruction;
+  if(sys)for(const p of sys.parts||[sys])part("系统指令 · 人设与引导",p);
+  (body.contents||body.contexts||[]).forEach((msg,i)=>{
+    const title=(i+1)+" · "+({user:"用户",model:"模型",assistant:"模型",tool:"工具返回",system:"系统指令"}[msg.role]||msg.role);
+    const parts=msg.parts??msg.content??[];
+    for(const p of Array.isArray(parts)?parts:[parts])part(title,p);
+    for(const call of msg.tool_calls||[])add(title+" · 工具调用 · "+call.function.name,parsePart(call.function.arguments));
+  });
+  for(const [key,val] of Object.entries(body)){
+    if(!["contents","contexts","systemInstruction","system_instruction","tools"].includes(key))add("参数 · "+key,val);
+  }
+  for(const t of body.tools||[]){
+    for(const f of t.functionDeclarations??t.function_declarations??[t])add("工具定义 · "+(f.name||Object.keys(f)[0]),f);
+  }
+  return rows;
+}
+function renderDetail(d,r){
+  const host=$("#detailView"),o=d.output;
+  const tabs=el("div","","inspect-tabs"),list=el("div"),search=el("input");
+  const source={gemini:"Gemini 请求体",projected:"发送前组装副本（未捕获网络请求）",limited:"请求体超限"}[d.source];
+  host.replaceChildren(el("div",d.model+" · 第 "+r.step+" 步 · "+source,"info"),
+    el("p","已过滤签名、媒体数据和常见凭据字段。输出取自供应商返回的正文和工具调用。"),tabs,list);
+  const output=[];
+  if(o.visible)output.push(["清洗后正文",o.visible]);
+  if(o.summary)output.push(["本轮小总结",o.summary]);
+  if(o.chapter)output.push(["阶段总结",o.chapter]);
+  if(o.text)output.push(["模型返回文本",o.text]);
+  for(const call of o.calls)output.push(["模型调用 · "+call.name,asText(call.args)]);
+  const views=[["请求分段",segments(d.request)],["模型输出",output],["JSON",[["请求与输出",asText(d)]]]];
+  let mode=0;
+  const buttons=views.map(([name],i)=>{
+    const button=el("button",name);
+    button.onclick=()=>{mode=i;search.value="";draw();};
+    tabs.append(button);return button;
+  });
+  search.type="search";search.placeholder="搜索标题或内容";search.setAttribute("aria-label","搜索详情");
+  const expand=el("button","全部展开","link");
+  expand.onclick=()=>{
+    const items=[...list.querySelectorAll("details")],open=items.some(n=>!n.open);
+    items.forEach(n=>n.open=open);expand.textContent=open?"全部折叠":"全部展开";
+  };
+  tabs.append(search,expand);
+  function draw(){
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===mode)));
+    const query=search.value.trim().toLowerCase();
+    const rows=views[mode][1].filter(([title,text])=>!query||(title+" "+text).toLowerCase().includes(query));
+    list.replaceChildren();
+    const open=mode!==0||!!query;
+    expand.textContent=open?"全部折叠":"全部展开";
+    rows.forEach(([title,text])=>{
+      const box=el("details");
+      box.open=open;
+      box.append(el("summary",title+" · "+text.length+" 字符"),el("pre",text,mode===2?"json":""));
+      list.append(box);
+    });
+    if(!rows.length)list.append(el("p",query?"没有匹配的分段。":"没有可显示的内容。"));
+  }
+  search.oninput=draw;draw();
+}
+$("#openDetail").onclick=async()=>{
+  if(detailId){closeDetail();return;}
+  const r=traces[Number($("#request").value)];
+  if(!r?.available)return;
+  detailId=r.detail_id;
+  $("#openDetail").textContent="收起详情";
+  const host=$("#detailView");host.hidden=false;host.replaceChildren(el("p","正在读取…"));
+  try{
+    const data=await bridge.apiPost("detail",{id:r.detail_id});
+    if(detailId!==r.detail_id)return;
+    renderDetail(data,r);
+    detailTimer=setTimeout(()=>{closeDetail();loadTraces();},Math.max(1,data.remaining??1800)*1000);
+  }catch(e){if(detailId===r.detail_id)host.replaceChildren(el("p",e.message||"读取失败，请刷新。"));}
+};
+$("#clearDetails").onclick=async()=>{
+  if(!await confirmAction("清空所有会话的请求和输出详情？","保留统计、小总结和原始聊天记录。"))return;
+  try{await bridge.apiPost("clear_details",{});closeDetail();await loadTraces();toast("详情已清空。");}
+  catch(e){toast(e.message||"清空失败");}
+};
 function showTrace(){
   const out=$("#report"),r=traces[Number($("#request").value)];
+  if(!r?.available||r.detail_id!==detailId)closeDetail();
+  $("#detailBar").hidden=!r;
+  $("#openDetail").disabled=!r?.available;
+  $("#detailHint").textContent=r?.available?"":r?.detail_error?"记录失败":"未记录、已过期或已清除";
   out.replaceChildren();
   if(!r){
     out.append(el("div","暂无记录。启用 A 或 B 后，下一次 Gemini 对话会出现在这里。","empty"));
@@ -408,18 +522,18 @@ async function loadTraces(){
   try{
     const data=await bridge.apiGet("traces");
     if(id!==traceId)return;
-    const prior=select.selectedIndex>0?traces[select.selectedIndex]:null;
+    const prior=detailId||select.selectedIndex>0?traces[select.selectedIndex]:null;
     traces=data.requests;select.replaceChildren();
-    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleTimeString("zh-CN",{hour12:false})+" · "+r.mode+" · "+r.transport+" · "+r.scope,i)));
+    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleTimeString("zh-CN",{hour12:false})+" · "+r.mode+" · 第 "+r.step+" 步 · "+r.transport+" · "+r.scope,i)));
     if(prior){
-      const index=traces.findIndex(r=>r.at===prior.at&&r.scope===prior.scope&&r.step===prior.step&&r.transport===prior.transport);
+      const index=traces.findIndex(r=>prior.detail_id?r.detail_id===prior.detail_id:r.at===prior.at&&r.scope===prior.scope&&r.step===prior.step&&r.transport===prior.transport);
       if(index>=0)select.selectedIndex=index;
     }
     select.disabled=!traces.length;
     if(!traces.length)select.add(new Option("暂无请求",""));
     showTrace();
   }catch(e){
-    select.replaceChildren();$("#report").replaceChildren(el("p",e.message||"读取失败，请重新载入。"));
+    closeDetail();$("#detailBar").hidden=true;select.replaceChildren();$("#report").replaceChildren(el("p",e.message||"读取失败，请重新载入。"));
   }finally{if(id===traceId)$("#refreshTraces").disabled=false;}
 }
 $("#request").onchange=showTrace;
@@ -450,6 +564,7 @@ async function sync(save=false){
     await bridge.ready();
     const data=save?await bridge.apiPost("save",{values:draft,revision:server.revision}):await bridge.apiGet("settings");
     render(data,!server);
+    if(!$("#inspector").hidden){closeDetail();loadTraces();}
     if(save)toast("已保存，下次请求生效。");
   }catch(e){notice(e.message||"请求失败，请重试。");}
   finally{busy=false;$("#loader").hidden=true;status();}

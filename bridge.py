@@ -12,6 +12,7 @@ from astrbot.api.provider import LLMResponse
 
 from .clean import visible, decode_args
 from .metrics import metrics, record
+from .inspection import Inspector
 from .preset import Preset
 
 NAME = "soliumbra_reply"
@@ -92,6 +93,7 @@ class Bridge:
         self.active = WeakValueDictionary()
         self.bindings = {}
         self.traces = deque(maxlen=40)
+        self.inspector = Inspector()
 
     def start(self, turn):
         if not self.bind(turn.provider):
@@ -147,17 +149,27 @@ class Bridge:
                 if turn.config.get("force_reply"):
                     request["tool_choice"] = "required"
             turn.sizes = metrics(turn, request.get("func_tool"))
+            self.inspector.begin(turn)
             return turn, request
         except Exception as exc:
             logger.warning("安安酒馆组装失败，本次沿用原请求 (%s)", type(exc).__name__)
             return None, kwargs
 
-    def complete(self, turn, reply):
+    def complete(self, turn, reply, request=None):
         if reply.role == "err":
             return
         raw = reply.completion_text or ""
         summary = chapter = ""
         names = reply.tools_call_name
+        output = None
+        if turn.capture is not None:
+            output = {
+                "text": raw,
+                "calls": [
+                    {"name": name, "args": args}
+                    for name, args in zip(names, reply.tools_call_args)
+                ],
+            }
         transport = "纯文本"
         signature = None
         turn.pending = None
@@ -225,6 +237,11 @@ class Bridge:
                 if turn.pending
                 else "未写入"
             )
+        if output is not None:
+            output["visible"] = body
+            output["summary"] = summary or short
+            output["chapter"] = chapter
+            self.inspector.finish(turn, request, output, turn.steps[-1])
         self.traces.appendleft(turn.steps[-1])
         if body != reply.completion_text:
             reply.completion_text = body
@@ -271,14 +288,16 @@ class Bridge:
                 self.prepare(provider, kwargs) if not args else (None, kwargs)
             )
             try:
-                answer = await ask(*args, **request)
+                with self.inspector.tracking(turn):
+                    answer = await ask(*args, **request)
             except Exception as exc:
                 if not self.retry_text(turn, exc):
                     raise
                 turn, request = self.prepare(provider, kwargs)
-                answer = await ask(*args, **request)
+                with self.inspector.tracking(turn):
+                    answer = await ask(*args, **request)
             if turn:
-                self.complete(turn, answer)
+                self.complete(turn, answer, request)
             return answer
 
         @wraps(stream)
@@ -288,18 +307,27 @@ class Bridge:
             )
 
             async def responses():
+                nonlocal request
                 produced = False
                 try:
                     async with aclosing(stream(*args, **request)) as src:
-                        async for item in src:
+                        while True:
+                            with self.inspector.tracking(turn):
+                                item = await anext(src, None)
+                            if item is None:
+                                return
                             produced = True
                             yield item
                 except Exception as exc:
                     if produced or not self.retry_text(turn, exc):
                         raise
-                    _, retry = self.prepare(provider, kwargs)
-                    async with aclosing(stream(*args, **retry)) as src:
-                        async for item in src:
+                    _, request = self.prepare(provider, kwargs)
+                    async with aclosing(stream(*args, **request)) as src:
+                        while True:
+                            with self.inspector.tracking(turn):
+                                item = await anext(src, None)
+                            if item is None:
+                                return
                             yield item
 
             async with aclosing(responses()) as source:
@@ -309,7 +337,7 @@ class Bridge:
                         # leak a partial hidden tag, even when split across chunks.
                         if item.is_chunk:
                             continue
-                        self.complete(turn, item)
+                        self.complete(turn, item, request)
                         if (
                             item.completion_text
                             and not item.tools_call_name
@@ -330,6 +358,7 @@ class Bridge:
         return True
 
     def close(self):
+        self.inspector.close()
         self.traces.clear()
         self.active.clear()
         self.preset.notes.clear()

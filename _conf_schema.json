@@ -117,6 +117,12 @@
     "default": "",
     "hint": "每次请求在末尾独立注入。"
   },
+  "inspect_body": {
+    "type": "bool",
+    "description": "记录请求和输出详情",
+    "default": false,
+    "hint": "仅限可信后台使用。会包含聊天、人设、记忆和工具参数，保留在内存中最多 30 分钟。"
+  },
   "extra": {
     "type": "text",
     "description": "两种方案共用的末尾提醒",

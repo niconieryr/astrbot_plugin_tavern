@@ -1,4 +1,4 @@
-"""Aggregate telemetry only. Never retain prompt text or tool arguments."""
+"""Trace list metadata only. Opt-in details live in a separate expiring cache."""
 
 from collections import Counter
 import json
