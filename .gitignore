@@ -5,3 +5,5 @@ __pycache__/
 .venv/
 .env
 *.log
+*.sqlite3*
+*.db

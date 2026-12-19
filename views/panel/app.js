@@ -3,6 +3,7 @@ const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const icons = {
+  chart:"M3 3v18h18M8 16v-4m5 4V6m5 10V9",
   save:"M5 4h12l3 3v13H4V4h1Zm3 0v6h8V4M8 20v-6h8v6",
   refresh:"M20 11a8 8 0 1 0-2 6m2-13v7h-7",
   undo:"M4 5v6h6M4 11a8 8 0 1 1 2 7",
@@ -134,6 +135,7 @@ function tab(id){
     if(b.dataset.tab===id)b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current");
   });
+  if(id==="inspector")loadTraces();
   all("section").forEach(s=>s.hidden=s.id!==id);
 }
 all("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
@@ -157,9 +159,11 @@ function field(label,value,options){
 }
 function parseLine(line,topic){
   if(topic){
-    const [kind,name,keys,...body]=line.split("|").map(x=>x.trim());
+    const [spec,name,keys,...body]=line.split("|").map(x=>x.trim());
+    const [kind,parameters,...invalid]=spec.split("@");
+    if(invalid.length || (parameters!==undefined && !/^\d{1,3},\d{1,2},\d{1,2}$/.test(parameters)))return null;
     if(!["规则","提醒","背景"].includes(kind)||!body.length)return null;
-    return [kind,name,keys,body.join("|")];
+    return [kind,name,keys,body.join("|"),...(parameters||"0,1,0").split(",")];
   }
   const m=line.trim().match(/^(群|私)[:：](\d*)\s*=\s*(A|B|A 友人引导|B 猫神引导|友人引导|猫神引导|关闭)$/i);
   if(!m)return null;
@@ -183,6 +187,19 @@ function rows(key,focus=false){
       field("指定方案",vals[2],{A:"A 友人引导",B:"B 猫神引导",关闭:"关闭"})
     ];
     if(!topic)fields[1].inputMode="numeric";
+    const advanced=el("details","","advanced");
+    const options=el("div","","placement");
+    if(topic){
+      advanced.append(el("summary","注入位置"),options);
+      ["优先级","持续轮数","注入深度"].forEach((label,index)=>{
+        const wrapper=el("label",label);
+        const input=field(label,vals[index+4]);
+        input.type="number";input.min=index===1?1:0;input.max=index===0?999:32;
+        fields.push(input);
+        wrapper.append(input);options.append(wrapper);
+      });
+      if(vals.slice(4).join(",")!=="0,1,0")advanced.open=true;
+    }
     function sync(){
       draft[key]=lines.join("\n");
       $("#"+key).value=draft[key];
@@ -193,14 +210,17 @@ function rows(key,focus=false){
         if(!topic&&index===1)node.value=node.value.replace(/\D/g,"").slice(0,20);
         if(topic&&index<3)node.value=node.value.replaceAll("|","｜");
         const v=fields.map(x=>x.value);
-        lines[i]=topic?v.join("|"):v[0]+":"+v[1]+"="+v[2];
+        const params=v.slice(4).join(",");
+        if(topic&&params!=="0,1,0")v[0]+="@"+params;
+        lines[i]=topic?v.slice(0,4).join("|"):v[0]+":"+v[1]+"="+v[2];
         sync();
       };
     });
-    row.append(...fields,removeButton(topic?"删除条目":"删除规则",()=>{
+    row.append(...fields.slice(0,4),removeButton(topic?"删除条目":"删除规则",()=>{
       lines.splice(i,1);
       sync();rows(key);
     }));
+    if(topic)row.append(advanced);
     container.append(row);
   });
   if(focus)container.lastElementChild?.querySelector("input")?.focus();
@@ -217,7 +237,8 @@ $("#addRoute").onclick=()=>appendRow("routes","群:=A");
 all("[data-key]").forEach(node=>{
   const k=node.dataset.key;
   node.oninput=()=>{
-    draft[k]=node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
+    draft[k]=k==="force_reply"?node.value==="true":node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
+    if(k==="structured")$("#toolOptions").hidden=!draft.structured;
     if(k==="mode")updateMode();
     if(k==="archive")archiveHelp();
     if(["entries","routes"].includes(k))rows(k);
@@ -261,16 +282,19 @@ async function simulate(){
   const out=$("#results");
   out.replaceChildren(el("p","正在组装…"));
   try{
-    const r=await bridge.apiPost("preview",{mode,values:draft,messages,output:$("#sample").value});
+    const r=await bridge.apiPost("preview",{mode,values:draft,messages,output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked});
     if(id!==previewId)return;
     out.replaceChildren(el("h3",mode+" · 组装结果"));
     const chips=el("div","","chips");
     for(const s of ["原文 "+r.stats.recent+" 轮","归档 "+r.stats.archived+" 轮","注入 "+r.stats.active+" 条",r.structured?"结构化回复":"普通回复"])chips.append(el("span",s));
     out.append(chips,el("p",r.active.length?"命中条目 · "+r.active.join("、"):"本轮未命中话题条目。"));
+    out.append(chart(r.sizes));
+    out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
     detail("清洗后的正文",r.text||"（空）",true);
+    if(r.schema)detail("回复工具 · "+r.choice,JSON.stringify(r.schema,null,2));
     if(r.summary)detail("提取的小总结",r.summary);
     for(const [i,m] of r.messages.entries()){
-      const title=m.role==="system"?"系统指令与开场":m.role==="assistant"?"安安的回复":i===r.messages.length-1?"当前消息与末尾注入":"用户发言";
+      const title=typeof m.content==="string"&&m.content.startsWith('{"depth_injections"')?"深度注入":m.role==="system"?"系统指令与开场":m.role==="assistant"?"安安的回复":i===r.messages.length-1?"当前消息与末尾注入":"用户发言";
       const parts=Array.isArray(m.content)?m.content.map(p=>p.text):[m.content];
       detail(title,parts.map(pretty).join("\n\n"),i===r.messages.length-1);
     }
@@ -279,6 +303,67 @@ async function simulate(){
   }finally{if(id===previewId)$("#run").disabled=false;}
 }
 $("#run").onclick=simulate;
+function chart(values){
+  const node=el("div","","distribution");
+  const entries=Object.entries(values).filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]);
+  const total=entries.reduce((n,x)=>n+x[1],0);
+  node.append(el("h3","上下文构成"),el("p","各段按文本字符数估算，不含媒体字节与签名。"));
+  const band=el("div","","band");
+  node.append(band);
+  entries.forEach(([label,count],i)=>{
+    const part=el("div"),row=el("div","","slice");
+    const color=["#d87445","#9481ce","#57a497","#d7a744","#6d9dcc","#cf788b","#88a859","#96776c","#868796"][i%9];
+    const percent=(100*count/total).toFixed(1)+"%";
+    part.style.background=color;
+    part.style.width=percent;
+    part.title=label+" "+percent;
+    band.append(part);
+    const dot=el("i");
+    dot.style.background=color;
+    row.append(dot,el("span",label),el("strong",count.toLocaleString()+" 字符"),el("span",percent));
+    node.append(row);
+  });
+  return node;
+}
+let traces=[],traceId=0;
+function showTrace(){
+  const out=$("#report"),r=traces[Number($("#request").value)];
+  out.replaceChildren();
+  if(!r){
+    out.append(el("div","暂无记录。启用 A 或 B 后，下一次 Gemini 对话会出现在这里。","empty"));
+    const demo=el("button","用模拟数据预览 →","link");
+    demo.onclick=()=>{tab("preview");simulate();};out.append(demo);return;
+  }
+  const summary=el("div","","totals");
+  for(const [label,v] of [["输入 tokens",r.input],["其中命中缓存",r.cached],["输出 tokens",r.output]]){
+    const cell=el("div");cell.append(el("span",label),el("strong",v==null?"—":v.toLocaleString()));summary.append(cell);
+  }
+  const group=el("div","","columns report-grid"),right=el("div","","facts");
+  right.append(el("h3","本次处理"),el("p","第 "+r.step+" 步 · "+r.transport+(r.tools.length?" · "+r.tools.join("、"):"")));
+  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"原生回复回放",active:"话题命中",memories:"临时记忆",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
+    const row=el("div","","row");
+    row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);
+  }
+  group.append(chart(r.sizes),right);
+  out.append(summary,group,el("p","总量来自供应商回报。缺少统计时显示 —，每个工具步骤单独计数。"));
+}
+async function loadTraces(){
+  const id=++traceId, select=$("#request");
+  $("#refreshTraces").disabled=true;
+  try{
+    const data=await bridge.apiGet("traces");
+    if(id!==traceId)return;
+    traces=data.requests;select.replaceChildren();
+    traces.forEach((r,i)=>select.add(new Option(new Date(r.at*1000).toLocaleString("zh-CN",{hour12:false})+" · "+r.scope+" · "+r.mode+" · "+r.transport,i)));
+    select.disabled=!traces.length;
+    if(!traces.length)select.add(new Option("暂无请求",""));
+    showTrace();
+  }catch(e){
+    select.replaceChildren();$("#report").replaceChildren(el("p",e.message||"读取失败，请重新载入。"));
+  }finally{if(id===traceId)$("#refreshTraces").disabled=false;}
+}
+$("#request").onchange=showTrace;
+$("#refreshTraces").onclick=loadTraces;
 function render(snapshot,initial){
   server=snapshot;
   draft={...snapshot.values};
@@ -287,6 +372,7 @@ function render(snapshot,initial){
     if(node.type==="checkbox")node.checked=value;
     else node.value=value;
   });
+  $("#toolOptions").hidden=!draft.structured;
   updateMode();archiveHelp();rows("entries");rows("routes");
   editGuide(initial&&draft.mode.startsWith("B")?"B":initial?"A":guide);
   $("#ready").hidden=false;

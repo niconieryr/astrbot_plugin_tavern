@@ -6,6 +6,8 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 from .clean import visible
+from .bridge import reply_tool
+from .metrics import metrics
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
 
 
@@ -69,10 +71,30 @@ def preview(body):
     turn = Turn(
         config, mode, "preview", {"name": "小雨", "chat": "模拟群聊"}, [], None, None
     )
+    memory = body.get("memory", "")
+    if not isinstance(memory, str) or len(memory) > 4000:
+        raise ValueError("模拟记忆最多 4000 字。")
+    if memory.strip():
+        memory_part = {
+            "type": "text",
+            "_no_save": True,
+            "text": "<RAG-Faiss-Memory>" + memory + "</RAG-Faiss-Memory>",
+        }
+        history[-1]["content"] = [{"type": "text", "text": lines[-1]}, memory_part]
+        if body.get("repeat") is True:
+            history[-1]["content"].append(memory_part)
     messages = Preset().project(turn, history, True)
+    tool = reply_tool(turn) if turn.structured else None
     text, summary = visible(output)
     return {
         "messages": messages,
+        "schema": tool.parameters if tool else None,
+        "sizes": metrics(turn),
+        "choice": "强制"
+        if turn.structured and config.get("force_reply")
+        else "自动"
+        if turn.structured
+        else "纯文本",
         "stats": turn.stats,
         "active": list(turn.snapshot),
         "text": text,
@@ -89,6 +111,7 @@ class Panel:
     def register(self):
         for path, handler, method, title in (
             ("settings", self.settings, "GET", "读取酒馆设置"),
+            ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
             ("save", self.save, "POST", "保存酒馆设置"),
             ("preview", self.simulate, "POST", "模拟上下文与清洗"),
         ):
@@ -99,6 +122,14 @@ class Panel:
     def snapshot(self):
         values = {k: self.plugin.config.get(k, v) for k, v in DEFAULTS.items()}
         return {"values": values, "defaults": DEFAULTS, "revision": digest(values)}
+
+    async def traces(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        return json_response(
+            {"requests": list(self.plugin.bridge.traces)},
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def settings(self):
         if self.closed:

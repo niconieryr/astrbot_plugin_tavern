@@ -64,6 +64,59 @@
     "default": true,
     "hint": "只在本次请求提供。媒体解析沿用原生回复，普通文字也可直接返回。"
   },
+  "force_reply": {
+    "type": "bool",
+    "description": "强制工具回复",
+    "default": false,
+    "hint": "结构化模式下要求 Gemini 选择一个工具，允许先调用真实工具。"
+  },
+  "summaries": {
+    "type": "string",
+    "description": "小总结",
+    "default": "可选",
+    "hint": "控制回复工具的摘要字段。",
+    "options": [
+      "关闭",
+      "可选",
+      "必填"
+    ]
+  },
+  "chapters": {
+    "type": "bool",
+    "description": "阶段总结",
+    "default": true,
+    "hint": "在即将归档时，请模型同时概括这一批历史，无额外模型请求。"
+  },
+  "replay": {
+    "type": "bool",
+    "description": "回放已签名回复",
+    "default": true,
+    "hint": "仅同一模型、同一会话中匹配的真实调用。无签名时使用文本。"
+  },
+  "ledger": {
+    "type": "bool",
+    "description": "持久化摘要和状态",
+    "default": true,
+    "hint": "保存最近的摘要、发言人和话题快照。关闭后只用内存。"
+  },
+  "split_memory": {
+    "type": "bool",
+    "description": "分离临时记忆",
+    "default": true,
+    "hint": "将临时记忆和插件资料去重后放入末尾同步区。"
+  },
+  "delta": {
+    "type":"bool",
+    "description":"增量同步背景与规则",
+    "default":true,
+    "hint":"只传入基线和每轮变化。关闭后，末尾另附当前背景与规则的全文。"
+  },
+  "director": {
+    "type": "text",
+    "description": "当轮指令",
+    "default": "",
+    "hint": "每次请求在末尾独立注入。"
+  },
   "extra": {
     "type": "text",
     "description": "两种方案共用的末尾提醒",

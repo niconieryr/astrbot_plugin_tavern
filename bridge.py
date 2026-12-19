@@ -1,6 +1,8 @@
 """Send-only Gemini projection for AstrBot 4.30.5's native agent runner."""
 
 import inspect
+from copy import deepcopy
+from collections import deque
 from contextlib import aclosing
 from functools import wraps
 from weakref import WeakValueDictionary
@@ -8,7 +10,8 @@ from weakref import WeakValueDictionary
 from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.provider import LLMResponse
 
-from .clean import visible
+from .clean import visible, decode_args
+from .metrics import metrics, record
 from .preset import Preset
 
 NAME = "soliumbra_reply"
@@ -32,11 +35,63 @@ REPLY = FunctionTool(
 )
 
 
+def reply_tool(turn):
+    tool = deepcopy(REPLY)
+    props = tool.parameters["properties"]
+    required = tool.parameters["required"]
+    summary = turn.config.get("summaries", "可选")
+    if summary == "关闭":
+        props.pop("summary")
+    if summary == "必填":
+        required.append("summary")
+    if turn.chapter_key:
+        props["chapter"] = {
+            "type": "string",
+            "description": "根据 chapter_request 的轮次范围将公开对话概括为一段阶段总结，最多四百字。",
+        }
+        required.append("chapter")
+    tool.parameters["propertyOrdering"] = list(props)
+    return tool
+
+
+def dump_message(m):
+    if isinstance(m, dict):
+        return m.copy()
+    data = m.model_dump()
+    for field in ("_turn_continuation", "_no_save"):
+        if getattr(m, field, False):
+            data[field] = True
+    if isinstance(m.content, list):
+        data["content"] = [p.model_dump_for_context() for p in m.content]
+    return data
+
+
+def signed_call(reply, body):
+    if not body or len(reply.tools_call_ids) != 1:
+        return None
+    key = reply.tools_call_ids[0]
+    extra = reply.tools_call_extra_content.get(key) or {}
+    google = extra.get("google", {})
+    if not google.get("thought_signature") or google.get("server_parts"):
+        return None
+    args = reply.tools_call_args[0]
+    if (
+        not isinstance(args, dict)
+        or args.get("game_content") != body
+        or set(args) - {"game_content", "summary", "chapter"}
+    ):
+        return None
+    if any(not isinstance(v, str) or visible(v)[0] != v for v in args.values()):
+        return None
+    return reply.to_openai_tool_calls_model()[0].model_dump()
+
+
 class Bridge:
     def __init__(self):
         self.preset = Preset()
         self.active = WeakValueDictionary()
         self.bindings = {}
+        self.traces = deque(maxlen=40)
 
     def start(self, turn):
         if not self.bind(turn.provider):
@@ -62,15 +117,12 @@ class Bridge:
         ):
             return None, kwargs
         try:
-            messages = [
-                m.copy()
-                if isinstance(m, dict)
-                else {
-                    **m.model_dump(),
-                    "_turn_continuation": getattr(m, "_turn_continuation", False),
-                }
-                for m in kwargs["contexts"]
-            ]
+            messages = [dump_message(m) for m in kwargs["contexts"]]
+            turn.model = (
+                str(kwargs.get("model") or provider.provider_config.get("model", ""))
+                + ":"
+                + str(id(provider))
+            )
             tools = kwargs.get("func_tool")
             allowed = not tools or not tools.get_tool(NAME)
             modalities = provider.provider_config.get("modalities")
@@ -83,8 +135,11 @@ class Bridge:
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
                 request["func_tool"] = ToolSet(
-                    tools=[*(tools.tools if tools else []), REPLY]
+                    tools=[*(tools.tools if tools else []), reply_tool(turn)]
                 )
+                if turn.config.get("force_reply"):
+                    request["tool_choice"] = "required"
+            turn.sizes = metrics(turn, request.get("func_tool"))
             return turn, request
         except Exception as exc:
             logger.warning("安安酒馆组装失败，本次沿用原请求 (%s)", type(exc).__name__)
@@ -94,15 +149,44 @@ class Bridge:
         if reply.role == "err":
             return
         raw = reply.completion_text or ""
-        summary = ""
+        summary = chapter = ""
         names = reply.tools_call_name
+        transport = "纯文本"
+        signature = None
+        turn.pending = None
         if turn.structured and NAME in names:
             keep = [i for i, n in enumerate(names) if n != NAME]
             answers = [
-                args
+                decode_args(args)
                 for n, args in zip(names, reply.tools_call_args)
-                if n == NAME and isinstance(args, dict)
+                if n == NAME
             ]
+            if not keep:
+                reply.role = "assistant"
+                bodies = []
+                for answer in answers:
+                    value = next(
+                        (
+                            answer[k]
+                            for k in ("game_content", "game", "story_body")
+                            if isinstance(answer.get(k), str)
+                        ),
+                        "",
+                    )
+                    text, short = visible(value)
+                    if text and text not in bodies:
+                        bodies.append(text)
+                    if isinstance(answer.get("summary"), str):
+                        short = visible(answer["summary"])[0] or short
+                    summary = summary or short
+                    if turn.chapter_key and isinstance(answer.get("chapter"), str):
+                        chapter = visible(answer["chapter"])[0]
+                raw = "\n".join(bodies) or raw
+                if turn.config.get("replay", True) and len(answers) == 1:
+                    signature = signed_call(reply, raw)
+                transport = "结构化回复"
+            else:
+                raw = ""
             reply.tools_call_name = [names[i] for i in keep]
             reply.tools_call_args = [reply.tools_call_args[i] for i in keep]
             reply.tools_call_ids = [reply.tools_call_ids[i] for i in keep]
@@ -111,25 +195,33 @@ class Bridge:
                 for k, v in reply.tools_call_extra_content.items()
                 if k in reply.tools_call_ids
             }
-            if not keep:
-                reply.role = "assistant"
-                answer = answers[0] if answers else {}
-                if isinstance(answer.get("game_content"), str):
-                    raw = answer["game_content"]
-                if isinstance(answer.get("summary"), str):
-                    summary = visible(answer["summary"])[0]
-            else:
-                raw = ""
         body, short = visible(raw)
         if not reply.tools_call_name:
             if not body and (
                 raw or not (reply.result_chain and reply.result_chain.chain)
             ):
                 body = "刚才那句没说清楚，等我重新捋捋。"
-            self.preset.remember(turn, body, summary or short)
+            if turn.config.get("summaries") == "关闭":
+                summary = short = ""
+            self.preset.remember(turn, body, summary or short, chapter, signature)
+        else:
+            transport = "工具调用"
+        record(turn, reply, transport, list(reply.tools_call_name))
+        self.traces.appendleft(turn.steps[-1])
         if body != reply.completion_text:
             reply.completion_text = body
         reply.reasoning_content = ""
+
+    def retry_text(self, turn, exc):
+        if (
+            not turn
+            or not turn.stats.get("replayed")
+            or "signature" not in str(exc).lower()
+        ):
+            return False
+        turn.suppress_replay = True
+        logger.warning("历史回复签名无法回放，本轮恢复文本历史")
+        return True
 
     def bind(self, provider):
         if id(provider) in self.bindings:
@@ -160,7 +252,13 @@ class Bridge:
             turn, request = (
                 self.prepare(provider, kwargs) if not args else (None, kwargs)
             )
-            answer = await ask(*args, **request)
+            try:
+                answer = await ask(*args, **request)
+            except Exception as exc:
+                if not self.retry_text(turn, exc):
+                    raise
+                turn, request = self.prepare(provider, kwargs)
+                answer = await ask(*args, **request)
             if turn:
                 self.complete(turn, answer)
             return answer
@@ -170,7 +268,23 @@ class Bridge:
             turn, request = (
                 self.prepare(provider, kwargs) if not args else (None, kwargs)
             )
-            async with aclosing(stream(*args, **request)) as source:
+
+            async def responses():
+                produced = False
+                try:
+                    async with aclosing(stream(*args, **request)) as src:
+                        async for item in src:
+                            produced = True
+                            yield item
+                except Exception as exc:
+                    if produced or not self.retry_text(turn, exc):
+                        raise
+                    _, retry = self.prepare(provider, kwargs)
+                    async with aclosing(stream(*args, **retry)) as src:
+                        async for item in src:
+                            yield item
+
+            async with aclosing(responses()) as source:
                 async for item in source:
                     if turn:
                         # Gemini sends the complete text in the final item. Do not
@@ -198,6 +312,7 @@ class Bridge:
         return True
 
     def close(self):
+        self.traces.clear()
         self.active.clear()
         self.preset.notes.clear()
         for provider, pairs in self.bindings.values():

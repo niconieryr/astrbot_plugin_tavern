@@ -1,14 +1,17 @@
 """A pair of independently editable conversational guides for AstrBot."""
 
+import asyncio
+import json
 from collections import OrderedDict
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.provider import ProviderRequest
-from astrbot.api.star import Context, Star
+from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
 from .panel import Panel
+from .ledger import Ledger
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
@@ -25,6 +28,10 @@ class Tavern(Star):
         self.bridge = Bridge()
         self.stats = OrderedDict()
         self.panel = Panel(self)
+        self.ledger = Ledger(
+            StarTools.get_data_dir("astrbot_plugin_tavern") / "notes.sqlite3"
+        )
+        self.lock = asyncio.Lock()
 
     async def initialize(self):
         self.panel.register()
@@ -48,12 +55,32 @@ class Tavern(Star):
         """切换当前聊天的引导方案，可填 A、B、关闭、跟随、状态。"""
         key = session(event)
         option = option.strip()
+        if option == "清除归档":
+            conv = self.context.conversation_manager
+            cid = await conv.get_curr_conversation_id(event.unified_msg_origin)
+            if not cid:
+                yield event.plain_result("当前没有可清除的会话。")
+                return
+            scope = digest(key, cid)
+            async with self.lock:
+                await asyncio.to_thread(self.ledger.clear, scope)
+                for active in list(self.bridge.active.values()):
+                    if active.scope == scope:
+                        active.cleared = True
+                        active.records.clear()
+                notes = self.bridge.preset.notes
+                for k in list(notes):
+                    if notes[k]["scope"] == scope:
+                        notes.pop(k, None)
+                self.stats.pop(key, None)
+            yield event.plain_result("已清除当前会话的酒馆摘要和快照，原聊天记录保留。")
+            return
         if option == "跟随":
             await self.delete_kv_data(key)
         elif name := mode_name(option):
             await self.put_kv_data(key, name)
         elif option not in ("", "状态"):
-            yield event.plain_result("用法 /酒馆 A、B、关闭、跟随、状态")
+            yield event.plain_result("用法 /酒馆 A、B、关闭、跟随、状态、清除归档")
             return
         mode, source = await self.current(event)
         status = f"安安酒馆 · {MODES[mode]}（{source}）"
@@ -105,17 +132,47 @@ class Tavern(Star):
             cid,
             provider,
         )
+        original = getattr(req.conversation, "history", None)
+        if isinstance(original, str) and original:
+            try:
+                data = json.loads(original)
+                if isinstance(data, list):
+                    turn.original = data[-256:]
+            except (ValueError, RecursionError):
+                pass
         if not self.bridge.start(turn):
             self.record(key, "当前供应商不适用，已沿用原请求。")
             return
+        if cid and config.get("ledger", True):
+            try:
+                async with self.lock:
+                    turn.records = await asyncio.to_thread(self.ledger.read, turn.scope)
+            except Exception as exc:
+                logger.warning(
+                    "酒馆摘要读取失败，沿用可见历史 (%s)", type(exc).__name__
+                )
         event.set_extra(TURN, turn)
 
     @filter.on_agent_done()
     async def finish(self, event: AstrMessageEvent, run_context, llm_response):
         turn = event.get_extra(TURN)
         if turn:
-            self.bridge.finish(turn)
             event.set_extra(TURN, None)
+            if (
+                turn.pending
+                and turn.config.get("ledger", True)
+                and llm_response is not None
+                and llm_response.role != "err"
+            ):
+                try:
+                    async with self.lock:
+                        if not turn.cleared:
+                            await asyncio.to_thread(
+                                self.ledger.save, turn.scope, *turn.pending
+                            )
+                except Exception as exc:
+                    logger.warning("酒馆摘要写入失败 (%s)", type(exc).__name__)
+            self.bridge.finish(turn)
             s = turn.stats
             if s:
                 info = f"最近请求 {turn.mode} · 原文 {s['recent']} 轮 · 归档 {s['archived']} 轮 · 注入 {s['active']} 条"

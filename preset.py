@@ -6,8 +6,11 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
+from difflib import SequenceMatcher
+from collections import Counter
 
 from .clean import visible
+from .metrics import size
 
 SCHEMA = json.loads(
     Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
@@ -50,13 +53,27 @@ def route(config, group, sender):
     return mode_name(config.get("mode")) or "关闭"
 
 
+def topic_type(raw):
+    name, sep, params = raw.partition("@")
+    priority, duration, depth = 0, 1, 0
+    if sep:
+        if not re.fullmatch(r"[0-9]{1,3},[0-9]{1,2},[0-9]{1,2}", params):
+            raise ValueError("高级参数格式为 类型@优先级,持续轮数,深度")
+        priority, duration, depth = map(int, params.split(","))
+        if not (1 <= duration <= 32 and depth <= 32):
+            raise ValueError("持续范围 1–32 轮，深度范围 0–32 轮")
+    if name not in KINDS:
+        raise ValueError("未知的话题类型")
+    return KINDS[name], priority, duration, depth
+
+
 def entries(raw):
     result = {}
     for line in raw.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = [x.strip() for x in line.split("|", 3)]
-        if len(parts) != 4 or not all(parts) or parts[0] not in KINDS:
+        if len(parts) != 4 or not all(parts):
             raise ValueError("话题条目需要 类型|名称|关键词|内容")
         kind, name, keys, body = parts
         words = [
@@ -66,8 +83,9 @@ def entries(raw):
         ]
         if not words or name in result:
             raise ValueError("条目名称重复或关键词为空")
-        result[name] = (KINDS[kind], words, body)
-    return result
+        category, priority, duration, depth = topic_type(kind)
+        result[name] = (category, words, body, priority, duration, depth)
+    return dict(sorted(result.items(), key=lambda x: -x[1][3]))
 
 
 def message_text(m):
@@ -88,6 +106,112 @@ def is_user(m):
         and c
         and all(p.get("image_url", {}).get("tool_result_index") is not None for p in c)
     )
+
+
+def restore_markers(messages, turn):
+    # Some provider adapters serialize away private flags. Only match the
+    # supplied extra parts in the tail, after the original user's first part.
+    current = next((m for m in reversed(messages) if is_user(m)), None)
+    if not current or not isinstance(current.get("content"), list):
+        return
+    known = Counter()
+    for p in turn.parts:
+        data = p if isinstance(p, dict) else p.model_dump_for_context()
+        if data.get("_no_save") and data.get("type") == "text":
+            known[data.get("text")] += 1
+    parts = list(current["content"])
+    for i in range(len(parts) - 1, 0, -1):
+        text = parts[i].get("text")
+        if text and known[text]:
+            parts[i] = {**parts[i], "_no_save": True}
+            known[text] -= 1
+    current["content"] = parts
+
+
+def align(messages, original):
+    """Move only known injected blocks between two verified history anchors."""
+    if not original:
+        return messages, 0
+
+    def index(seq):
+        return [
+            (i, (m.get("role"), message_text(m)))
+            for i, m in enumerate(seq)
+            if isinstance(m, dict)
+            and m.get("role") in ("assistant", "user")
+            and message_text(m)
+        ]
+
+    old = index(original[-256:])
+    new = index(messages[-256:])
+    offset = max(len(messages) - 256, 0)
+    matcher = SequenceMatcher(
+        None, [v for _, v in old], [v for _, v in new], autojunk=False
+    )
+    changed = 0
+    for code, a, _, b, end in matcher.get_opcodes():
+        if code != "insert" or not a or a == len(old) or not b or end == len(new):
+            continue
+        for pos, _ in new[b:end]:
+            m = messages[pos + offset]
+            text = message_text(m)
+            if not is_user(m) or not text.strip().startswith(
+                ("<RAG-Faiss-Memory>", "<Agent-Recall-Policy>", "<memory_briefing>")
+            ):
+                continue
+            if not isinstance(m["content"], str) and (
+                len(m["content"]) != 1 or m["content"][0].get("type") != "text"
+            ):
+                continue
+            messages[pos + offset] = {
+                **m,
+                "_no_save": True,
+                "content": [{"type": "text", "text": text, "_no_save": True}],
+            }
+            changed += 1
+    return messages, changed
+
+
+def split_extras(messages, enabled):
+    """Trust host temporary flags, never infer user roles from their text."""
+    live = {}
+    seen = set()
+    cleaned = []
+    duplicates = 0
+    for msg in messages:
+        if (
+            msg["role"] != "user"
+            or msg.get("_turn_continuation")
+            or not isinstance(msg.get("content"), list)
+        ):
+            cleaned.append(msg)
+            continue
+        kept = []
+        for p in msg["content"]:
+            text = p.get("text", "")
+            if not (
+                enabled
+                and p.get("_no_save")
+                and p.get("type") == "text"
+                and text
+                and not MEDIA.search(text)
+            ):
+                kept.append(p)
+                continue
+            key = text.strip()
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+            category = "plugin_context"
+            if key.startswith(("<RAG-Faiss-Memory>", "<memory_briefing>")):
+                category = "memory_briefing"
+            elif key.startswith("<Agent-Recall-Policy>"):
+                category = "recall_policy"
+            live.setdefault(category, []).append(text)
+        if kept or not msg["content"] or not msg.get("_no_save"):
+            cleaned.append({**msg, "content": kept})
+    return cleaned, live, duplicates
 
 
 def user_parts(m, current):
@@ -128,6 +252,16 @@ class Turn:
     user: str = ""
     snapshot: dict = field(default_factory=dict)
     structured: bool = False
+    records: dict = field(default_factory=dict)
+    pending: tuple | None = None
+    previous: str = ""
+    chapter_key: str = ""
+    model: str = ""
+    sizes: dict = field(default_factory=dict)
+    steps: list = field(default_factory=list)
+    suppress_replay: bool = False
+    cleared: bool = False
+    original: list = field(default_factory=list)
 
 
 class Preset:
@@ -135,14 +269,24 @@ class Preset:
         # No persistent chat copy. A missing entry always falls back to actual history.
         self.notes = OrderedDict()
 
-    def remember(self, turn, body, summary):
-        if body and turn.cid:
+    def remember(self, turn, body, summary, chapter="", signed=None):
+        if body and turn.cid and not turn.cleared:
             k = digest(turn.scope, turn.user, body)
-            old = self.notes.get(k)
-            # Repeated identical exchanges can belong to different group members.
-            # Prefer an unknown speaker to attaching someone else's identity.
-            sender = turn.sender if old is None or old[0] == turn.sender else None
-            self.notes[k] = (sender, summary[:200], turn.snapshot)
+            old = self.notes.get(k) or turn.records.get(k)
+            sender = turn.sender
+            if old and old.get("sender") != sender:
+                sender = None
+            note = dict(
+                sender=sender,
+                summary=summary[:200],
+                state=turn.snapshot,
+                previous=turn.previous,
+                chapter=chapter[:600],
+                batch=turn.chapter_key,
+                scope=turn.scope,
+            )
+            turn.pending = (k, note)
+            self.notes[k] = {**note, "signed": signed, "model": turn.model}
             self.notes.move_to_end(k)
             while len(self.notes) > 1024:
                 self.notes.popitem(last=False)
@@ -156,6 +300,14 @@ class Preset:
         intro, _, tail = script.partition("{{history}}")
         rules = entries(config.get("entries", ""))
         scan = max(1, min(12, int(config.get("scan", 2))))
+        messages = [m.copy() for m in messages]
+        aligned = 0
+        if config.get("split_memory", True):
+            restore_markers(messages, turn)
+            messages, aligned = align(messages, turn.original)
+        messages, live, duplicates = split_extras(
+            messages, config.get("split_memory", True)
+        )
         head = []
         rounds = []
         for m in messages:
@@ -169,7 +321,15 @@ class Preset:
         turn.structured = bool(
             allow_tool and config.get("structured", True) and not media
         )
-        instructions = [IDENTITY, intro.strip(), FORMAT if turn.structured else PLAIN]
+        fmt = FORMAT if turn.structured else PLAIN
+        if turn.structured:
+            if config.get("force_reply"):
+                fmt = fmt.replace("最后优先", "最后必须").replace(
+                    "也可直接发正文。", ""
+                )
+            if config.get("summaries") == "关闭":
+                fmt = fmt.replace("，summary 仅概括本轮公开事实，不写分析", "")
+        instructions = [IDENTITY, intro.strip(), fmt]
         if config.get("world"):
             instructions.insert(1, config["world"])
         system = "\n\n".join(instructions)
@@ -182,10 +342,28 @@ class Preset:
         ]
         result.extend(m for m in head if m is not base)
         cutoff = archive_count(len(rounds) - 1, config.get("archive", "高"))
+        keep, step = LEVELS.get(config.get("archive", "高"), (0, 0))
+        turn.chapter_key = ""
+        previous_key = ""
+        keys = []
+        chapters = {}
+        matched = replayed = cleaned = 0
+        sizes = {
+            "人设与系统": len(message_text(base)) if base else 0,
+            "引导与规则": len(system),
+            "历史对话": 0,
+            "归档": 0,
+            "本轮消息": 0,
+            "工具交互": 0,
+            "临时资料": size(live) if live else 0,
+            "末尾同步": 0,
+        }
         archive = []
         history = []
         previous = {}
         window = []
+        pending_call = None
+        recent_users = []
         for i, group in enumerate(rounds):
             latest = i == len(rounds) - 1
             user, rest = user_parts(group[0], latest)
@@ -198,23 +376,52 @@ class Preset:
                 and not final.get("tool_calls")
             ):
                 reply, summary = visible(message_text(final))
+            if reply and reply != message_text(final):
+                cleaned += 1
+            key = digest(turn.scope, user, reply)
             saved = (
-                self.notes.get(digest(turn.scope, user, reply))
+                (self.notes.get(key) or turn.records.get(key))
                 if reply and turn.cid
                 else None
             )
-            sender = turn.sender if latest else saved[0] if saved else None
+            if saved and previous_key and saved["previous"] != previous_key:
+                saved = None
+            if latest:
+                turn.previous = previous_key
+                if (
+                    step
+                    and config.get("chapters", True)
+                    and turn.structured
+                    and len(keys) + 1 - cutoff == keep + step
+                ):
+                    turn.chapter_key = digest(keys[cutoff : cutoff + step])
+            else:
+                previous_key = key
+                keys.append(key)
+            sender = turn.sender if latest else saved["sender"] if saved else None
             window.append(user.casefold())
             active = {
                 name: (kind, body)
-                for name, (kind, keys, body) in rules.items()
+                for name, (
+                    kind,
+                    words,
+                    body,
+                    priority,
+                    duration,
+                    depth,
+                ) in rules.items()
                 if any(
-                    k == "*" or any(k in line for line in window[-scan:]) for k in keys
+                    k == "*"
+                    or any(k in line for line in window[-(scan + duration - 1) :])
+                    for k in words
                 )
             }
             if saved:
-                summary = saved[1] or summary
-                active = saved[2]
+                matched += 1
+                summary = saved["summary"] or summary
+                active = saved["state"]
+                if saved.get("chapter") and config.get("chapters", True):
+                    chapters[saved["batch"]] = saved["chapter"]
             if reply:
                 window[-1] += "\n" + reply.casefold()
             if latest:
@@ -240,7 +447,11 @@ class Preset:
                 added = {
                     k: v
                     for k, (t, v) in active.items()
-                    if t == kind and previous.get(k) != (t, v)
+                    if t == kind
+                    and previous.get(k) != (t, v)
+                    and not (
+                        latest and (kind == "d0" or (rules[k][5] and recent_users))
+                    )
                 }
                 removed = [
                     k
@@ -262,17 +473,57 @@ class Preset:
                     },
                     "live_d0_directives": [v for t, v in active.values() if t == "d0"],
                 }
+                if turn.chapter_key:
+                    sync["chapter_request"] = (
+                        f"只概括近期原文中最早的 {step} 轮已完成对话。只写已核实的公开事实、约定和变化，保留人物归属，不要总结其后的内容。"
+                    )
+                if config.get("delta", True):
+                    sync.pop("live_world_state")
+                    sync.pop("live_rules")
+                if config.get("director"):
+                    sync["director_note"] = config["director"]
                 if tail.strip():
                     sync["guide_end"] = tail.strip()
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
-            # Keep actual media and temporary plugin parts separate from user_input.
-            content = [{"type": "text", "text": dumps(payload)}, *rest]
-            if latest:
-                content.append(
-                    {"type": "text", "text": dumps({"context": "sync", **sync})}
+            sizes["本轮消息" if latest else "历史对话"] += size(
+                {k: v for k, v in payload.items() if k != "archived_chapters"}
+            )
+            if pending_call:
+                history.append(
+                    {
+                        "role": "tool",
+                        "name": "soliumbra_reply",
+                        "tool_call_id": pending_call,
+                        "content": dumps(payload),
+                    }
                 )
-            history.append({"role": "user", "content": content})
+                pending_call = None
+                content = list(rest)
+            else:
+                content = [{"type": "text", "text": dumps(payload)}, *rest]
+            if latest:
+                for name, (kind, body) in active.items():
+                    depth = rules[name][5]
+                    if depth and recent_users:
+                        dest = recent_users[-min(depth, len(recent_users))]
+                        dest.setdefault(name, body)
+                        if kind == "d0":
+                            sync["live_d0_directives"].remove(body)
+                        elif not config.get("delta", True):
+                            sync[
+                                "live_world_state" if kind == "info" else "live_rules"
+                            ].pop(name, None)
+                sizes["末尾同步"] = size(sync)
+                content.append(
+                    {"type": "text", "text": dumps({"context": "sync", **sync, **live})}
+                )
+            if not latest:
+                slot = {}
+                recent_users.append(slot)
+                history.append({"slot": slot})
+            if content:
+                history.append({"role": "user", "content": content})
             for item in group[1:]:
                 if (
                     item is final
@@ -281,6 +532,22 @@ class Preset:
                     and not item.get("tool_calls")
                 ):
                     if reply:
+                        signed = saved.get("signed") if saved else None
+                        if (
+                            signed
+                            and saved["model"] == turn.model
+                            and config.get("replay", True)
+                            and turn.structured
+                            and not turn.suppress_replay
+                        ):
+                            history.append(
+                                {"role": "assistant", "tool_calls": [signed]}
+                            )
+                            replayed += 1
+                            pending_call = signed["id"]
+                            sizes["历史对话"] += len(signed["function"]["arguments"])
+                            continue
+                        sizes["历史对话"] += len(reply)
                         history.append(
                             {
                                 "role": "assistant",
@@ -290,8 +557,44 @@ class Preset:
                             }
                         )
                 else:
+                    if item["role"] == "tool" or item.get("tool_calls"):
+                        sizes["工具交互"] += len(str(item.get("content") or "")) + sum(
+                            len(str(x.get("function", {})))
+                            for x in item.get("tool_calls") or []
+                        )
                     history.append(item)
+        if archive:
+            compact = []
+            for start in range(0, cutoff, step):
+                chapter = chapters.get(digest(keys[start : start + step]))
+                if chapter:
+                    compact.append({"chapter": chapter, "turns": step})
+                else:
+                    compact.extend(archive[start : start + step])
+            first = next(m for m in history if m.get("role") == "user")["content"][0]
+            data = json.loads(first["text"])
+            data["archived_chapters"] = compact
+            first["text"] = dumps(data)
+            sizes["归档"] = size(compact)
+        resolved = []
+        for m in history:
+            if "slot" not in m:
+                resolved.append(m)
+            elif m["slot"]:
+                text = dumps({"depth_injections": m["slot"]})
+                sizes["引导与规则"] += len(text)
+                resolved.append({"role": "user", "content": text})
+        history = resolved
+        turn.sizes = sizes
         turn.stats = {
+            "aligned": aligned,
+            "duplicates": duplicates,
+            "cleaned": cleaned,
+            "matched": matched,
+            "replayed": replayed,
+            "chapters": sum("chapter" in x for x in compact) if archive else 0,
+            "memories": len(live.get("memory_briefing", [])),
+            "temporary": sum(map(len, live.values())),
             "archived": cutoff,
             "recent": len(rounds) - 1 - cutoff,
             "active": len(previous),

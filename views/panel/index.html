@@ -24,6 +24,7 @@
   <button data-tab="topics" data-icon="layers">话题注入</button>
   <button data-tab="sessions" data-icon="tune">会话设置</button>
   <button data-tab="preview" data-icon="play">组装预览</button>
+  <button data-tab="inspector" data-icon="chart">上下文透视</button>
 </nav>
 <section id="guides">
   <div class="row heading"><h2>引导对话</h2><label class="inline">全局方案<select id="mode" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></label></div>
@@ -49,6 +50,7 @@
   <article class="padded">
     <div class="row"><label for="scan">关键词回看轮数</label><input id="scan" data-key="scan" type="number" min="1" max="12"></div>
     <p>含本轮发言。多个关键词用逗号分隔，匹配任意一个即生效。填 * 表示常驻。</p>
+    <p>在每条的「注入位置」里调整优先级、持续时间与深度。数值越大越先注入，深度 0 表示当前轮，1 表示上一轮。</p>
     <div id="entries-list"></div>
     <details class="raw"><summary>批量编辑原文</summary>
       <p>每行一条，格式为「类型 | 名称 | 关键词 | 内容」。以 # 开头的行作为注释。</p>
@@ -68,13 +70,33 @@
     <div id="routes-list"></div>
     <details class="raw"><summary>批量编辑原文</summary><p>每行一条，例如 群:123=A 或 私:456=关闭。</p><textarea data-key="routes" id="routes" aria-label="会话原文"></textarea></details>
   </article>
-  <h2 class="heading">上下文与回复</h2>
+  <h2 class="heading">上下文与回复</h2><div class="columns controls">
   <article class="padded">
     <div class="row"><label for="archive">历史归档</label><select data-key="archive" id="archive"><option>关闭</option><option>短</option><option>标准</option><option>高</option><option>超高</option></select></div>
     <p id="archiveHelp"></p>
-    <div class="row divided"><label for="structured">结构化回复</label><input id="structured" type="checkbox" role="switch" data-key="structured"></div>
-    <p>允许 Gemini 单独提交正文和小总结，原生音视频仍走媒体插件的回复流程。</p>
+    <div class="row divided"><label for="ledger">持久化摘要与话题快照</label><input type="checkbox" role="switch" id="ledger" data-key="ledger"></div>
+    <p>重载后复用同一会话的匹配记录。每个会话最多 128 条，有效期 30 天。关闭后暂停读写，已有记录保留。管理员发送 /酒馆 清除归档 可清除当前会话的酒馆记录。</p>
+    <div class="row divided"><label for="split">分离临时记忆</label><input type="checkbox" role="switch" id="split" data-key="split_memory"></div>
+    <p>将 LivingMemory 记忆、回忆规则与其他临时文字分开，重复内容只保留一份。</p>
+    <div class="row divided"><label for="delta">增量同步背景与规则</label><input type="checkbox" role="switch" id="delta" data-key="delta"></div>
+    <p>从首轮设定开始，仅记录每轮变化。关闭后，在末尾再附上当前生效的背景和规则。</p>
+    <label class="block" for="director">当轮指令</label>
+    <textarea id="director" data-key="director" placeholder="独立放在同步区，不进入历史快照。"></textarea>
   </article>
+  <article class="padded">
+    <div class="row"><label for="structured">结构化回复</label><input id="structured" type="checkbox" role="switch" data-key="structured"></div>
+    <p>关闭后用纯文本答复。原生媒体解析仍走媒体插件的回复流程。</p>
+    <div id="toolOptions">
+      <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
+      <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
+      <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>
+      <p>只影响回复工具字段。小总结用于归档，不作为聊天正文发送。</p>
+      <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
+      <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
+      <div class="row divided"><label for="replay">原生回放已签名的回复</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
+      <p>只使用本次加载后同一模型返回的有效签名。旧记录使用文本历史。</p>
+    </div>
+  </article></div>
 </section>
 <section id="preview" hidden>
   <div class="row heading"><h2>组装预览</h2><button id="run" class="primary" data-icon="play">运行预览</button></div>
@@ -84,11 +106,20 @@
       <label class="block" for="testMode">使用方案</label><select id="testMode"><option value="A">A 友人引导</option><option value="B">B 猫神引导</option></select>
       <div id="turns"></div><button class="link" id="addTurn" data-icon="plus">添加一轮历史</button>
       <label class="block" for="latest">小雨的最新消息</label><textarea id="latest" maxlength="2000">我刚刷完一个两小时的视频，怎么都凌晨一点了……</textarea>
+      <details class="raw"><summary>模拟 LivingMemory 注入</summary><textarea id="memory" maxlength="4000" aria-label="模拟记忆" placeholder="例如，小雨说过明早有课。"></textarea><div class="row"><label for="repeat">重复注入一次，测试去重</label><input type="checkbox" id="repeat" role="switch"></div></details>
       <label class="block" for="sample">模拟模型输出</label><textarea id="sample" maxlength="4000">&lt;game&gt;你还真是卡着十一点点开视频的啊。&lt;/game&gt;
 &lt;summary&gt;小雨熬夜看视频。&lt;/summary&gt;</textarea>
     </article>
     <article class="padded" id="results"><h3>组装结果</h3><p>点击「运行预览」查看生效的条目、请求和清洗结果。</p></article>
   </div>
+</section>
+<section id="inspector" hidden>
+  <div class="row heading"><h2>上下文透视</h2><button id="refreshTraces" data-icon="refresh">刷新记录</button></div>
+  <article class="padded">
+    <div class="row trace-top"><label for="request">模型请求</label><select id="request" aria-label="选择模型请求"></select></div>
+    <p>最近 40 次已完成的模型调用。按会话短码区分，重载后清空。这里只显示统计和工具名称，不保留消息正文与工具参数。</p>
+    <div id="report" aria-live="polite"></div>
+  </article>
 </section>
 </div>
 </main>
