@@ -199,7 +199,7 @@ class Panel:
             or not isinstance(key, str)
         ):
             return error_response("未开启请求详情或插件已重载。", status_code=200)
-        detail = self.plugin.bridge.inspector.get(key)
+        detail = self.plugin.bridge.inspector.detail(key, self.plugin.bridge.traces)
         if detail is None:
             return error_response("详情已过期或被清除。", status_code=200)
         return json_response(detail, headers={"Cache-Control": "no-store"})

@@ -60,6 +60,76 @@ def encode(value):
     ).encode()
 
 
+def attach_returns(calls, detail):
+    """Only the last tool batch in the immediately following step is new."""
+    body = detail["request"]
+    results = []
+    for msg in reversed(body.get("contents") or body.get("contexts") or []):
+        if msg.get("role") in ("assistant", "model"):
+            break
+        if msg.get("role") == "tool":
+            results.insert(
+                0, (msg.get("tool_call_id"), msg.get("name"), msg.get("content"))
+            )
+        batch = []
+        for part in msg.get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            response = part.get("functionResponse") or part.get("function_response")
+            if isinstance(response, dict):
+                data = response.get("response")
+                if isinstance(data, dict) and "content" in data:
+                    data = data["content"]
+                batch.append((response.get("id"), response.get("name"), data))
+        results[:0] = batch
+    pending = [call for call in calls if not call.get("reply")]
+    for index, (key, name, value) in enumerate(results):
+        # Gemini may use the function name itself as a placeholder ID.
+        # Do not guess a match across different concrete IDs.
+        matches = [
+            call
+            for call in pending
+            if (not name or call["name"] == name)
+            and (call.get("id") or call["name"]) == (key or name)
+        ]
+        if not matches:
+            continue
+        if len(matches) > 1:
+            count = sum(
+                (k or n) == (key or name) and n == name for k, n, _ in results[index:]
+            )
+            if count != len(matches):
+                continue
+        call = matches[0]
+        pending.remove(call)
+        call.update(result=value, source=detail["source"])
+
+
+def read_result(result):
+    if result is None:
+        return {"status": "empty"}
+    texts = []
+    size = 0
+    for part in result.content or []:
+        text = getattr(part, "text", None)
+        if not isinstance(text, str):
+            text = "〔非文本内容已隐藏〕"
+        size += len(text)
+        if size > MAX_BODY:
+            return {"status": "limited"}
+        if text.lstrip().startswith(("{", "[")):
+            try:
+                text = encode(clean(json.loads(text))).decode()
+            except ValueError:
+                pass
+        texts.append(text)
+    return {
+        "status": "error" if getattr(result, "isError", False) else "returned",
+        "source": "hook",
+        "result": clean("\n".join(texts)),
+    }
+
+
 class Inspector:
     def __init__(self):
         self.items = OrderedDict()
@@ -167,6 +237,81 @@ class Inspector:
                 self.timer = asyncio.get_running_loop().call_later(TTL, self.tick)
         except Exception:
             step["detail_error"] = True
+
+    def tool_result(self, step, name, arguments, result):
+        """Capture execution even if a tool ends the agent loop without another POST."""
+        try:
+            self.expire()
+            key = step.get("detail_id")
+            if key not in self.items:
+                return
+            deadline, scope, raw = self.items[key]
+            data = json.loads(raw)
+            args = clean(arguments or {})
+            call = next(
+                (
+                    c
+                    for c in data["output"]["calls"]
+                    if not c.get("reply")
+                    and "status" not in c
+                    and c["name"] == name
+                    and c["args"] == args
+                ),
+                None,
+            )
+            if call is None:
+                return
+            call.update(read_result(result))
+            updated = encode(data)
+            if (
+                len(updated) > MAX_BODY
+                or self.total + len(updated) - len(raw) > MAX_TOTAL
+            ):
+                call.pop("result", None)
+                call["status"] = "limited"
+                updated = encode(data)
+                if (
+                    len(updated) > MAX_BODY
+                    or self.total + len(updated) - len(raw) > MAX_TOTAL
+                ):
+                    return
+            self.items[key] = (deadline, scope, updated)
+            self.total += len(updated) - len(raw)
+            step["responses"] = step.get("responses", 0) + 1
+        except Exception:
+            step["result_error"] = True
+
+    def detail(self, key, traces):
+        selected = next((s for s in traces if s.get("detail_id") == key), None)
+        if selected is None:
+            return None
+        timeline = []
+        selected_data = None
+        remaining = TTL
+        for step in reversed(traces):
+            if step["turn_id"] != selected["turn_id"]:
+                continue
+            info = {
+                "step": step["step"],
+                "at": step["at"],
+                "transport": step["transport"],
+            }
+            data = self.get(step.get("detail_id"))
+            if data:
+                remaining = min(remaining, data["remaining"])
+                info["output"] = data["output"]
+                if (
+                    timeline
+                    and "output" in timeline[-1]
+                    and timeline[-1]["step"] + 1 == step["step"]
+                ):
+                    attach_returns(timeline[-1]["output"]["calls"], data)
+                if step.get("detail_id") == key:
+                    selected_data = data
+            timeline.append(info)
+        if selected_data is None:
+            return None
+        return {**selected_data, "timeline": timeline, "remaining": remaining}
 
     def drop(self):
         _, (_, _, raw) = self.items.popitem(last=False)

@@ -436,7 +436,8 @@ function closeDetail(){
   detailId=null;
   $("#detailView").hidden=true;
   $("#detailView").replaceChildren();
-  $("#openDetail").textContent="查看请求和输出";
+  $("#openDetail").textContent="查看请求与本轮过程";
+  detailVersion=null;
 }
 function parsePart(v){
   if(typeof v==="string"&&/^[\s]*[\[{]/.test(v)){
@@ -447,34 +448,83 @@ function parsePart(v){
 function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 function segments(body){
   const rows=[];
-  const add=(label,value)=>rows.push([label,asText(value)]);
-  const labels={init_world:"初始设定",sync:"末尾同步",user_input:"用户输入",sender:"发言人",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"归档",soliumbra_reply:"历史回复",activated_info:"新增背景",activated_rules:"新增规则"};
-  Object.assign(labels,{quoted_messages:"引用消息",time:"时间",group:"群聊",notices:"附加提醒",tool_history:"历史工具摘录",memory_clues:"按记忆顺序匹配的发言人线索"});
-  function part(label,p){
-    const call=p?.functionCall||p?.function_call;
-    const result=p?.functionResponse||p?.function_response;
-    if(call)return add(label+" · 工具调用 · "+call.name,call.args??call);
-    if(result)return add(label+" · 工具返回 · "+result.name,parsePart(result.response?.content??result.response));
-    const value=parsePart(p?.text??p);
-    if(typeof value==="string"&&label.startsWith("系统指令")&&value.includes("<style_examples>")){
-      const match=value.match(/\n<style_examples>\n(.*?)\n<\/style_examples>$/s);
-      if(match){add(label,value.slice(0,match.index));add("人设示例 · 仅供模仿语气",parsePart(match[1]));return;}
-    }
-    if(value&&typeof value==="object"&&("user_input" in value||"context" in value||"soliumbra_reply" in value)){
-      const head=value.context?label+" · "+(labels[value.context]||value.context):label;
-      for(const [key,v] of Object.entries(value)){
-        if(key!=="context")add(head+" · "+(labels[key]||key),Array.isArray(v)&&v.every(x=>typeof x==="string")?v.join("\n\n"):v);
-      }
-    }else add(label,value);
+  const labels={memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",chapter_request:"阶段总结要求"};
+  const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
+  function system(p){
+    const text=p?.text??p;
+    const match=typeof text==="string"&&text.match(/\n<style_examples>\n(.*?)\n<\/style_examples>$/s);
+    add("系统指令 · 人设与引导",match?text.slice(0,match.index):text);
+    if(match)add("人设示例 · 仅供模仿语气",parsePart(match[1]));
   }
   const sys=body.systemInstruction??body.system_instruction;
-  if(sys)for(const p of sys.parts||[sys])part("系统指令 · 人设与引导",p);
+  if(sys)for(const p of sys.parts||[sys])system(p);
+  let latest;
   (body.contents||body.contexts||[]).forEach((msg,i)=>{
-    const title=(i+1)+" · "+({user:"用户",model:"模型",assistant:"模型",tool:"工具返回",system:"系统指令"}[msg.role]||msg.role);
     const parts=msg.parts??msg.content??[];
-    for(const p of Array.isArray(parts)?parts:[parts])part(title,p);
-    for(const call of msg.tool_calls||[])add(title+" · 工具调用 · "+call.function.name,parsePart(call.function.arguments));
+    const num=(i+1)+" · ";
+    const extras=[];
+    let card;
+    function field(label,value,role){
+      if(!card){
+        card={title:num+role,fields:[]};
+        rows.push(card);
+      }
+      card.fields.push([label,asText(value)]);
+    }
+    function payload(v){
+      if(v.user_input!==undefined){
+        const sender=v.sender||{};
+        const who=[sender.name,sender.id,sender.chat,v.group,v.time].filter(Boolean);
+        const input=asText(v.user_input).replace(/\[Image (\d+)( in quoted message)?: original path [^\]\r\n]+\]/g,
+          (_,n,quoted)=>"〔"+(quoted?"引用图片":"图片")+" "+n+"〕");
+        field("",input,"用户消息");
+        card.title=num+"用户消息";
+        card.meta=who.join(" · ");
+        card.preview=input;
+        latest=card;
+        for(const q of v.quoted_messages||[])field("引用"+(q.name?" · "+q.name:""),q.text??q);
+        for(const h of v.tool_history||[])field("历史工具摘录 · "+h.tool,h.excerpt);
+        if(v.notices?.length)field("附加提醒",v.notices.join("\n"));
+      }
+      for(const [key,value] of Object.entries(v)){
+        if(["context","user_input","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
+        const prefix=v.context==="sync"?"末尾同步 · ":"";
+        extras.push([num+prefix+(labels[key]||key),Array.isArray(value)&&value.every(x=>typeof x==="string")?value.join("\n\n"):value]);
+      }
+    }
+    function answer(args){
+      field("",args?.game_content??args,"安安的回复");
+      card.preview=asText(args?.game_content??args);
+      if(args?.summary)field("小总结",args.summary);
+      if(args?.chapter)field("阶段总结",args.chapter);
+    }
+    function invoke(name,args){
+      if(name==="soliumbra_reply")answer(args);
+      else field(name,args,"工具调用");
+    }
+    function returned(name,value){
+      if(name==="soliumbra_reply"&&value?.user_input!==undefined)payload(value);
+      else field(name,value,"工具返回");
+    }
+    if(msg.role==="tool")returned(msg.name,parsePart(parts));
+    else for(const p of Array.isArray(parts)?parts:[parts]){
+      if(msg.role==="system"){system(p);continue;}
+      const call=p?.functionCall||p?.function_call;
+      const result=p?.functionResponse||p?.function_response;
+      if(call){invoke(call.name,call.args??call);continue;}
+      if(result){returned(result.name,parsePart(result.response?.content??result.response));continue;}
+      if(p?.inlineData||p?.inline_data||p?.fileData||p?.file_data||["image_url","audio_url","video_url"].includes(p?.type)){
+        field("附件","媒体数据已隐藏","媒体附件");continue;
+      }
+      const value=parsePart(p?.text??p);
+      if(value?.soliumbra_reply)answer(value.soliumbra_reply);
+      else if(value?.user_input!==undefined||value?.context==="sync"||value?.depth_injections)payload(value);
+      else if(value!==""&&value!=null)field("",value,msg.role==="user"?"用户消息":"模型消息");
+    }
+    for(const call of msg.tool_calls||[])invoke(call.function.name,parsePart(call.function.arguments));
+    for(const [title,value] of extras)add(title,value);
   });
+  if(latest){latest.title=latest.title.replace("用户消息","本轮用户消息");latest.open=true;}
   for(const [key,val] of Object.entries(body)){
     if(!["contents","contexts","systemInstruction","system_instruction","tools"].includes(key))add("参数 · "+key,val);
   }
@@ -483,26 +533,67 @@ function segments(body){
   }
   return rows;
 }
-function renderDetail(d,r){
-  const host=$("#detailView"),o=d.output;
+function outputRows(step,full){
+  const o=step.output, rows=[];
+  const prefix=full?"第 "+step.step+" 步 · ":"";
+  const add=(title,...fields)=>rows.push({title:prefix+title,fields});
+  if(!o){add("详情不可用",["","该步未记录、已过期或被清除。"]);return rows;}
+  if(o.text&&(!full||o.text!==o.visible))add("模型返回文本",["",o.text]);
+  let index=0;
+  for(const call of o.calls||[]){
+    if(call.reply){
+      if(!full)add("回复参数 · "+call.name,["",asText(call.args)]);
+      continue;
+    }
+    const source={gemini:"回传 Gemini",projected:"发送前副本",hook:"执行回调"}[call.source];
+    const unavailable={limited:"返回过大，未保留详情。",empty:"工具没有返回值，可能已直接发送消息。"};
+    const value=Object.hasOwn(call,"result")?asText(parsePart(call.result))||"（空字符串）":unavailable[call.status]||"尚未收到返回，或未能匹配执行记录。";
+    let label=call.status==="error"?"工具报错":"工具返回";
+    if(call.name==="get_group_message_history"&&/^id,time,role,sender,text\r?\nhas_more=false/.test(value))label+=" · 未匹配到群消息";
+    if(call.name==="recall_long_term_memory"){
+      const hits=parsePart(call.result)?.results;
+      if(Array.isArray(hits))label+=" · "+hits.length+" 条记忆";
+    }
+    add("调用 "+(++index)+" · "+call.name,["调用参数",asText(call.args)],[label+(source?" · "+source:""),value]);
+  }
+  if(o.visible||o.summary||o.chapter){
+    const fields=[];
+    if(o.visible)fields.push(["正文",o.visible]);
+    if(o.summary)fields.push(["本轮小总结",o.summary]);
+    if(o.chapter)fields.push(["阶段总结",o.chapter]);
+    add(step.transport==="工具调用"?"中间文本":"最终回复",...fields);
+  }
+  return rows;
+}
+function renderDetail(d,r,state){
+  const host=$("#detailView");
   const tabs=el("div","","inspect-tabs"),list=el("div"),search=el("input");
   const source={gemini:"Gemini 请求体",projected:"发送前组装副本（未捕获网络请求）",limited:"请求体超限"}[d.source];
-  host.replaceChildren(el("div",d.model+" · 第 "+r.step+" 步 · "+source,"info"),
-    el("p","已过滤签名、媒体数据和常见凭据字段。输出取自供应商返回的正文和工具调用。"),tabs,list);
-  const output=[];
-  if(o.visible)output.push(["清洗后正文",o.visible]);
-  if(o.summary)output.push(["本轮小总结",o.summary]);
-  if(o.chapter)output.push(["阶段总结",o.chapter]);
-  if(o.text)output.push(["模型返回文本",o.text]);
-  for(const call of o.calls)output.push(["模型调用 · "+call.name,asText(call.args)]);
-  const views=[["请求分段",segments(d.request)],["模型输出",output],["JSON",[["请求与输出",asText(d)]]]];
-  let mode=0;
+  const timeline=d.timeline||[{...r,output:d.output}];
+  const count=timeline.reduce((n,s)=>n+(s.output?.calls||[]).filter(c=>!c.reply).length,0);
+  const path=el("div","","step-path");
+  for(const s of timeline){
+    const button=el("button","第 "+s.step+" 步 · "+s.transport);
+    button.disabled=!s.output||s.step===r.step;
+    button.setAttribute("aria-current",s.step===r.step?"step":"false");
+    button.onclick=()=>{
+      const i=traces.findIndex(t=>t.turn_id===r.turn_id&&t.step===s.step);
+      if(i<0)return;
+      $("#request").selectedIndex=i;showTrace();$("#openDetail").click();
+    };
+    path.append(button);
+  }
+  host.replaceChildren(el("div",d.model+" · 第 "+r.step+" 步 · "+source,"info"),path,
+    el("p","点击步骤切换请求。已隐藏媒体数据、签名和常见凭据。"),tabs,list);
+  const views=[["请求消息",()=>segments(d.request)],["本轮过程 · "+count+" 次工具",()=>timeline.flatMap(s=>outputRows(s,true))],
+    ["模型输出",()=>outputRows({...r,output:d.output},false)],["JSON",()=>[{title:"所选请求与本轮输出",fields:[["",asText(d)]]}]]];
   const buttons=views.map(([name],i)=>{
     const button=el("button",name);
-    button.onclick=()=>{mode=i;search.value="";draw();};
+    button.onclick=()=>{state.mode=i;state.query=search.value="";draw();};
     tabs.append(button);return button;
   });
   search.type="search";search.placeholder="搜索标题或内容";search.setAttribute("aria-label","搜索详情");
+  search.value=state.query;
   const expand=el("button","全部展开","link");
   expand.onclick=()=>{
     const items=[...list.querySelectorAll("details")],open=items.some(n=>!n.open);
@@ -510,35 +601,65 @@ function renderDetail(d,r){
   };
   tabs.append(search,expand);
   function draw(){
+    const mode=state.mode;
     buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===mode)));
-    const query=search.value.trim().toLowerCase();
-    const rows=views[mode][1].filter(([title,text])=>!query||(title+" "+text).toLowerCase().includes(query));
+    const query=state.query.trim().toLowerCase();
+    const view=views[mode];
+    view.rows??=view[1]();
+    const rows=view.rows.filter(row=>!query||[row.title,row.meta,...row.fields.flat()].join(" ").toLowerCase().includes(query));
     list.replaceChildren();
     const open=mode!==0||!!query;
     expand.textContent=open?"全部折叠":"全部展开";
-    rows.forEach(([title,text])=>{
-      const box=el("details");
-      box.open=open;
-      box.append(el("summary",title+" · "+text.length+" 字符"),el("pre",text,mode===2?"json":""));
+    if(mode===1&&timeline[0]?.step>1)list.append(el("p","更早的步骤已超出保留范围。"));
+    for(const row of rows){
+      const box=el("details"),heading=el("summary",row.title);
+      box.open=open||!!row.open;
+      if(row.meta)heading.append(el("span",row.meta,"msg-meta"));
+      if(row.preview)heading.append(el("span",row.preview.slice(0,110),"msg-preview"));
+      box.append(heading);
+      for(const [label,value] of row.fields){
+        const group=el("div","",label.startsWith("引用")?"part quote":"part");
+        if(label)group.append(el("div",label,"part-label"));
+        group.append(el("pre",value,mode===3?"json":""));
+        box.append(group);
+      }
       list.append(box);
-    });
-    if(!rows.length)list.append(el("p",query?"没有匹配的分段。":"没有可显示的内容。"));
+    }
+    if(!rows.length)list.append(el("p",query?"没有匹配的内容。":"没有可显示的内容。"));
   }
-  search.oninput=draw;draw();
+  search.oninput=()=>{state.query=search.value;draw();};draw();
+}
+let detailState,detailVersion,readId=0;
+function versionOf(r){
+  return traces.filter(s=>s.turn_id===r.turn_id).map(s=>[s.step,s.available,s.responses,s.result_error].join("/")).join(",");
+}
+async function readDetail(r){
+  const requestId=++readId;
+  const host=$("#detailView");
+  const version=versionOf(r);
+  try{
+    const data=await bridge.apiPost("detail",{id:r.detail_id});
+    if(detailId!==r.detail_id||requestId!==readId)return;
+    detailVersion=version;
+    renderDetail(data,r,detailState);
+    clearTimeout(detailTimer);
+    detailTimer=setTimeout(()=>{closeDetail();loadTraces();},Math.max(1,data.remaining??1800)*1000);
+  }catch(e){
+    if(detailId===r.detail_id&&requestId===readId){
+      detailVersion=null;
+      host.replaceChildren(el("p",e.message||"读取失败，请刷新。"));
+    }
+  }
 }
 $("#openDetail").onclick=async()=>{
   if(detailId){closeDetail();return;}
   const r=traces[Number($("#request").value)];
   if(!r?.available)return;
   detailId=r.detail_id;
+  detailState={mode:0,query:""};
   $("#openDetail").textContent="收起详情";
   const host=$("#detailView");host.hidden=false;host.replaceChildren(el("p","正在读取…"));
-  try{
-    const data=await bridge.apiPost("detail",{id:r.detail_id});
-    if(detailId!==r.detail_id)return;
-    renderDetail(data,r);
-    detailTimer=setTimeout(()=>{closeDetail();loadTraces();},Math.max(1,data.remaining??1800)*1000);
-  }catch(e){if(detailId===r.detail_id)host.replaceChildren(el("p",e.message||"读取失败，请刷新。"));}
+  await readDetail(r);
 };
 $("#clearDetails").onclick=async()=>{
   if(!await confirmAction("清空所有会话的请求和输出详情？","保留统计、小总结和原始聊天记录。"))return;
@@ -548,6 +669,7 @@ $("#clearDetails").onclick=async()=>{
 function showTrace(){
   const out=$("#report"),r=traces[Number($("#request").value)];
   if(!r?.available||r.detail_id!==detailId)closeDetail();
+  else if(detailId&&versionOf(r)!==detailVersion)readDetail(r);
   $("#detailBar").hidden=!r;
   $("#openDetail").disabled=!r?.available;
   $("#detailHint").textContent=r?.available?"":r?.detail_error?"记录失败":"未记录、已过期或已清除";

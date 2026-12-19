@@ -9,7 +9,7 @@ from astrbot.api.provider import LLMResponse
 from astrbot_plugin_tavern.bridge import Bridge, NAME
 from astrbot_plugin_tavern.panel import Panel
 from astrbot_plugin_tavern.preset import Turn
-from astrbot_plugin_tavern.inspection import clean
+from astrbot_plugin_tavern.inspection import clean, attach_returns
 
 
 def turn(p, scope="demo", active=True):
@@ -141,6 +141,97 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         self.b.inspector.finish(t, {"contexts": []}, {"text": "demo"}, step)
         self.assertFalse(step)
         self.assertFalse(self.b.inspector.items)
+
+    def send_step(self, t, calls, body=None):
+        self.b.inspector.begin(t)
+        if body:
+            t.capture.update(source="gemini", body=body)
+        self.b.complete(
+            t,
+            LLMResponse(
+                "tool",
+                tools_call_name=["lookup"] * len(calls),
+                tools_call_ids=calls,
+                tools_call_args=[{"q": k} for k in calls],
+            ),
+            {"contexts": []},
+        )
+        return t.steps[-1]
+
+    def inspect(self, step):
+        return self.b.inspector.detail(step["detail_id"], self.b.traces)
+
+    async def test_interleaved_rounds_and_repeat_calls(self):
+        a, b = turn(self.p), turn(self.p)
+        first = self.send_step(a, ["a", "b"])
+        other = self.send_step(b, ["separate"])
+        body = {
+            "contents": [
+                {"role": "model", "parts": []},
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": "lookup",
+                                "id": k,
+                                "response": {"content": k + "!"},
+                            }
+                        }
+                        for k in ("b", "a")
+                    ],
+                },
+            ]
+        }
+        second = self.send_step(a, ["c"], body)
+        self.assertNotEqual(first["turn_id"], other["turn_id"])
+        for step in (first, second):
+            detail = self.inspect(step)
+            self.assertNotIn("separate", str(detail))
+            flow = detail["timeline"]
+            self.assertEqual([row["step"] for row in flow], [1, 2])
+            self.assertEqual(
+                [call["result"] for call in flow[0]["output"]["calls"]], ["a!", "b!"]
+            )
+        self.assertEqual(len(self.inspect(other)["timeline"]), 1)
+        self.b.inspector.clear()
+        self.assertIsNone(self.inspect(first))
+
+    async def test_execution_without_follow_up(self):
+        step = self.send_step(turn(self.p), ["x", "y"])
+        inspector = self.b.inspector
+        result = SimpleNamespace(
+            content=[
+                SimpleNamespace(text='{"api_key":"NEVER","text":"private-result"}')
+            ],
+            isError=True,
+        )
+        inspector.tool_result(step, "lookup", {"q": "y"}, result)
+        inspector.tool_result(step, "lookup", {"q": "x"}, None)
+        self.assertEqual(step["responses"], 2)
+        data = self.inspect(step)
+        self.assertNotIn("NEVER", str(data))
+        self.assertNotIn("private-result", (await self.panel.traces()).body.decode())
+        first, second = data["output"]["calls"]
+        self.assertEqual(first["status"], "empty")
+        self.assertEqual(second["status"], "error")
+        self.assertIn("private-result", second["result"])
+        self.assertEqual(
+            inspector.total, sum(len(i[2]) for i in inspector.items.values())
+        )
+        inspector.clear()
+        inspector.tool_result(step, "lookup", {"q": "x"}, result)
+        self.assertEqual(inspector.total, 0)
+
+    def test_projected_returns_without_id(self):
+        calls = [dict(name="lookup", id="lookup") for _ in range(3)]
+        msgs = [
+            dict(role="tool", name="lookup", content=k) for k in ("one", "two", "three")
+        ]
+        attach_returns(calls, dict(source="projected", request=dict(contexts=msgs[:1])))
+        self.assertNotIn("result", str(calls))
+        attach_returns(calls, dict(source="projected", request=dict(contexts=msgs)))
+        self.assertEqual([c["result"] for c in calls], ["one", "two", "three"])
 
     async def test_history_reminders(self):
         t = turn(self.p)

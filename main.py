@@ -157,6 +157,16 @@ class Tavern(Star):
                 )
         event.set_extra(TURN, turn)
 
+    @filter.on_llm_tool_respond()
+    async def tool_response(
+        self, event: AstrMessageEvent, tool, tool_args, tool_result
+    ):
+        turn = event.get_extra(TURN)
+        if turn and turn.steps and not turn.cleared and turn.config.get("inspect_body"):
+            self.bridge.inspector.tool_result(
+                turn.steps[-1], tool.name, tool_args, tool_result
+            )
+
     @filter.on_agent_done()
     async def finish(self, event: AstrMessageEvent, run_context, llm_response):
         turn = event.get_extra(TURN)

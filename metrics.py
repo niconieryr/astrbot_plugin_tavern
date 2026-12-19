@@ -2,6 +2,7 @@
 
 from collections import Counter
 import json
+import secrets
 from time import time
 
 
@@ -32,5 +33,8 @@ def record(turn, reply, transport, called):
             "transport": transport,
             "tools": called,
             "step": len(turn.steps) + 1,
+            "turn_id": turn.steps[0]["turn_id"]
+            if turn.steps
+            else secrets.token_hex(16),
         }
     )

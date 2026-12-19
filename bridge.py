@@ -166,8 +166,15 @@ class Bridge:
             output = {
                 "text": raw,
                 "calls": [
-                    {"name": name, "args": args}
-                    for name, args in zip(names, reply.tools_call_args)
+                    {
+                        "name": name,
+                        "args": args,
+                        "id": reply.tools_call_ids[i]
+                        if i < len(reply.tools_call_ids)
+                        else None,
+                        "reply": turn.structured and name == NAME,
+                    }
+                    for i, (name, args) in enumerate(zip(names, reply.tools_call_args))
                 ],
             }
         transport = "纯文本"
