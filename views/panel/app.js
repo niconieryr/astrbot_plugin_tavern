@@ -606,6 +606,8 @@ function segments(body){
     }
     function payload(v){
       if(v.user_input!==undefined){
+        // Replayed input and a new steer can share one Gemini content.
+        if(card)card=undefined;
         const notes=Array.isArray(v.notices)?v.notices:[];
         const steer=notes.some(s=>String(s).startsWith("This is a steer for the current turn"));
         const sender=steer?{name:"补充发言 · 发言人未确认"}:v.sender||{};

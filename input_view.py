@@ -103,8 +103,9 @@ def describe(body):
         if tool and msg.get("name") != "soliumbra_reply":
             continue
         parts = parts_of(msg)
-        for j, part in enumerate(parts):
-            value = envelope(part)
+        # Gemini can merge the replayed input and a new steer into one user message.
+        for j in reversed(range(len(parts))):
+            value = envelope(parts[j])
             if value is None:
                 continue
             extras = parts[j + 1 :]

@@ -112,9 +112,10 @@ class InputTests(unittest.TestCase):
                 transport="普通",
                 stats={"recent": min(i, 2)},
             )
-            store.save(
-                step, dict(request=body(value), output=dict(calls=[])), initial=True
+            request = (
+                body(first) if i == 1 else body(first, dict(text=json.dumps(value)))
             )
+            store.save(step, dict(request=request, output=dict(calls=[])), initial=True)
         with store.db:
             store.db.execute("UPDATE conversations SET question='<attachment>'")
         before = store.get("1")
