@@ -1,0 +1,142 @@
+"""Configuration and isolated previews for the authenticated AstrBot view."""
+
+import re
+
+from astrbot.api import logger
+from astrbot.api.web import error_response, json_response, request
+
+from .clean import visible
+from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
+
+
+def validate(values):
+    if not isinstance(values, dict) or set(values) != set(DEFAULTS):
+        raise ValueError("配置字段不完整，请重新载入。")
+    for key, default in DEFAULTS.items():
+        val = values[key]
+        spec = SCHEMA[key]
+        if type(val) is not type(default) or (
+            "options" in spec and val not in spec["options"]
+        ):
+            raise ValueError(f"请检查「{spec['description']}」的取值。")
+        if isinstance(val, str) and len(val) > 32000:
+            raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
+    if not 1 <= values["scan"] <= 12:
+        raise ValueError("关键词回看范围为 1 到 12 轮。")
+    for key in ("guide_a", "guide_b"):
+        if values[key].count("{{history}}") > 1:
+            raise ValueError(f"方案 {key[-1].upper()} 只能放置一个历史分界。")
+    seen = set()
+    for i, line in enumerate(values["routes"].splitlines(), 1):
+        if not line.strip():
+            continue
+        target, _, mode = line.replace("：", ":").partition("=")
+        target = target.strip()
+        if not re.fullmatch(r"(群|私):[0-9]{1,20}", target) or not mode_name(mode):
+            raise ValueError(f"会话规则第 {i} 行无效，请检查对象、号码及方案。")
+        if target in seen:
+            raise ValueError(f"会话规则第 {i} 行重复指定同一个聊天。")
+        seen.add(target)
+    try:
+        entries(values["entries"])
+    except ValueError as exc:
+        raise ValueError(f"话题注入格式有误，{exc}。") from exc
+    return values
+
+
+def preview(body):
+    config = validate(body.get("values"))
+    mode = body.get("mode")
+    lines = body.get("messages")
+    output = body.get("output", "")
+    if (
+        mode not in ("A", "B")
+        or not isinstance(lines, list)
+        or not 1 <= len(lines) <= 65
+        or len(lines) % 2 == 0
+    ):
+        raise ValueError("请选择引导方案，最多填写 32 轮历史对话。")
+    if not all(
+        isinstance(line, str) and line.strip() and len(line) <= 2000 for line in lines
+    ):
+        raise ValueError("每条消息需要填写 1 至 2000 个字。")
+    if not isinstance(output, str) or len(output) > 4000:
+        raise ValueError("待清洗文本最多 4000 字。")
+    history = [
+        {"role": "assistant" if i % 2 else "user", "content": line}
+        for i, line in enumerate(lines)
+    ]
+    turn = Turn(
+        config, mode, "preview", {"name": "小雨", "chat": "模拟群聊"}, [], None, None
+    )
+    messages = Preset().project(turn, history, True)
+    text, summary = visible(output)
+    return {
+        "messages": messages,
+        "stats": turn.stats,
+        "active": list(turn.snapshot),
+        "text": text,
+        "summary": summary,
+        "structured": turn.structured,
+    }
+
+
+class Panel:
+    def __init__(self, plugin):
+        self.plugin = plugin
+        self.closed = False
+
+    def register(self):
+        for path, handler, method, title in (
+            ("settings", self.settings, "GET", "读取酒馆设置"),
+            ("save", self.save, "POST", "保存酒馆设置"),
+            ("preview", self.simulate, "POST", "模拟上下文与清洗"),
+        ):
+            self.plugin.context.register_web_api(
+                f"/astrbot_plugin_tavern/{path}", handler, [method], title
+            )
+
+    def snapshot(self):
+        values = {k: self.plugin.config.get(k, v) for k, v in DEFAULTS.items()}
+        return {"values": values, "defaults": DEFAULTS, "revision": digest(values)}
+
+    async def settings(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def simulate(self):
+        data = await request.json(default={})
+        try:
+            if self.closed or not isinstance(data, dict):
+                raise ValueError("无法预览，请刷新页面。")
+            return json_response(preview(data), headers={"Cache-Control": "no-store"})
+        except ValueError as exc:
+            return error_response(str(exc), status_code=200)
+
+    async def save(self):
+        data = await request.json(default={})
+        try:
+            if (
+                self.closed
+                or not isinstance(data, dict)
+                or data.get("revision") != self.snapshot()["revision"]
+            ):
+                raise ValueError("配置已在其他页面更新，请重新载入后再编辑。")
+            values = validate(data.get("values"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=200)
+        config = self.plugin.config
+        before = dict(config)
+        try:
+            # One short synchronous commit avoids serving an uncommitted draft.
+            config.update(values)
+            config.save_config()
+        except Exception as exc:
+            config.clear()
+            config.update(before)
+            logger.warning("酒馆配置保存失败 (%s)", type(exc).__name__)
+            return error_response(
+                "写入失败，已保留上次设置，请稍后再试。", status_code=200
+            )
+        return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})

@@ -8,6 +8,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star
 
 from .bridge import Bridge
+from .panel import Panel
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
@@ -23,8 +24,10 @@ class Tavern(Star):
         self.config = config or {}
         self.bridge = Bridge()
         self.stats = OrderedDict()
+        self.panel = Panel(self)
 
     async def initialize(self):
+        self.panel.register()
         try:
             entries(self.config.get("entries", ""))
         except ValueError as exc:
@@ -125,5 +128,6 @@ class Tavern(Star):
             self.record(session(event), info)
 
     async def terminate(self):
+        self.panel.closed = True
         self.bridge.close()
         self.stats.clear()

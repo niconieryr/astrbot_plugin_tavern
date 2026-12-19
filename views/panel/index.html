@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安安酒馆</title>
+<link rel="stylesheet" href="./style.css">
+<script defer src="./app.js"></script>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><rect width="48" height="48" rx="14" fill="currentColor"/><g fill="none" stroke="#fff6df" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 21v-9l8 5q4-2 9 0l7-5v12q0 11-12 11T10 21m24 1c11-3 10 10-2 9M10 38h26M17 23v1m10-1v1m-8 4 3 2 3-2"/></g></svg>
+    <h1>安安酒馆</h1>
+  </div>
+  <div class="actions"><span id="status" role="status">读取中…</span><button id="reload" title="重新载入服务器配置" aria-label="重新载入" data-icon="refresh"></button><button class="primary" id="save" data-icon="save" disabled>保存更改</button></div>
+</header>
+<div id="notice" role="alert" hidden></div>
+<div id="loader">正在读取酒馆配置…</div>
+<div id="ready" hidden>
+<nav aria-label="酒馆设置">
+  <button data-tab="guides" data-icon="book" aria-current="page">引导方案</button>
+  <button data-tab="topics" data-icon="layers">话题注入</button>
+  <button data-tab="sessions" data-icon="tune">会话设置</button>
+  <button data-tab="preview" data-icon="play">组装预览</button>
+</nav>
+<section id="guides">
+  <div class="row heading"><h2>引导对话</h2><label class="inline">全局方案<select id="mode" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></label></div>
+  <div class="cards">
+    <button data-guide="A" class="card morning" aria-pressed="true"><span class="letter">A</span><strong>友人引导</strong><span class="caption">像朋友一样，聊聊日常</span><span class="badge" hidden>全局</span></button>
+    <button data-guide="B" class="card evening" aria-pressed="false"><span class="letter">B</span><strong>猫神引导</strong><span class="caption">小猫之神的俏皮提醒</span><span class="badge" hidden>全局</span></button>
+  </div>
+  <div class="columns">
+    <article>
+      <div class="bar"><h3 data-icon="pen">编辑引导词</h3><button id="reset" class="link" data-icon="undo">恢复默认</button></div>
+      <textarea id="script" aria-label="引导词" spellcheck="false" maxlength="32000"></textarea>
+      <div class="foot"><span id="marker"></span><span id="count"></span></div>
+    </article>
+    <article>
+      <div class="bar"><h3 data-icon="chat">对话预览</h3><button class="link" id="goPreview">查看组装 →</button></div>
+      <div id="chat" tabindex="0" aria-label="引导对话预览"></div>
+      <div class="foot">只用于引导模型，聊天记录不会出现这些对白。</div>
+    </article>
+  </div>
+</section>
+<section id="topics" hidden>
+  <div class="row heading"><h2>话题注入</h2><button id="addTopic" data-icon="plus">添加条目</button></div>
+  <article class="padded">
+    <div class="row"><label for="scan">关键词回看轮数</label><input id="scan" data-key="scan" type="number" min="1" max="12"></div>
+    <p>含本轮发言。多个关键词用逗号分隔，匹配任意一个即生效。填 * 表示常驻。</p>
+    <div id="entries-list"></div>
+    <details class="raw"><summary>批量编辑原文</summary>
+      <p>每行一条，格式为「类型 | 名称 | 关键词 | 内容」。以 # 开头的行作为注释。</p>
+      <textarea data-key="entries" id="entries" aria-label="话题原文" placeholder="背景|乐队|吉他,排练|周五晚上排练。"></textarea>
+    </details>
+  </article>
+  <div class="columns lower">
+    <article class="padded"><h3>常驻背景</h3><p>两套引导共用，紧接在当前人设之后。</p><textarea data-key="world" aria-label="常驻背景" placeholder="补充安安所在的世界、生活和人际关系…"></textarea></article>
+    <article class="padded"><h3>末尾提醒</h3><p>读完历史后，附在当前消息末尾。</p><textarea data-key="extra" aria-label="末尾提醒" placeholder="例如，分清群友和被引用的人。"></textarea></article>
+  </div>
+</section>
+<section id="sessions" hidden>
+  <div class="row heading"><h2>会话方案</h2><button id="addRoute" data-icon="plus">指定会话</button></div>
+  <article class="padded">
+    <div class="row"><label for="mode2">全局方案</label><select id="mode2" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></div>
+    <p>优先使用管理员命令指定的方案，其次使用下方规则，最后跟随全局。发送 <code>/酒馆 跟随</code> 可取消命令指定。</p>
+    <div id="routes-list"></div>
+    <details class="raw"><summary>批量编辑原文</summary><p>每行一条，例如 群:123=A 或 私:456=关闭。</p><textarea data-key="routes" id="routes" aria-label="会话原文"></textarea></details>
+  </article>
+  <h2 class="heading">上下文与回复</h2>
+  <article class="padded">
+    <div class="row"><label for="archive">历史归档</label><select data-key="archive" id="archive"><option>关闭</option><option>短</option><option>标准</option><option>高</option><option>超高</option></select></div>
+    <p id="archiveHelp"></p>
+    <div class="row divided"><label for="structured">结构化回复</label><input id="structured" type="checkbox" role="switch" data-key="structured"></div>
+    <p>允许 Gemini 单独提交正文和小总结，原生音视频仍走媒体插件的回复流程。</p>
+  </article>
+</section>
+<section id="preview" hidden>
+  <div class="row heading"><h2>组装预览</h2><button id="run" class="primary" data-icon="play">运行预览</button></div>
+  <div class="columns preview-grid">
+    <article class="padded">
+      <h3>模拟群聊</h3><p>用当前草稿组装，不读取聊天记录，不调用模型。</p>
+      <label class="block" for="testMode">使用方案</label><select id="testMode"><option value="A">A 友人引导</option><option value="B">B 猫神引导</option></select>
+      <div id="turns"></div><button class="link" id="addTurn" data-icon="plus">添加一轮历史</button>
+      <label class="block" for="latest">小雨的最新消息</label><textarea id="latest" maxlength="2000">我刚刷完一个两小时的视频，怎么都凌晨一点了……</textarea>
+      <label class="block" for="sample">模拟模型输出</label><textarea id="sample" maxlength="4000">&lt;game&gt;你还真是卡着十一点点开视频的啊。&lt;/game&gt;
+&lt;summary&gt;小雨熬夜看视频。&lt;/summary&gt;</textarea>
+    </article>
+    <article class="padded" id="results"><h3>组装结果</h3><p>点击「运行预览」查看生效的条目、请求和清洗结果。</p></article>
+  </div>
+</section>
+</div>
+</main>
+<div id="toast" hidden role="status"></div>
+<dialog aria-labelledby="prompt"><h3 id="prompt"></h3><p id="hint"></p><div class="actions"><button id="cancel">取消</button><button class="primary" id="accept">确定</button></div></dialog>
+</body>
+</html>
