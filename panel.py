@@ -1,11 +1,13 @@
 """Configuration and isolated previews for the authenticated AstrBot view."""
 
+import asyncio
 import re
 
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 from .clean import visible
+from .inspection import clean
 from .context_policy import LIMITS
 from .bridge import reply_tool
 from .metrics import metrics
@@ -163,7 +165,7 @@ class Panel:
             ("settings", self.settings, "GET", "读取酒馆设置"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
             ("detail", self.detail, "POST", "查看单次模型请求和输出"),
-            ("clear_details", self.clear_details, "POST", "清空请求和输出详情"),
+            ("chat", self.chat, "POST", "按对话读取透视记录"),
             ("save", self.save, "POST", "保存酒馆设置"),
             ("preview", self.simulate, "POST", "模拟上下文与清洗"),
         ):
@@ -178,12 +180,16 @@ class Panel:
     async def traces(self):
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
-        inspector = self.plugin.bridge.inspector
-        inspector.expire()
         return json_response(
             {
                 "requests": [
-                    {**item, "available": item.get("detail_id") in inspector.items}
+                    {
+                        **item,
+                        "available": bool(
+                            item.get("detail_id")
+                            and self.plugin.config.get("inspect_body")
+                        ),
+                    }
                     for item in self.plugin.bridge.traces
                 ]
             },
@@ -199,16 +205,46 @@ class Panel:
             or not isinstance(key, str)
         ):
             return error_response("未开启请求详情或插件已重载。", status_code=200)
-        detail = self.plugin.bridge.inspector.detail(key, self.plugin.bridge.traces)
+        detail = await asyncio.to_thread(self.plugin.bridge.inspector.detail, key)
+        if self.closed or not self.plugin.config.get("inspect_body"):
+            return error_response("已暂停记录。", status_code=200)
         if detail is None:
-            return error_response("详情已过期或被清除。", status_code=200)
+            return error_response("找不到这条请求记录。", status_code=200)
         return json_response(detail, headers={"Cache-Control": "no-store"})
 
-    async def clear_details(self):
+    async def chat(self):
+        data = await request.json(default={})
         if self.closed:
             return error_response("插件已重载，请刷新。", status_code=200)
-        self.plugin.bridge.inspector.clear()
-        return json_response({"cleared": True}, headers={"Cache-Control": "no-store"})
+        if not isinstance(data, dict) or any(
+            type(data.get(k, 0)) is not int or not 0 <= data.get(k, 0) < 2**63
+            for k in ("before", "since")
+        ):
+            return error_response("分页参数无效。", status_code=200)
+        bridge = self.plugin.bridge
+        if not self.plugin.config.get("inspect_body"):
+            return json_response(
+                {"disabled": True, "turns": []}, headers={"Cache-Control": "no-store"}
+            )
+        result = await asyncio.to_thread(
+            bridge.inspector.store.feed, data.get("before", 0), data.get("since", 0)
+        )
+        if self.closed or not self.plugin.config.get("inspect_body"):
+            return json_response(
+                {"disabled": True, "turns": []}, headers={"Cache-Control": "no-store"}
+            )
+        result["active"] = [
+            {
+                "turn_id": t.turn_id,
+                "scope": t.scope[:8],
+                "step": len(t.steps) + 1,
+                "question": clean(t.user),
+                "sender": clean(t.sender.get("name", "")),
+            }
+            for t in list(bridge.active.values())
+            if t.config.get("inspect_body") and not t.cleared and (t.user or t.capture)
+        ]
+        return json_response(result, headers={"Cache-Control": "no-store"})
 
     async def settings(self):
         if self.closed:
@@ -252,5 +288,5 @@ class Panel:
         if before.get("inspect_body") and not values["inspect_body"]:
             for turn in self.plugin.bridge.active.values():
                 turn.config["inspect_body"] = False
-            self.plugin.bridge.inspector.clear()
+            self.plugin.bridge.inspector.pause()
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})

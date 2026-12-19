@@ -107,13 +107,11 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(d["request"]["contents"][0]["parts"][0]["text"], text)
                 self.assertEqual(d["output"]["calls"][0]["args"]["summary"], "排练")
                 self.assertEqual(d["output"]["visible"], "好")
-        self.b.inspector.clear("test-a")
-        self.assertIsNone(self.b.inspector.get(a))
+        self.b.inspector.pause()
+        self.assertTrue(self.b.inspector.get(a))
         self.assertTrue(self.b.inspector.get(b))
-        await self.panel.clear_details()
-        self.assertIsNone(self.b.inspector.get(b))
 
-    async def test_stream_expiry(self):
+    async def test_stream_persistence(self):
         t = turn(self.p)
         self.b.start(t)
         chunks = [
@@ -129,18 +127,16 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         d = self.b.inspector.get(key)
         self.assertEqual(d["source"], "gemini")
         self.assertEqual(d["output"]["visible"], chunks[-1].completion_text)
-        with patch("astrbot_plugin_tavern.inspection.monotonic", return_value=1e20):
-            self.assertIsNone(self.b.inspector.get(key))
-            self.assertEqual(self.b.inspector.total, 0)
+        self.assertEqual(self.b.inspector.store.feed()["turns"][0]["answer"], "完整")
 
     async def test_clear_inflight(self):
         t = turn(self.p)
         self.b.inspector.begin(t)
-        self.b.inspector.clear()
+        self.b.inspector.pause()
         step = {}
         self.b.inspector.finish(t, {"contexts": []}, {"text": "demo"}, step)
         self.assertFalse(step)
-        self.assertFalse(self.b.inspector.items)
+        self.assertFalse(self.b.inspector.store.feed()["turns"])
 
     def send_step(self, t, calls, body=None):
         self.b.inspector.begin(t)
@@ -159,7 +155,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         return t.steps[-1]
 
     def inspect(self, step):
-        return self.b.inspector.detail(step["detail_id"], self.b.traces)
+        return self.b.inspector.detail(step["detail_id"])
 
     async def test_interleaved_rounds_and_repeat_calls(self):
         a, b = turn(self.p), turn(self.p)
@@ -194,8 +190,8 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
                 [call["result"] for call in flow[0]["output"]["calls"]], ["a!", "b!"]
             )
         self.assertEqual(len(self.inspect(other)["timeline"]), 1)
-        self.b.inspector.clear()
-        self.assertIsNone(self.inspect(first))
+        self.b.inspector.pause()
+        self.assertIsNotNone(self.inspect(first))
 
     async def test_execution_without_follow_up(self):
         step = self.send_step(turn(self.p), ["x", "y"])
@@ -216,12 +212,10 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["status"], "empty")
         self.assertEqual(second["status"], "error")
         self.assertIn("private-result", second["result"])
+        self.assertEqual(inspector.store.feed()["turns"][0]["tools"], 2)
         self.assertEqual(
-            inspector.total, sum(len(i[2]) for i in inspector.items.values())
+            inspector.get(step["detail_id"])["output"]["calls"][0]["status"], "empty"
         )
-        inspector.clear()
-        inspector.tool_result(step, "lookup", {"q": "x"}, result)
-        self.assertEqual(inspector.total, 0)
 
     def test_projected_returns_without_id(self):
         calls = [dict(name="lookup", id="lookup") for _ in range(3)]

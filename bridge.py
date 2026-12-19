@@ -16,6 +16,24 @@ from .inspection import Inspector
 from .preset import Preset
 
 NAME = "soliumbra_reply"
+SEARCH_LIMIT = 5
+
+
+def web_search(name):
+    return name == "web_search" or name.startswith("web_search_")
+
+
+def keep_calls(reply, keep):
+    reply.tools_call_name = [reply.tools_call_name[i] for i in keep]
+    reply.tools_call_args = [reply.tools_call_args[i] for i in keep]
+    reply.tools_call_ids = [reply.tools_call_ids[i] for i in keep]
+    reply.tools_call_extra_content = {
+        k: v
+        for k, v in reply.tools_call_extra_content.items()
+        if k in reply.tools_call_ids
+    }
+
+
 REPLY = FunctionTool(
     name=NAME,
     description="提交本轮最终消息。需要查资料或播放时先单独调用真实工具，完成后再提交。",
@@ -88,12 +106,12 @@ def signed_call(reply, body):
 
 
 class Bridge:
-    def __init__(self):
+    def __init__(self, path=None):
         self.preset = Preset()
         self.active = WeakValueDictionary()
         self.bindings = {}
         self.traces = deque(maxlen=40)
-        self.inspector = Inspector()
+        self.inspector = Inspector(path)
 
     def start(self, turn):
         if not self.bind(turn.provider):
@@ -103,6 +121,11 @@ class Bridge:
 
     def finish(self, turn):
         self.active.pop(id(turn), None)
+        if turn.steps:
+            try:
+                self.inspector.store.finish(turn.steps[-1])
+            except Exception as exc:
+                logger.warning("透视完成状态未能保存 (%s)", type(exc).__name__)
 
     def prepare(self, provider, kwargs):
         # AstrBot rebuilds the list after OnLLMRequest even for text-only
@@ -141,6 +164,16 @@ class Bridge:
             if projected is None:
                 return None, kwargs
             request = {**kwargs, "contexts": projected}
+            if tools and any(web_search(t.name) for t in tools.tools):
+                remaining = SEARCH_LIMIT - turn.searches
+                if remaining <= 0:
+                    tools = ToolSet(
+                        tools=[t for t in tools.tools if not web_search(t.name)]
+                    )
+                    request["func_tool"] = tools
+                projected[0]["content"] += (
+                    f"\n本轮网页搜索最多 {SEARCH_LIMIT} 次。并行查询逐次计数。用完后依据已有资料答复，其他工具照常使用。"
+                )
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
                 request["func_tool"] = ToolSet(
@@ -178,6 +211,21 @@ class Bridge:
                 ],
             }
         transport = "纯文本"
+        blocked = []
+        for i, name in enumerate(names):
+            if web_search(name):
+                if turn.searches >= SEARCH_LIMIT:
+                    blocked.append(i)
+                    if output is not None and i < len(output["calls"]):
+                        output["calls"][i]["blocked"] = True
+                else:
+                    turn.searches += 1
+        if blocked:
+            keep_calls(reply, [i for i in range(len(names)) if i not in blocked])
+            names = reply.tools_call_name
+            if not names:
+                reply.role = "assistant"
+                raw = raw or "这轮已经查了五次网页，暂时没有更多可确认的资料。"
         signature = None
         turn.pending = None
         if turn.structured and NAME in names:
@@ -213,14 +261,7 @@ class Bridge:
                 transport = "结构化回复"
             else:
                 raw = ""
-            reply.tools_call_name = [names[i] for i in keep]
-            reply.tools_call_args = [reply.tools_call_args[i] for i in keep]
-            reply.tools_call_ids = [reply.tools_call_ids[i] for i in keep]
-            reply.tools_call_extra_content = {
-                k: v
-                for k, v in reply.tools_call_extra_content.items()
-                if k in reply.tools_call_ids
-            }
+            keep_calls(reply, keep)
         body, short = visible(raw)
         if not reply.tools_call_name:
             if not body and (
@@ -233,6 +274,8 @@ class Bridge:
         else:
             transport = "工具调用"
         record(turn, reply, transport, list(names))
+        if blocked:
+            turn.steps[-1]["blocked_searches"] = len(blocked)
         if not reply.tools_call_name:
             step = turn.steps[-1]
             step["summary_chars"] = len((summary or short)[:200])

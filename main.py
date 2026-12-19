@@ -26,7 +26,9 @@ class Tavern(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context, config)
         self.config = config or {}
-        self.bridge = Bridge()
+        self.bridge = Bridge(
+            StarTools.get_data_dir("astrbot_plugin_tavern") / "inspection.sqlite3"
+        )
         self.stats = OrderedDict()
         self.panel = Panel(self)
         self.ledger = Ledger(
@@ -74,7 +76,6 @@ class Tavern(Star):
                     if notes[k]["scope"] == scope:
                         notes.pop(k, None)
                 self.stats.pop(key, None)
-                self.bridge.inspector.clear(scope)
             yield event.plain_result("已清除当前会话的酒馆摘要和快照，原聊天记录保留。")
             return
         if option == "跟随":

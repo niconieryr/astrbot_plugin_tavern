@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import secrets
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -273,6 +274,8 @@ class Turn:
     request: object | None = field(default=None, repr=False)
     capture: dict | None = field(default=None, repr=False)
     examples: list = field(default_factory=list)
+    turn_id: str = field(default_factory=lambda: secrets.token_hex(16))
+    searches: int = 0
 
     def current_parts(self):
         if self.request is not None:

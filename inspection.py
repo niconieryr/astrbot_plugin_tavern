@@ -1,18 +1,14 @@
-"""Short-lived, opt-in snapshots. Never read headers, query strings or reasoning."""
+"""Opt-in local snapshots. Never read headers, query strings or reasoning."""
 
-import asyncio
 import json
 import re
 import secrets
-from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
-from time import monotonic
+from astrbot.api import logger
+from .trace_store import TraceStore, encode, question
 
 _CURRENT = ContextVar("tavern_request", default=None)
-TTL = 1800
-MAX_BODY = 2 * 1024 * 1024
-MAX_TOTAL = 12 * 1024 * 1024
 HIDDEN = "〔已隐藏〕"
 SENSITIVE = re.compile(
     r"authorization|cookie|password|passwd|secret|apikey|accesstoken|refreshtoken|"
@@ -54,12 +50,6 @@ def clean(value, depth=0):
     return value if value is None or type(value) in (int, float, bool) else HIDDEN
 
 
-def encode(value):
-    return json.dumps(
-        value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode()
-
-
 def attach_returns(calls, detail):
     """Only the last tool batch in the immediately following step is new."""
     body = detail["request"]
@@ -82,7 +72,9 @@ def attach_returns(calls, detail):
                     data = data["content"]
                 batch.append((response.get("id"), response.get("name"), data))
         results[:0] = batch
-    pending = [call for call in calls if not call.get("reply")]
+    pending = [
+        call for call in calls if not call.get("reply") and not call.get("blocked")
+    ]
     for index, (key, name, value) in enumerate(results):
         # Gemini may use the function name itself as a placeholder ID.
         # Do not guess a match across different concrete IDs.
@@ -109,17 +101,15 @@ def read_result(result):
     if result is None:
         return {"status": "empty"}
     texts = []
-    size = 0
     for part in result.content or []:
         text = getattr(part, "text", None)
         if not isinstance(text, str):
             text = "〔非文本内容已隐藏〕"
-        size += len(text)
-        if size > MAX_BODY:
-            return {"status": "limited"}
         if text.lstrip().startswith(("{", "[")):
             try:
-                text = encode(clean(json.loads(text))).decode()
+                filtered = clean(json.loads(text))
+                if filtered != json.loads(text):
+                    text = encode(filtered).decode()
             except ValueError:
                 pass
         texts.append(text)
@@ -131,12 +121,10 @@ def read_result(result):
 
 
 class Inspector:
-    def __init__(self):
-        self.items = OrderedDict()
+    def __init__(self, path=None):
+        self.store = TraceStore(path)
         self.hooks = []
         self.generation = 0
-        self.total = 0
-        self.timer = None
 
     def bind(self, provider):
         hooks = getattr(getattr(provider, "_http_client", None), "event_hooks", {}).get(
@@ -155,9 +143,6 @@ class Inspector:
                 ):
                     return
                 capture = state[1]
-                if len(request.content) > MAX_BODY:
-                    capture.update(source="projected", body=None)
-                    return
                 body = json.loads(request.content)
                 if isinstance(body, dict) and "contents" in body:
                     capture.update(source="gemini", body=clean(body))
@@ -218,41 +203,26 @@ class Inspector:
                 "request": body,
                 "output": clean(output),
             }
-            raw = encode(data)
-            if len(raw) > MAX_BODY:
-                data.update(
-                    source="limited", request={"notice": "本次请求过大，未保留请求体。"}
-                )
-                raw = encode(data)
-            if len(raw) > MAX_BODY:
-                return
-            self.expire()
-            while len(self.items) >= 40 or self.total + len(raw) > MAX_TOTAL:
-                self.drop()
-            key = secrets.token_hex(16)
-            self.items[key] = (monotonic() + TTL, turn.scope, raw)
-            self.total += len(raw)
-            step["detail_id"] = key
-            if self.timer is None:
-                self.timer = asyncio.get_running_loop().call_later(TTL, self.tick)
-        except Exception:
+            step["detail_id"] = secrets.token_hex(16)
+            self.store.save(step, data, initial=True)
+        except Exception as exc:
+            step.pop("detail_id", None)
             step["detail_error"] = True
+            logger.warning("透视请求未能保存 (%s)", type(exc).__name__)
 
     def tool_result(self, step, name, arguments, result):
         """Capture execution even if a tool ends the agent loop without another POST."""
         try:
-            self.expire()
-            key = step.get("detail_id")
-            if key not in self.items:
+            data = self.get(step.get("detail_id"))
+            if not data:
                 return
-            deadline, scope, raw = self.items[key]
-            data = json.loads(raw)
             args = clean(arguments or {})
             call = next(
                 (
                     c
                     for c in data["output"]["calls"]
                     if not c.get("reply")
+                    and not c.get("blocked")
                     and "status" not in c
                     and c["name"] == name
                     and c["args"] == args
@@ -262,95 +232,47 @@ class Inspector:
             if call is None:
                 return
             call.update(read_result(result))
-            updated = encode(data)
-            if (
-                len(updated) > MAX_BODY
-                or self.total + len(updated) - len(raw) > MAX_TOTAL
-            ):
-                call.pop("result", None)
-                call["status"] = "limited"
-                updated = encode(data)
-                if (
-                    len(updated) > MAX_BODY
-                    or self.total + len(updated) - len(raw) > MAX_TOTAL
-                ):
-                    return
-            self.items[key] = (deadline, scope, updated)
-            self.total += len(updated) - len(raw)
             step["responses"] = step.get("responses", 0) + 1
-        except Exception:
+            self.store.save(step, data)
+        except Exception as exc:
             step["result_error"] = True
-
-    def detail(self, key, traces):
-        selected = next((s for s in traces if s.get("detail_id") == key), None)
-        if selected is None:
-            return None
-        timeline = []
-        selected_data = None
-        remaining = TTL
-        for step in reversed(traces):
-            if step["turn_id"] != selected["turn_id"]:
-                continue
-            info = {
-                "step": step["step"],
-                "at": step["at"],
-                "transport": step["transport"],
-            }
-            data = self.get(step.get("detail_id"))
-            if data:
-                remaining = min(remaining, data["remaining"])
-                info["output"] = data["output"]
-                if (
-                    timeline
-                    and "output" in timeline[-1]
-                    and timeline[-1]["step"] + 1 == step["step"]
-                ):
-                    attach_returns(timeline[-1]["output"]["calls"], data)
-                if step.get("detail_id") == key:
-                    selected_data = data
-            timeline.append(info)
-        if selected_data is None:
-            return None
-        return {**selected_data, "timeline": timeline, "remaining": remaining}
-
-    def drop(self):
-        _, (_, _, raw) = self.items.popitem(last=False)
-        self.total -= len(raw)
-
-    def expire(self):
-        while self.items and next(iter(self.items.values()))[0] <= monotonic():
-            self.drop()
-
-    def tick(self):
-        self.timer = None
-        self.expire()
-        if self.items:
-            delay = next(iter(self.items.values()))[0] - monotonic()
-            self.timer = asyncio.get_running_loop().call_later(max(0, delay), self.tick)
+            logger.warning("透视工具返回未能保存 (%s)", type(exc).__name__)
 
     def get(self, key):
-        self.expire()
-        if key in self.items:
-            deadline, _, raw = self.items[key]
-            return {**json.loads(raw), "remaining": max(0, int(deadline - monotonic()))}
-        return None
+        return self.store.get(key)
 
-    def clear(self, scope=None):
-        if scope is None:
-            self.generation += 1
-            self.items.clear()
-            self.total = 0
-            if self.timer:
-                self.timer.cancel()
-                self.timer = None
-        else:
-            for key, (_, owner, raw) in list(self.items.items()):
-                if owner == scope:
-                    del self.items[key]
-                    self.total -= len(raw)
+    def detail(self, key):
+        steps = self.store.steps(key)
+        timeline = []
+        previous = None
+        selected = None
+        for step in steps:
+            data = self.get(step["detail_id"])
+            if timeline and timeline[-1]["step"] + 1 == step["step"]:
+                attach_returns(timeline[-1]["output"]["calls"], data)
+            info = {k: step[k] for k in ("step", "at", "transport")} | {
+                "output": data["output"]
+            }
+            stats = step.get("stats", {})
+            point = sum(
+                stats.get(k, 0) for k in ("recent", "archived", "budget_dropped")
+            )
+            if not timeline or point != previous:
+                info["question"], info["sender"] = question(data["request"])
+            previous = point
+            timeline.append(info)
+            if step["detail_id"] == key:
+                selected = data
+        if selected is None:
+            return None
+        return {**selected, "requests": steps, "timeline": timeline}
+
+    def pause(self):
+        self.generation += 1
 
     def close(self):
-        self.clear()
+        self.pause()
+        self.store.close()
         for hooks, fn in self.hooks:
             if fn in hooks:
                 hooks.remove(fn)
