@@ -230,6 +230,36 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 .slice i{width:9px;height:9px;border-radius:3px}
 .slice span:last-child{color:var(--muted);text-align:right}
 .facts .row{padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.quota-grid,.policy-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.quota-grid label,.policy-list p{background:var(--soft);border-radius:14px;padding:15px;min-width:0}
+.quota-grid label{font-weight:600}
+.quota-grid input[type=number]{width:100%;display:block;margin:9px 0;font-size:20px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums}
+.quota-grid small,.policy-list p{color:var(--muted);font-size:13px;font-weight:400}
+.policy-list b{display:block;color:var(--ink);margin-bottom:4px}
+.budget-actions{flex-wrap:wrap}
+#budget>article+article{margin-top:15px}
+.policy-list{margin-bottom:0}
+#budgetSum,.budget-diff strong{color:var(--accent)}
+.budget-diff{border:1px solid var(--line);border-radius:14px;margin:15px 0;padding:16px;container-type:inline-size}
+.budget-diff .row{flex-wrap:wrap}
+.budget-diff strong{font-size:16px;overflow-wrap:anywhere}
+.budget-line{display:grid;grid-template-columns:6em minmax(45px,1fr) auto;gap:12px;margin-top:13px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.bars{display:grid;gap:3px}
+.bars span{height:5px;border-radius:3px;background:var(--muted);opacity:.4}
+.bars span+span{background:var(--solid);opacity:1}
+.budget-line small{color:var(--muted);display:block;text-align:right}
+.budget-diff .chips{margin-bottom:6px}
+@container(max-width:380px){
+  .budget-line{grid-template-columns:1fr auto;gap:4px}
+  .budget-line .bars{grid-row:2;grid-column:1/-1}
+}
+@media(max-width:980px){
+  .quota-grid,.policy-list{grid-template-columns:1fr}
+  .quota-grid label{display:grid;grid-template-columns:1fr 110px;align-items:center;gap:6px}
+  .quota-grid small{grid-column:1/-1}
+  .quota-grid input[type=number]{margin:0;font-size:16px}
+  .budget-diff{padding:10px}
+}
 .inspect-actions,.inspect-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #detailBar{margin-top:15px;color:var(--muted);font-size:13px}
 #detailView{margin-top:14px;padding:14px;background:var(--soft);border-radius:14px}

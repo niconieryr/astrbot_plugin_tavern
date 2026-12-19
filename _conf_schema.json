@@ -45,6 +45,30 @@
     "description": "关键词回看轮数（含当前轮，1 至 12）",
     "default": 2
   },
+  "history_budget": {
+    "type": "int",
+    "description": "近期对话预算",
+    "default": 6000,
+    "hint": "按文本估算 token，优先保留最近的完整轮次。0 不限。"
+  },
+  "tool_budget": {
+    "type": "int",
+    "description": "历史工具摘录预算",
+    "default": 1200,
+    "hint": "仅影响已结束的历史轮次。0 不限摘录总量，仍会去重和清理空结果。"
+  },
+  "memory_budget": {
+    "type": "int",
+    "description": "自动召回记忆预算",
+    "default": 2400,
+    "hint": "分离临时记忆时生效，优先保留与发言人相关的完整条目。0 不限。"
+  },
+  "attribute_memory": {
+    "type":"bool",
+    "description":"核对记忆中的人物归属",
+    "default":true,
+    "hint":"共享记忆中优先参考账号和昵称线索，同时核对主语、时间和因果。"
+  },
   "archive": {
     "type": "string",
     "description": "较早对话的归档方式",

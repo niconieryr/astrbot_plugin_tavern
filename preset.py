@@ -10,6 +10,14 @@ from difflib import SequenceMatcher
 from collections import Counter
 
 from .clean import visible
+from .context_policy import (
+    ATTRIBUTION,
+    measure,
+    plan,
+    separate_examples,
+    tool_text,
+    parse_result,
+)
 from .metrics import size
 
 SCHEMA = json.loads(
@@ -264,6 +272,7 @@ class Turn:
     original: list = field(default_factory=list)
     request: object | None = field(default=None, repr=False)
     capture: dict | None = field(default=None, repr=False)
+    examples: list = field(default_factory=list)
 
     def current_parts(self):
         if self.request is not None:
@@ -308,6 +317,8 @@ class Preset:
         rules = entries(config.get("entries", ""))
         scan = max(1, min(12, int(config.get("scan", 2))))
         messages = [m.copy() for m in messages]
+        before = measure(messages)
+        messages, examples = separate_examples(messages, turn.examples)
         aligned = 0
         if config.get("split_memory", True):
             restore_markers(messages, turn)
@@ -337,6 +348,14 @@ class Preset:
             if config.get("summaries") == "关闭":
                 fmt = fmt.replace("，summary 仅概括本轮公开事实，不写分析", "")
         instructions = [IDENTITY, intro.strip(), fmt]
+        if config.get("attribute_memory", True):
+            instructions.append(ATTRIBUTION)
+        if examples:
+            instructions.append(
+                "以下示例只供模仿说话风格，不是聊天历史或真实经历。\n<style_examples>\n"
+                + dumps(examples)
+                + "\n</style_examples>"
+            )
         if config.get("world"):
             instructions.insert(1, config["world"])
         system = "\n\n".join(instructions)
@@ -348,7 +367,18 @@ class Preset:
             }
         ]
         result.extend(m for m in head if m is not base)
-        cutoff = archive_count(len(rounds) - 1, config.get("archive", "高"))
+        archive_end = archive_count(len(rounds) - 1, config.get("archive", "高"))
+        cutoff, fields, stats = plan(rounds, archive_end, turn, live)
+        recalled = 0
+        for item in current:
+            if item["role"] == "tool" and isinstance(item.get("content"), str):
+                data = parse_result(item["content"])
+                if (
+                    isinstance(data, dict)
+                    and "applied_filters" in data
+                    and isinstance(data.get("results"), list)
+                ):
+                    recalled += len(data["results"])
         keep, step = LEVELS.get(config.get("archive", "高"), (0, 0))
         turn.chapter_key = ""
         previous_key = ""
@@ -399,6 +429,7 @@ class Preset:
                 turn.previous = previous_key
                 if (
                     step
+                    and cutoff == archive_end
                     and config.get("chapters", True)
                     and turn.structured
                     and len(keys) + 1 - cutoff == keep + step
@@ -407,7 +438,13 @@ class Preset:
             else:
                 previous_key = key
                 keys.append(key)
-            sender = turn.sender if latest else saved["sender"] if saved else None
+            sender = (
+                turn.sender
+                if latest
+                else saved["sender"]
+                if saved
+                else fields[i].get("sender")
+            )
             window.append(user.casefold())
             active = {
                 name: (kind, body)
@@ -436,7 +473,7 @@ class Preset:
             if latest:
                 turn.user = user
                 turn.snapshot = active
-            if i < cutoff:
+            if i < archive_end:
                 record = {
                     "user": user[:180],
                     "answer": summary or reply[:180] or "（无文本答复）",
@@ -445,7 +482,11 @@ class Preset:
                     record["sender"] = sender
                 archive.append(record)
                 continue
-            payload = {"user_input": user}
+            if i < cutoff:
+                continue
+            payload = {"user_input": user, **fields[i]}
+            if fields[i].get("tool_history"):
+                sizes["工具交互"] += size(fields[i]["tool_history"])
             if sender:
                 payload["sender"] = sender
             if i == cutoff:
@@ -496,7 +537,11 @@ class Preset:
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
             sizes["本轮消息" if latest else "历史对话"] += size(
-                {k: v for k, v in payload.items() if k != "archived_chapters"}
+                {
+                    k: v
+                    for k, v in payload.items()
+                    if k not in ("archived_chapters", "tool_history")
+                }
             )
             if pending_call:
                 history.append(
@@ -567,14 +612,11 @@ class Preset:
                         )
                 else:
                     if item["role"] == "tool" or item.get("tool_calls"):
-                        sizes["工具交互"] += len(str(item.get("content") or "")) + sum(
-                            len(str(x.get("function", {})))
-                            for x in item.get("tool_calls") or []
-                        )
+                        sizes["工具交互"] += len(tool_text(item))
                     history.append(item)
         if archive:
             compact = []
-            for start in range(0, cutoff, step):
+            for start in range(0, archive_end, step):
                 chapter = chapters.get(digest(keys[start : start + step]))
                 if chapter:
                     compact.append({"chapter": chapter, "turns": step})
@@ -596,6 +638,11 @@ class Preset:
         history = resolved
         turn.sizes = sizes
         turn.stats = {
+            **stats,
+            "before": before,
+            "after": measure(result + history),
+            "examples": len(examples) // 2,
+            "recalled": recalled,
             "aligned": aligned,
             "duplicates": duplicates,
             "cleaned": cleaned,
@@ -603,8 +650,8 @@ class Preset:
             "replayed": replayed,
             "chapters": sum("chapter" in x for x in compact) if archive else 0,
             "memories": len(live.get("memory_briefing", [])),
-            "temporary": sum(map(len, live.values())),
-            "archived": cutoff,
+            "temporary": sum(len(v) for k, v in live.items() if k != "memory_clues"),
+            "archived": archive_end,
             "recent": len(rounds) - 1 - cutoff,
             "active": len(previous),
             "media": media,

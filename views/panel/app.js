@@ -83,6 +83,62 @@ function changed(){
   notice();
   status();
   invalidate();
+  budgetSettings();
+}
+let budgetId=0;
+const quotas=["history_budget","tool_budget","memory_budget"];
+function budgetSettings(){
+  budgetId++;
+  $("#testBudget").disabled=false;
+  $("#budgetPreview").hidden=true;
+  $("#memoryBudget").disabled=!draft.split_memory;
+  $("#memoryBudgetHint").textContent=draft.split_memory?"按完整条目取舍。主动查询的当轮结果始终保留。":"已关闭分离临时记忆。请先在「上下文与回复」中开启。";
+  const limits=quotas.slice(0,draft.split_memory?3:2).map(key=>draft[key]);
+  const errors=limits.some(n=>!Number.isInteger(n)||n<0||n>131072);
+  $("#budgetSum").textContent=errors?"请输入 0 至 131072 的整数。":limits.includes(0)?"部分分段不限额，实际输入还包含固定内容。":"以上启用的分段合计约 "+limits.reduce((a,b)=>a+b,0).toLocaleString()+" tokens，非整次请求上限。";
+}
+$("#resetBudget").onclick=()=>{
+  for(const k of quotas)$('[data-key="'+k+'"]').value=draft[k]=server.defaults[k];
+  changed();
+};
+$("#testBudget").onclick=async()=>{
+  const id=++budgetId,target=$("#budgetPreview");
+  $("#testBudget").disabled=true;notice();
+  try{
+    const data=await bridge.apiPost("preview",{mode:guide,values:draft,demo:true,messages:["那天排练谁带吉他？"]});
+    if(id!==budgetId)return;
+    target.hidden=false;
+    target.replaceChildren(el("h3","虚构群聊试算"),el("p","含一轮人设示例、一次引用、重复工具结果、空查询和两条共享记忆。不会保存配置或发起模型请求。"),budgetReport(data.stats));
+    target.scrollIntoView({block:"nearest"});
+  }catch(e){if(id===budgetId)notice(e.message||"试算失败");}
+  finally{if(id===budgetId)$("#testBudget").disabled=false;}
+};
+function budgetReport(s){
+  const box=el("div","","budget-diff");
+  if(!s?.budgets){box.hidden=true;return box;}
+  const fmt=n=>Number(n||0).toLocaleString();
+  const diff=s.before.tokens-s.after.tokens;
+  const head=el("div","","row");
+  head.append(el("h3","组装前后"),el("strong",fmt(s.before.tokens)+" → "+fmt(s.after.tokens)+" tokens"));
+  box.append(head,el("p","文本 "+fmt(s.before.chars)+" → "+fmt(s.after.chars)+" 字符 · 估算"+(diff<0?"增加 ":"减少 ")+fmt(Math.abs(diff))+" tokens"));
+  for(const [key,label] of [["history","近期对话"],["tools","历史工具"],["memory","自动记忆"]]){
+    const v=s.budgets[key];
+    const row=el("div","","budget-line"),bars=el("div","","bars");
+    for(const n of [v.before,v.after]){
+      const bar=el("span");
+      bar.style.width=(100*n/Math.max(1,v.before,v.after))+"%";
+      bars.append(bar);
+    }
+    const count=el("div",fmt(v.before)+" → "+fmt(v.after));
+    count.append(el("small",v.limit?"预算 "+fmt(v.limit):"不限"));
+    row.append(el("span",label),bars,count);box.append(row);
+  }
+  const chips=el("div","","chips");
+  for(const [k,name] of Object.entries({examples:"示例隔离",reminders:"分离提醒",quotes:"分离引用",past_tools:"历史工具",empty_tools:"空结果",duplicate_tools:"重复结果",omitted_tools:"工具超额省略",budget_dropped:"对话超额省略",memory_items:"自动记忆",memory_mentions:"含本人线索",memory_omitted:"记忆超额省略",recalled:"主动召回"})){
+    if(s[k])chips.append(el("span",name+" "+s[k]+(["examples","budget_dropped"].includes(k)?" 轮":" 条")));
+  }
+  box.append(chips,el("p","灰色为处理前，粉色为处理后。总量含引导和当轮工具交互，按文本估算，不含工具定义、媒体和签名。"));
+  return box;
 }
 function updateMode(){
   all('[data-key="mode"]').forEach(select=>select.value=draft.mode);
@@ -90,7 +146,7 @@ function updateMode(){
 }
 function archiveHelp(){
   const sizes={短:[2,4],标准:[4,8],高:[8,12],超高:[12,16]}[draft.archive];
-  $("#archiveHelp").textContent=sizes?"至少保留最近 "+sizes[0]+" 轮原文。更早的对话每 "+sizes[1]+" 轮归档一次，原聊天记录不变。":"保留 AstrBot 提供的全部上下文，不额外归档。";
+  $("#archiveHelp").textContent=sizes?"归档时留出最近 "+sizes[0]+" 轮，更早的对话每 "+sizes[1]+" 轮归档一次。可发送的原文还受近期对话预算限制。":"不额外归档，仍按近期对话预算取舍。";
 }
 function chat(){
   const panel=$("#chat"), text=draft[guideKey()];
@@ -331,13 +387,13 @@ async function simulate(){
   const out=$("#results");
   out.replaceChildren(el("p","正在组装…"));
   try{
-    const r=await bridge.apiPost("preview",{mode,values:draft,messages,output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked});
+    const r=await bridge.apiPost("preview",{mode,values:draft,messages,output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked,demo:$("#demoHistory").checked});
     if(id!==previewId)return;
     out.replaceChildren(el("h3",mode+" · 组装结果"));
     const chips=el("div","","chips");
     for(const s of ["原文 "+r.stats.recent+" 轮","归档 "+r.stats.archived+" 轮","注入 "+r.stats.active+" 条",r.structured?"结构化回复":"普通回复"])chips.append(el("span",s));
     out.append(chips,el("p",r.active.length?"命中条目 · "+r.active.join("、"):"本轮未命中话题条目。"));
-    out.append(chart(r.sizes));
+    out.append(budgetReport(r.stats),chart(r.sizes));
     out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
     detail("清洗后的正文",r.text||"（空）",true);
     if(r.schema)detail("回复工具 · "+r.choice,JSON.stringify(r.schema,null,2));
@@ -393,12 +449,17 @@ function segments(body){
   const rows=[];
   const add=(label,value)=>rows.push([label,asText(value)]);
   const labels={init_world:"初始设定",sync:"末尾同步",user_input:"用户输入",sender:"发言人",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"归档",soliumbra_reply:"历史回复",activated_info:"新增背景",activated_rules:"新增规则"};
+  Object.assign(labels,{quoted_messages:"引用消息",time:"时间",group:"群聊",notices:"附加提醒",tool_history:"历史工具摘录",memory_clues:"按记忆顺序匹配的发言人线索"});
   function part(label,p){
     const call=p?.functionCall||p?.function_call;
     const result=p?.functionResponse||p?.function_response;
     if(call)return add(label+" · 工具调用 · "+call.name,call.args??call);
     if(result)return add(label+" · 工具返回 · "+result.name,parsePart(result.response?.content??result.response));
     const value=parsePart(p?.text??p);
+    if(typeof value==="string"&&label.startsWith("系统指令")&&value.includes("<style_examples>")){
+      const match=value.match(/\n<style_examples>\n(.*?)\n<\/style_examples>$/s);
+      if(match){add(label,value.slice(0,match.index));add("人设示例 · 仅供模仿语气",parsePart(match[1]));return;}
+    }
     if(value&&typeof value==="object"&&("user_input" in value||"context" in value||"soliumbra_reply" in value)){
       const head=value.context?label+" · "+(labels[value.context]||value.context):label;
       for(const [key,v] of Object.entries(value)){
@@ -509,12 +570,12 @@ function showTrace(){
       row.append(el("span",label),el("strong",value));right.append(row);
     }
   }
-  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"原生回复回放",active:"话题命中",memories:"临时记忆",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
+  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"原生回复回放",active:"话题命中",memory_items:"自动记忆条目",recalled:"本轮主动查回",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
     const row=el("div","","row");
     row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);
   }
   group.append(chart(r.sizes),right);
-  out.append(summary,group,el("p","总量来自供应商回报。缺少统计时显示 —，每个工具步骤单独计数。"));
+  out.append(summary,budgetReport(r.stats),group,el("p","顶部输入、缓存和输出来自供应商回报。缺少统计时显示 —，每个工具步骤单独计数。"));
 }
 async function loadTraces(){
   const id=++traceId, select=$("#request");
@@ -551,7 +612,7 @@ function render(snapshot,initial){
     else node.value=value;
   });
   $("#toolOptions").hidden=!draft.structured;
-  updateMode();archiveHelp();rows("entries");rows("routes");
+  updateMode();archiveHelp();budgetSettings();rows("entries");rows("routes");
   editGuide(initial&&draft.mode.startsWith("B")?"B":initial?"A":guide);
   $("#ready").hidden=false;
 }

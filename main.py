@@ -10,6 +10,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
+from .context_policy import examples_from
 from .panel import Panel
 from .ledger import Ledger
 from .preset import MODES, Turn, digest, entries, mode_name, route
@@ -133,6 +134,7 @@ class Tavern(Star):
             cid,
             provider,
             request=req,
+            examples=examples_from(req.contexts),
         )
         original = getattr(req.conversation, "history", None)
         if isinstance(original, str) and original:

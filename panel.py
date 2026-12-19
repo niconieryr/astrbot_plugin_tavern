@@ -6,6 +6,7 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 from .clean import visible
+from .context_policy import LIMITS
 from .bridge import reply_tool
 from .metrics import metrics
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
@@ -25,6 +26,11 @@ def validate(values):
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     if not 1 <= values["scan"] <= 12:
         raise ValueError("关键词回看范围为 1 到 12 轮。")
+    for key in LIMITS:
+        if not 0 <= values[key] <= 131072:
+            raise ValueError(
+                f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
+            )
     for key in ("guide_a", "guide_b"):
         if values[key].count("{{history}}") > 1:
             raise ValueError(f"方案 {key[-1].upper()} 只能放置一个历史分界。")
@@ -83,6 +89,8 @@ def preview(body):
         history[-1]["content"] = [{"type": "text", "text": lines[-1]}, memory_part]
         if body.get("repeat") is True:
             history[-1]["content"].append(memory_part)
+    if body.get("demo") is True:
+        history = demo_history(history)
     messages = Preset().project(turn, history, True)
     tool = reply_tool(turn) if turn.structured else None
     text, summary = visible(output)
@@ -101,6 +109,48 @@ def preview(body):
         "summary": summary,
         "structured": turn.structured,
     }
+
+
+def demo_history(history):
+    """Synthetic examples and completed exchanges for the budget simulator."""
+    examples = [
+        {"role": "user", "content": "晚安啦", "_no_save": True},
+        {"role": "assistant", "content": "好梦，明天见。", "_no_save": True},
+    ]
+    items = [
+        {"type": "text", "text": "周五在哪排练？"},
+        {
+            "type": "text",
+            "text": "<Quoted Message>\n(小林): 试试新排练室\n</Quoted Message>",
+        },
+        {
+            "type": "text",
+            "text": "<system_reminder>User ID: 123, Nickname: 小雨\nCurrent datetime: 2026-05-21 17:00 (CST), Weekday: Thursday</system_reminder>",
+        },
+    ]
+    past = [{"role": "user", "content": items}]
+    value = "周五晚七点在蓝莓琴房排练。" + "排练室的使用说明和交通路线。" * 100
+    for i, text in enumerate((value, value, '{"count":0,"results":[]}')):
+        call = {"id": str(i), "function": {"name": "demo_calendar", "arguments": "{}"}}
+        past.extend(
+            [
+                {"role": "assistant", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": str(i), "content": text},
+            ]
+        )
+    past.append({"role": "assistant", "content": "周五晚七点，蓝莓琴房。"})
+    latest = history[-1].copy()
+    if isinstance(latest["content"], str):
+        latest["content"] = [{"type": "text", "text": latest["content"]}]
+    if len(latest["content"]) == 1:
+        latest["content"].append(
+            {
+                "type": "text",
+                "_no_save": True,
+                "text": "<RAG-Faiss-Memory>\n记忆 #1 · 小林喜欢鼓。\n记忆 #2 · 小雨负责吉他，小林负责鼓。\n</RAG-Faiss-Memory>",
+            }
+        )
+    return examples + past + history[:-1] + [latest]
 
 
 class Panel:
