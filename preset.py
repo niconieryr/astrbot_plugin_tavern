@@ -313,6 +313,10 @@ class Turn:
     records: dict = field(default_factory=dict)
     pending: tuple | None = None
     previous: str = ""
+    chain: str = ""
+    source_key: str = ""
+    base_key: str = ""
+    frozen_fields: dict = field(default_factory=dict)
     chapter_key: str = ""
     model: str = ""
     sizes: dict = field(default_factory=dict)
@@ -338,16 +342,61 @@ class Preset:
     def __init__(self):
         # No persistent chat copy. A missing entry always falls back to actual history.
         self.notes = OrderedDict()
+        self.bases = OrderedDict()
 
-    def remember(self, turn, body, summary, chapter="", signed=None, tool_summary=""):
+    def rebuild(self, scope):
+        self.bases.pop(scope, None)
+        for note in self.notes.values():
+            if note["scope"] == scope:
+                note.pop("base_key", None)
+                note.pop("fields", None)
+
+    def baseline(self, turn, instructions, intro, tail, notes):
+        # Keep the exact static projection in memory. On reload verify the
+        # current configuration against the durable fingerprint, never store
+        # the persona, signatures or live plugin material in the notes DB.
+        value = (instructions, intro, tail)
+        turn.base_key = digest("base2", turn.mode, *value)
+        cached = self.bases.get(turn.scope)
+        previous = (
+            cached[0]
+            if cached
+            else next(
+                (n["base_key"] for n in reversed(notes) if n and n.get("base_key")),
+                None,
+            )
+        )
+        state = (
+            "new"
+            if not previous
+            else "changed"
+            if previous != turn.base_key
+            else "reused"
+            if cached
+            else "restored"
+        )
+        if cached and cached[0] == turn.base_key:
+            value = cached[1]
+        if turn.cid and not turn.cleared:
+            self.bases[turn.scope] = (turn.base_key, value)
+            self.bases.move_to_end(turn.scope)
+            if len(self.bases) > 128:
+                self.bases.popitem(last=False)
+        return value, state
+
+    def remember(self, turn, body, summary, chapter="", tool_summary=""):
         if body and turn.cid and not turn.cleared:
-            k = digest(turn.scope, turn.user, body)
+            k = digest(
+                "row2", turn.chain, turn.source_key, digest(turn.scope, turn.user, body)
+            )
             old = self.notes.get(k) or turn.records.get(k)
             sender = turn.sender
             if old and old.get("sender") != sender:
                 sender = None
             note = dict(
                 sender=sender,
+                base_key=turn.base_key,
+                fields=turn.frozen_fields,
                 summary=summary[:200],
                 tool_summary=tool_summary,
                 state=turn.snapshot,
@@ -357,31 +406,50 @@ class Preset:
                 scope=turn.scope,
             )
             turn.pending = (k, note)
-            self.notes[k] = {**note, "signed": signed, "model": turn.model}
+            self.notes[k] = note
             self.notes.move_to_end(k)
             while len(self.notes) > 1024:
                 self.notes.popitem(last=False)
 
-    def match_history(self, turn, rounds):
+    @staticmethod
+    def source(group, meta):
+        # Quote and media edits invalidate dependent snapshots. Never save
+        # file contents, temporary links or the raw inbound message.
+        _, rest = user_parts(group[0], True)
+        return digest(
+            meta.get("quoted_messages"),
+            meta.get("sender", {}).get("id"),
+            [p for p in rest if p.get("type") != "text"],
+        )
+
+    def match_history(self, turn, rounds, fields):
         # Match against the original user text and visible reply, even if
         # the host has discarded raw tool results since the last request.
         keys, notes, replies = [], [], []
-        for group in rounds[:-1]:
+        chain = ""
+        for i, group in enumerate(rounds[:-1]):
             final = group[-1]
             pair = ("", "")
             if final["role"] == "assistant" and not final.get("tool_calls"):
                 pair = visible(message_text(final))
             replies.append(pair)
             key = digest(turn.scope, user_parts(group[0], True)[0], pair[0])
-            saved = (
-                (self.notes.get(key) or turn.records.get(key))
-                if pair[0] and turn.cid
-                else None
-            )
+            chain = digest("row2", chain, self.source(group, fields[i]), key)
+            saved = None
+            if pair[0] and turn.cid:
+                saved = self.notes.get(chain) or turn.records.get(chain)
+                if saved is None:
+                    # Read pre-1.12 notes without rewriting old chapter keys.
+                    saved = self.notes.get(key) or turn.records.get(key)
             if saved and keys and saved["previous"] != keys[-1]:
                 saved = None
             notes.append(saved)
             keys.append(key)
+        turn.chain = chain
+        turn.source_key = self.source(rounds[-1], fields[-1])
+        turn.frozen_fields = {
+            k: v for k, v in fields[-1].items() if k in ("time", "group", "sender")
+        }
         turn.previous = keys[-1] if keys else ""
         return keys, notes, replies
 
@@ -412,6 +480,7 @@ class Preset:
             (rounds[-1] if rounds else head).append(m)
         if not rounds:
             return None
+        turn.base_key = ""
         current = rounds[-1]
         media = any(MEDIA.search(message_text(m)) for m in current)
         turn.structured = bool(
@@ -449,15 +518,27 @@ class Preset:
             }
         ]
         result.extend(m for m in head if m is not base)
+        keys, notes, replies = self.match_history(turn, rounds, fields)
+        stats["frozen"] = 0
+        if config.get("replay", True):
+            for i, note in enumerate(notes):
+                if note and "fields" in note:
+                    # Text and attachments stay authoritative in AstrBot.
+                    # Only restore metadata after the complete prefix matched.
+                    fields[i] = {**fields[i], **note["fields"]}
+                    if i >= cutoff:
+                        stats["frozen"] += 1
         if native:
-            baseline = {"instructions": result[0]["content"]}
+            (instructions, intro, tail), stats["baseline"] = self.baseline(
+                turn, result[0]["content"], intro, tail, notes
+            )
+            baseline = {"instructions": instructions}
             result[0]["content"] = CONTEXT_SYSTEM
             result.append(
                 {"role": "user", "content": "请读取 context 中的设定，并继续当前对话。"}
             )
             if intro:
                 result.append({"role": "assistant", "content": intro})
-        keys, notes, replies = self.match_history(turn, rounds)
         briefs = past_tools(rounds, cutoff, active_start, notes, stats, config)
         recalled = 0
         for item in current:
@@ -576,19 +657,20 @@ class Preset:
             sizes["工具交互"] += brief_size
             if sender:
                 payload["sender"] = sender
+            payload = {k: payload[k] for k in sorted(payload)}
             if i == cutoff and not native:
                 payload["context"] = "init_world"
                 if archive:
                     payload["archived_chapters"] = archive
-            for kind in KINDS.values():
+            # D0 directives are ephemeral. Replaying them on the following
+            # request would change a previously sent user envelope.
+            for kind in ("info", "rules"):
                 added = {
                     k: v
                     for k, (t, v) in active.items()
                     if t == kind
                     and previous.get(k) != (t, v)
-                    and not (
-                        latest and (kind == "d0" or (rules[k][5] and recent_users))
-                    )
+                    and not (latest and rules[k][5] and recent_users)
                 }
                 removed = [
                     k
@@ -687,24 +769,12 @@ class Preset:
                     and not item.get("tool_calls")
                 ):
                     if reply:
-                        signed = saved.get("signed") if saved else None
                         if (
-                            signed
+                            native
+                            and saved
                             and (saved.get("tool_summary") or None) == brief
-                            and saved["model"] == turn.model
-                            and config.get("replay", True)
-                            and turn.structured
-                            and not turn.suppress_replay
                         ):
-                            history.append(
-                                {"role": "assistant", "tool_calls": [signed]}
-                            )
                             replayed += 1
-                            pending_call = signed["id"]
-                            sizes["历史对话"] += max(
-                                0, len(signed["function"]["arguments"]) - brief_size
-                            )
-                            continue
                         answer = {"game_content": reply}
                         if brief:
                             answer["tool_summary"] = brief
@@ -768,7 +838,11 @@ class Preset:
             "replayed": replayed,
             "chapters": sum("chapter" in x for x in compact) if archive else 0,
             "memories": len(live.get("memory_briefing", [])),
-            "temporary": sum(len(v) for k, v in live.items() if k != "memory_clues"),
+            "temporary": sum(
+                len(v)
+                for k, v in live.items()
+                if k not in ("memory_clues", "current_time")
+            ),
             "archived": archive_end,
             "recent": len(rounds) - 1 - cutoff,
             "active": len(previous),

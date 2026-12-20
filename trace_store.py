@@ -35,6 +35,7 @@ class TraceStore:
           tools INTEGER, latest TEXT, revision INTEGER, finished INTEGER DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS changes ON conversations(revision);
+        CREATE INDEX IF NOT EXISTS scope_sequence ON conversations(scope,seq);
         CREATE TABLE IF NOT EXISTS requests(
           detail_id TEXT PRIMARY KEY, turn_id TEXT, step INTEGER,
           meta BLOB, payload BLOB, UNIQUE(turn_id,step)
@@ -147,6 +148,24 @@ class TraceStore:
                 "SELECT payload FROM requests WHERE detail_id=?", (key,)
             ).fetchone()
         return json.loads(zlib.decompress(row[0])) if row else None
+
+    def previous_start(self, key):
+        # Compare first request to first request. The previous tool loop may
+        # include large transient results unrelated to the next turn.
+        with self.lock:
+            row = self.db.execute(
+                """
+                SELECT first.detail_id, prev.at, prev.seq, first.meta
+                  FROM conversations cur
+                  JOIN conversations prev ON prev.scope=cur.scope AND prev.seq<cur.seq
+                  LEFT JOIN requests first ON first.turn_id=prev.turn_id AND first.step=1
+                 WHERE cur.turn_id=(SELECT turn_id FROM requests WHERE detail_id=?)
+                 ORDER BY prev.seq DESC LIMIT 1""",
+                (key,),
+            ).fetchone()
+        if row and row[0]:
+            return self.get(row[0]), row[1], row[2], json.loads(row[3]).get("scope_ref")
+        return None, None, None, None
 
     def steps(self, key):
         with self.lock:

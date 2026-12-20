@@ -93,7 +93,8 @@ class PolicyTests(unittest.TestCase):
             now["quoted_messages"][0], {"name": "小星", "text": "明天约吗"}
         )
         self.assertEqual(old["time"], "2026-05-21 08:30")
-        self.assertIn("CST", now["time"])
+        self.assertEqual(now["time"], old["time"])
+        self.assertIn("CST", payload(out[-1])["current_time"])
         self.assertEqual(t.stats["quotes"], 2)
 
     def test_examples(self):

@@ -6,6 +6,7 @@ import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
+from .cache_report import compare
 from .trace_store import TraceStore, encode
 from .input_view import describe, input_steps
 
@@ -204,6 +205,7 @@ class Inspector:
                 "request": body,
                 "output": clean(output),
             }
+            step["scope_ref"] = turn.scope
             step["detail_id"] = secrets.token_hex(16)
             self.store.save(step, data, initial=True)
         except Exception as exc:
@@ -247,8 +249,22 @@ class Inspector:
         timeline = []
         starts = {s["step"] for s in input_steps(steps)}
         selected = None
+        previous, at, seq, ref = self.store.previous_start(key)
         for step in steps:
             data = self.get(step["detail_id"])
+            if step["step"] == 1:
+                if ref and step.get("scope_ref") and ref != step["scope_ref"]:
+                    previous = None
+            elif not timeline or timeline[-1]["step"] + 1 != step["step"]:
+                previous = None
+            try:
+                report = compare(previous, data)
+            except (TypeError, AttributeError, KeyError, ValueError, RecursionError):
+                report = {"status": "unavailable"}
+            if step["step"] == 1 and previous:
+                report.update(previous_at=at, previous_seq=seq)
+            step["comparison"] = report
+            previous = data
             if timeline and timeline[-1]["step"] + 1 == step["step"]:
                 attach_returns(timeline[-1]["output"]["calls"], data)
             info = {k: step[k] for k in ("step", "at", "transport")} | {

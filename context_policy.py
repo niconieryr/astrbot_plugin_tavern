@@ -113,9 +113,9 @@ def normalize(msg, latest, counts):
             unknown = []
             for line in lines:
                 if clock := CLOCK.fullmatch(line):
-                    meta["time"] = (
-                        line.removeprefix("Current datetime: ") if latest else clock[1]
-                    )
+                    meta["time"] = clock[1]
+                    if latest:
+                        meta["_clock"] = line.removeprefix("Current datetime: ")
                 elif sender := USER.fullmatch(line):
                     meta["sender"] = {"id": sender[1], "name": sender[2]}
                 elif line.startswith("Group name: "):
@@ -292,6 +292,8 @@ def plan(rounds, archive_end, turn, live):
         user = group[0]
         raw_text = plain(user)
         extra = normalize(user, latest, counts)
+        if clock := extra.pop("_clock", None):
+            live["current_time"] = clock
         fields.append(extra)
         if not latest and i >= archive_end:
             reply = (

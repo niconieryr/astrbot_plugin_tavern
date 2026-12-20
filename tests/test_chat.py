@@ -77,21 +77,25 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(req["func_tool"].get_tool(WEB))
             r = reply(names)
             b.complete(t, r, req)
-        self.assertEqual(t.searches, 5)
-        self.assertEqual(r.tools_call_name, [OTHER[0], WEB, *OTHER[1:]])
-        self.assertEqual(r.tools_call_ids, ["0", "1", "3", "4", "5"])
-        self.assertEqual([d["q"] for d in r.tools_call_args], r.tools_call_ids)
+        self.assertEqual(t.searches, 6)
+        self.assertEqual(r.tools_call_name, [OTHER[0], WEB, WEB, *OTHER[1:]])
+        self.assertEqual(len(r.tools_call_ids), 6)
         self.assertEqual(set(r.tools_call_extra_content), set(r.tools_call_ids))
         step = t.steps[-1]
-        self.assertEqual(step["blocked_searches"], 1)
-        detail = b.inspector.detail(step["detail_id"])
-        self.assertTrue(detail["output"]["calls"][2]["blocked"])
+        self.assertFalse(step["search_reminder"])
+        self.assertFalse(
+            any(
+                x.get("blocked")
+                for x in b.inspector.detail(step["detail_id"])["output"]["calls"]
+            )
+        )
         for i in range(10):
             req = self.prepare(b, t)
-            self.assertIsNone(req["func_tool"].get_tool(WEB))
+            self.assertTrue(req["func_tool"].get_tool(WEB))
+            self.assertIn("停止网页搜索", req["contexts"][-1]["content"])
             self.assertTrue(all(req["func_tool"].get_tool(n) for n in [*OTHER, NAME]))
             b.complete(t, reply(OTHER), req)
-        self.assertEqual(t.searches, 5)
+        self.assertEqual(t.searches, 6)
         self.assertEqual(len(t.steps), 13)
         self.assertTrue(self.prepare(b, turn())["func_tool"].get_tool(WEB))
 
@@ -102,11 +106,12 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         t.config.update(inspect_body=False, structured=False)
         b.complete(t, reply([WEB] * 5), self.prepare(b, t))
         req = self.prepare(b, t)
-        self.assertFalse(req["func_tool"].get_tool(WEB))
+        self.assertTrue(req["func_tool"].get_tool(WEB))
         r = reply([WEB])
         b.complete(t, r, req)
-        self.assertFalse(r.tools_call_name)
-        self.assertEqual(r.role, "assistant")
+        self.assertEqual(r.tools_call_name, [WEB])
+        self.assertTrue(t.steps[-1]["search_reminder"])
+        self.assertEqual(r.role, "tool")
         self.assertFalse(b.inspector.store.feed()["turns"])
 
     async def test_retention_and_pagination(self):

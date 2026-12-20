@@ -116,26 +116,38 @@ def dump_message(m):
     return data
 
 
-def signed_call(reply, body, tool_summary, chapter):
-    if not body or len(reply.tools_call_ids) != 1:
-        return None
-    key = reply.tools_call_ids[0]
-    extra = reply.tools_call_extra_content.get(key) or {}
-    google = extra.get("google", {})
-    if not google.get("thought_signature") or google.get("server_parts"):
-        return None
-    args = reply.tools_call_args[0]
-    if (
-        not isinstance(args, dict)
-        or args.get("game_content") != body
-        or set(args) - {"game_content", "summary", "chapter", "tool_summary"}
-        or args.get("tool_summary", "") != tool_summary
-        or args.get("chapter", "") != chapter
-    ):
-        return None
-    if any(not isinstance(v, str) or visible(v)[0] != v for v in args.values()):
-        return None
-    return reply.to_openai_tool_calls_model()[0].model_dump()
+def mark_search_limit(messages):
+    """Append one notice after the batch that consumed the last search."""
+    names = {}
+    count = 0
+    for i, item in enumerate(messages):
+        for call in item.get("tool_calls") or []:
+            names[call.get("id")] = call.get("function", {}).get("name", "")
+        if item["role"] != "tool":
+            continue
+        name = item.get("name") or names.get(item.get("tool_call_id"), "")
+        if name and web_search(name):
+            count += 1
+        if count == SEARCH_LIMIT:
+            # Keep parallel responses together. Never split up tool images.
+            pos = next(
+                (
+                    j
+                    for j in range(i + 1, len(messages))
+                    if messages[j]["role"] == "assistant"
+                ),
+                len(messages),
+            )
+            break
+    else:
+        pos = len(messages)
+    messages.insert(
+        pos,
+        {
+            "role": "user",
+            "content": "[系统提醒] 本轮网页搜索已达到五次，请停止网页搜索，根据已有结果作答。其他工具仍可使用。",
+        },
+    )
 
 
 class Bridge:
@@ -201,18 +213,21 @@ class Bridge:
                 return None, kwargs
             request = {**kwargs, "contexts": projected}
             if tools and any(web_search(t.name) for t in tools.tools):
-                remaining = SEARCH_LIMIT - turn.searches
-                if remaining <= 0:
-                    tools = ToolSet(
-                        tools=[t for t in tools.tools if not web_search(t.name)]
-                    )
-                    request["func_tool"] = tools
+                # Advisory only. Never remove declarations or edit real calls.
+                if turn.searches >= SEARCH_LIMIT:
+                    mark_search_limit(projected)
+                    turn.stats["search_reminder"] = True
                 projected[0]["content"] += (
                     f"\n本轮网页搜索最多 {SEARCH_LIMIT} 次。并行查询逐次计数。用完后依据已有资料答复，其他工具照常使用。"
                 )
+            # Canonical order on the provider copy only. The host remains
+            # authoritative for permissions and enabled tools on every step.
+            ordered = sorted(tools.tools, key=lambda tool: tool.name) if tools else []
+            if tools and not turn.structured:
+                request["func_tool"] = ToolSet(tools=ordered)
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
-                declared = [*(tools.tools if tools else []), reply_tool(turn)]
+                declared = [*ordered, reply_tool(turn)]
                 if turn.stats["context_tools"]:
                     declared.append(deepcopy(CONTEXT))
                 request["func_tool"] = ToolSet(tools=declared)
@@ -248,22 +263,7 @@ class Bridge:
                 ],
             }
         transport = "纯文本"
-        blocked = []
-        for i, name in enumerate(names):
-            if web_search(name):
-                if turn.searches >= SEARCH_LIMIT:
-                    blocked.append(i)
-                    if output is not None and i < len(output["calls"]):
-                        output["calls"][i]["blocked"] = True
-                else:
-                    turn.searches += 1
-        if blocked:
-            keep_calls(reply, [i for i in range(len(names)) if i not in blocked])
-            names = reply.tools_call_name
-            if not names:
-                reply.role = "assistant"
-                raw = raw or "这轮已经查了五次网页，暂时没有更多可确认的资料。"
-        signature = None
+        turn.searches += sum(web_search(name) for name in names)
         turn.pending = None
         if turn.structured and NAME in names:
             keep = [i for i, n in enumerate(names) if n != NAME]
@@ -299,8 +299,6 @@ class Bridge:
                     if turn.chapter_key and isinstance(answer.get("chapter"), str):
                         chapter = visible(answer["chapter"])[0]
                 raw = "\n".join(bodies) or raw
-                if turn.config.get("replay", True) and len(answers) == 1:
-                    signature = signed_call(reply, raw, tool_summary, chapter)
                 transport = "结构化回复"
             else:
                 raw = ""
@@ -321,14 +319,12 @@ class Bridge:
                 body,
                 summary or short,
                 chapter,
-                signature,
                 tool_summary=tool_summary,
             )
         else:
             transport = "工具调用"
         record(turn, reply, transport, list(names))
-        if blocked:
-            turn.steps[-1]["blocked_searches"] = len(blocked)
+        turn.steps[-1]["search_reminder"] = turn.stats.get("search_reminder", False)
         if not reply.tools_call_name:
             step = turn.steps[-1]
             step["summary_chars"] = len((summary or short)[:200])
@@ -477,6 +473,7 @@ class Bridge:
         self.traces.clear()
         self.active.clear()
         self.preset.notes.clear()
+        self.preset.bases.clear()
         for provider, pairs in self.bindings.values():
             for attr, wrapper, existed, old in pairs:
                 if getattr(provider, attr, None) is wrapper:

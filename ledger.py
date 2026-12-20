@@ -49,6 +49,20 @@ class Ledger:
                     args,
                 )
 
+    def rebuild(self, scope):
+        with closing(self.connect()) as db, db:
+            rows = db.execute(
+                "SELECT fingerprint,note FROM notes WHERE scope=?", (scope,)
+            ).fetchall()
+            for key, raw in rows:
+                item = json.loads(raw)
+                item.pop("fields", None)
+                item.pop("base_key", None)
+                db.execute(
+                    "UPDATE notes SET note=? WHERE scope=? AND fingerprint=?",
+                    (json.dumps(item, ensure_ascii=False), scope, key),
+                )
+
     def clear(self, scope):
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM notes WHERE scope=?", (scope,))

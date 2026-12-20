@@ -592,7 +592,7 @@ function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body){
   const rows=[];
-  const labels={bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
+  const labels={current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
     const text=p?.text??p;
@@ -843,7 +843,7 @@ function renderDetail(d,turn,state){
     const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
     node.append(meta);
     const actions=el("div","","inspect-tabs step-actions"),extra=el("div","","step-data"),list=el("div","","step-results");
-    if(step.searches!=null)meta.textContent+=" · 网页搜索 "+step.searches+"/5";
+    if(step.searches!=null)meta.textContent+=" · 网页搜索 "+step.searches+" 次"+(step.search_reminder?" · 已提醒停止搜索":"")+(step.searches>5?" · 超出建议次数":"");
     const rows=outputRows(s||step,true);
     cards.push({list,rows,node});
     node.append(actions,extra,list);
@@ -895,6 +895,57 @@ function renderDetail(d,turn,state){
   };
   drawFlow();
 }
+function hitRate(rows){
+  if(!rows.length||rows.some(r=>!Number.isFinite(r.input)||!Number.isFinite(r.cached)))return null;
+  const total=rows.reduce((a,r)=>a+r.input,0);
+  return total>0?rows.reduce((a,r)=>a+r.cached,0)/total:null;
+}
+const percentHit=rate=>rate==null?"—":(rate*100).toFixed(1)+"%";
+function cachePanel(turn){
+  const box=el("section","","cache-panel"),title=el("div","","cache-title");
+  const heading=el("strong","缓存诊断");heading.prepend(icon("chart"));
+  title.append(heading,el("span","本轮命中 "+percentHit(hitRate(turn.steps))));
+  const rows=el("div","","cache-bars"),detail=el("div","","cache-detail");
+  const pick=step=>{
+    detailState.cacheStep=step.step;
+    for(const row of rows.children)row.setAttribute("aria-pressed",String(+row.dataset.step===step.step));
+    const c=step.comparison||{},s=step.stats||{};
+    const label=step.step===1?(c.previous_at?"与上轮首个请求对比 · "+dateText(c.previous_at)+" "+clockText(c.previous_at):"跨轮对比"):"与第 "+(step.step-1)+" 次请求对比";
+    const pos=c.index?"第 "+c.index+" 条消息 · ":"";
+    const reason={missing:step.step===1?"没有同会话的上轮首个请求":"上一请求未记录",unavailable:"请求来源或记录不完整，无法比较",same:"可见请求内容一致",append:"原有消息一致，末尾追加了新内容",roll:"历史前缀一致，从上轮同步区开始追加对话",shorter:"消息减少，从第 "+c.index+" 条开始缺失",changed:"首次变化 · "+pos+(c.first||"请求结构")};
+    const result=el("div",reason[c.status]||"没有可用的对比记录","cache-diff");
+    if(["changed","shorter"].includes(c.status))result.classList.add("different");
+    detail.replaceChildren(el("small",label+(c.source==="projected"?" · 发送前副本":"")),result);
+    if(c.checks){
+      const chips=el("div","","cache-checks");
+      for(const [key,name] of Object.entries({model:"模型",tools:"工具定义",choice:"工具选择",system:"系统指令",base:"初始设定",archive:"归档",generation:"生成参数"})){
+        if(typeof c.checks[key]==="boolean")chips.append(el("span",name+(c.checks[key]?" 一致":" 变化"),c.checks[key]?"":"different"));
+      }
+      for(const [key,name] of [["replies","历史回复"],["briefs","工具摘要"]]){
+        const pair=c[key];
+        if(pair?.[1])chips.append(el("span",name+" "+pair[0]+"/"+pair[1]+" 一致",pair[0]===pair[1]?"":"different"));
+      }
+      detail.append(chips,el("small","上次请求开头连续相同的消息 "+c.matched+" / "+c.total+" 条。对比基于脱敏内容，签名和媒体原文未参与。"));
+    }
+    if(s.baseline){
+      const state={new:"首次建立",reused:"沿用初始设定",restored:"已从账本恢复",changed:"设定变化后重建"}[s.baseline];
+      detail.append(el("small","账本 · "+state+" · 复用 "+(s.frozen||0)+" 轮历史快照 · 已归档 "+s.archived+" 轮"));
+    }
+  };
+  box.append(title,el("small","选择请求查看差异 · 右侧为命中量 / 输入量（token）"),rows,detail);
+  for(const step of turn.steps){
+    const rate=hitRate([step]),bar=el("span","","cache-track"),fill=el("i"),btn=el("button","","cache-sample");
+    btn.dataset.step=step.step;
+    fill.style.width=Math.min(100,100*(rate||0))+"%";
+    bar.append(fill);
+    btn.append(el("span",step.step===1?"首个请求":"第 "+step.step+" 次"),bar,el("b",percentHit(rate)),el("small",amount(step.cached)+" / "+amount(step.input)));
+    btn.setAttribute("aria-label","查看第 "+step.step+" 次缓存诊断，命中 "+percentHit(rate));
+    btn.onclick=()=>pick(step);
+    rows.append(btn);
+  }
+  pick(turn.steps.find(r=>r.step===detailState.cacheStep)||turn.steps.find(r=>r.comparison?.status==="changed")||turn.steps[0]);
+  return box;
+}
 function showTrace(turn){
   const out=$("#report"),top=$("#turnStats"),r=turn.last;
   top.replaceChildren();out.replaceChildren();
@@ -907,6 +958,7 @@ function showTrace(turn){
     const cell=el("div");cell.append(el("span",label),el("strong",amount(total)));summary.append(cell);
   }
   top.append(summary,el("p",partial?"仅统计仍保留的请求，较早的步骤已移出列表。":"本轮 "+steps.length+" 次模型请求的 token 合计，缺少用量时显示 —。"));
+  top.append(cachePanel(turn));
   const group=el("div","","columns report-grid"),right=el("div","","facts");
   right.append(el("h3","消息与记忆"),el("p","第 "+r.step+" 次请求 · "+r.transport));
   if(r.summary_chars!=null){
@@ -918,7 +970,7 @@ function showTrace(turn){
       row.append(el("span",label),el("strong",value));right.append(row);
     }
   }
-  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"原生回复回放",active:"话题命中",memory_items:"自动记忆条目",recalled:"本轮主动查回",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
+  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"账本回复回放",frozen:"复用历史快照",active:"话题命中",memory_items:"自动记忆条目",recalled:"本轮主动查回",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
     const row=el("div","","row");
     row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);
   }

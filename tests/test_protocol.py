@@ -17,7 +17,7 @@ from astrbot_plugin_tavern.bridge import (
 from astrbot_plugin_tavern.input_view import describe
 from astrbot_plugin_tavern.clean import visible
 from astrbot_plugin_tavern.ledger import Ledger
-from astrbot_plugin_tavern.preset import Preset, Turn, dumps, entries
+from astrbot_plugin_tavern.preset import HISTORY_MARKER, Preset, Turn, dumps, entries
 
 
 def turn(**config):
@@ -289,7 +289,7 @@ class ProtocolTests(unittest.TestCase):
             t = turn(scan=1, entries="规则|问候|你好|早上好")
             p = Preset()
             p.project(t, [user("你好")], True)
-            p.remember(t, "早呀", "问候", signed={"sensitive": "signature"})
+            p.remember(t, "早呀", "问候")
             db.save(t.scope, *t.pending)
             t = turn(scan=1)
             t.records = Ledger(db.path).read(t.scope)
@@ -314,7 +314,8 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(t.pending[1]["chapter"], chapter if due else "")
             msgs = b.preset.project(t, history + [answer("回复"), user("继续")], True)
             self.assertNotIn("误填", dumps(msgs))
-            self.assertEqual(t.stats["replayed"], int(due or not chapter))
+            self.assertNotIn("阶段要点", dumps(msgs))
+            self.assertEqual(t.stats["replayed"], 1)
 
     def test_chapter(self):
         p = Preset()
@@ -370,7 +371,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
         self.assertEqual(
             msgs[5]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
-            "dGVzdA==",
+            HISTORY_MARKER,
         )
         self.assertEqual(dumps(msgs).count("几点"), 1)
         self.assertNotIn("thought_signature", dumps(t.pending))
@@ -381,7 +382,7 @@ class ProtocolTests(unittest.TestCase):
         t.suppress_replay = False
         t.model = "different"
         b.preset.project(t, h, True)
-        self.assertEqual(t.stats["replayed"], 0)
+        self.assertEqual(t.stats["replayed"], 1)
 
     def test_force(self):
         b = Bridge()

@@ -145,7 +145,7 @@ def demo_history(history, preset, turn):
         )
     past.append({"role": "assistant", "content": "周五晚七点，蓝莓琴房。"})
     turn.cid = "preview"
-    turn.user = items[0]["text"]
+    preset.project(turn, [past[0]], True)
     preset.remember(
         turn,
         past[-1]["content"],

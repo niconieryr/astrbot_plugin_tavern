@@ -113,15 +113,15 @@
   },
   "replay": {
     "type": "bool",
-    "description": "回放已签名回复",
+    "description": "复用历史输入快照",
     "default": true,
-    "hint": "优先使用同一模型、同一会话的原始回复签名。其余历史根据已清洗正文重建调用与返回。"
+    "hint": "校验历史后复用首次记录的时间与群名。历史回复始终统一回放正文与工具摘要。"
   },
   "ledger": {
     "type": "bool",
-    "description": "持久化摘要和状态",
+    "description": "持久化会话账本",
     "default": true,
-    "hint": "保存最近的摘要、发言人和话题快照。关闭后只用内存。"
+    "hint": "保存基线指纹、消息时间、发言人、摘要与话题快照。关闭后只用内存。"
   },
   "split_memory": {
     "type": "bool",

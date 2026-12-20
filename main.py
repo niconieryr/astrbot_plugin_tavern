@@ -55,18 +55,31 @@ class Tavern(Star):
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("酒馆")
     async def choose(self, event: AstrMessageEvent, option: str = "状态"):
-        """切换当前聊天的引导方案，可填 A、B、关闭、跟随、状态。"""
+        """切换当前聊天的引导方案，可填 A、B、关闭、跟随、状态、重建账本、清除归档。"""
         key = session(event)
         option = option.strip()
-        if option == "清除归档":
+        if option in ("清除归档", "重建账本"):
             conv = self.context.conversation_manager
             cid = await conv.get_curr_conversation_id(event.unified_msg_origin)
             if not cid:
-                yield event.plain_result("当前没有可清除的会话。")
+                yield event.plain_result("当前没有可操作的会话。")
                 return
             scope = digest(key, cid)
+            if option == "重建账本":
+                async with self.lock:
+                    if any(t.scope == scope for t in self.bridge.active.values()):
+                        notice = "本轮仍在生成，请在回复结束后重建。"
+                    else:
+                        await asyncio.to_thread(self.ledger.rebuild, scope)
+                        self.bridge.preset.rebuild(scope)
+                        notice = (
+                            "下轮将按现有历史重建账本。原消息、摘要和透视记录保留。"
+                        )
+                yield event.plain_result(notice)
+                return
             async with self.lock:
                 await asyncio.to_thread(self.ledger.clear, scope)
+                self.bridge.preset.rebuild(scope)
                 for active in list(self.bridge.active.values()):
                     if active.scope == scope:
                         active.cleared = True
@@ -83,13 +96,15 @@ class Tavern(Star):
         elif name := mode_name(option):
             await self.put_kv_data(key, name)
         elif option not in ("", "状态"):
-            yield event.plain_result("用法 /酒馆 A、B、关闭、跟随、状态、清除归档")
+            yield event.plain_result(
+                "用法 /酒馆 A、B、关闭、跟随、状态、重建账本、清除归档"
+            )
             return
         mode, source = await self.current(event)
         status = f"安安酒馆 · {MODES[mode]}（{source}）"
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
-            status += "\n/酒馆 A 或 B 切换，关闭停用，跟随恢复后台设置。"
+            status += "\n/酒馆 A 或 B 切换，关闭停用，跟随恢复后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
         else:
             self.stats.pop(key, None)
             status += "\n从下一条消息生效，原聊天记录保留。"

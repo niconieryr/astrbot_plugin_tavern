@@ -108,8 +108,8 @@
   <article class="padded"><h2 data-icon="layers">历史与记忆</h2>
     <div class="row"><label for="archive">历史归档</label><select data-key="archive" id="archive"><option>关闭</option><option>短</option><option>标准</option><option>高</option><option>超高</option></select></div>
     <p id="archiveHelp"></p>
-    <div class="row divided"><label for="ledger">持久化摘要与话题快照</label><input type="checkbox" role="switch" id="ledger" data-key="ledger"></div>
-    <p>重载后复用同一会话的匹配记录。每个会话最多 128 条，有效期 30 天。关闭后暂停读写，已有记录保留。管理员发送 /酒馆 清除归档 可清除当前会话的酒馆记录。</p>
+    <div class="row divided"><label for="ledger">持久化会话账本</label><input type="checkbox" role="switch" id="ledger" data-key="ledger"></div>
+    <p>保存时间、人物、话题和摘要，用消息指纹校验历史。重载后继续使用。每个会话最多 128 条，有效期 30 天。关闭后暂停读写，已有记录保留。管理员可用 /酒馆 重建账本 刷新当前会话的设定和时间快照，保留已有摘要。</p>
     <div class="row divided"><label for="split">分离临时记忆</label><input type="checkbox" role="switch" id="split" data-key="split_memory"></div>
     <p>将 LivingMemory 记忆、回忆规则与其他临时文字分开，重复内容只保留一份。</p>
     <div class="row divided"><label for="delta">增量同步背景与规则</label><input type="checkbox" role="switch" id="delta" data-key="delta"></div>
@@ -127,8 +127,8 @@
       <p>小总结用于归档。有真实工具返回时，最终回复还需单独提交整轮工具摘要。两种摘要都不会发到聊天中。</p>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
-      <div class="row divided"><label for="replay">原生回放已签名的回复</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
-      <p>优先回放同一模型的原始签名。其余历史按回复与下一条输入配对重建。上下文回放不消耗真实工具次数。</p>
+      <div class="row divided"><label for="replay">复用历史输入快照</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
+      <p>保留消息首次入账时的时间和群名。已完成的回复统一回放正文及工具摘要，保留当轮真实调用的签名。</p>
     </div>
   </article></div>
 </section>
@@ -173,7 +173,7 @@
 <section id="inspector" hidden>
   <article class="chat-window">
     <div class="row chat-head">
-      <div><h2>对话记录 <span id="liveChat" role="status">正在同步</span></h2><p>点击安安的回复查看本轮请求</p></div>
+      <div><h2>对话记录 <span id="liveChat" role="status">正在同步</span></h2><p>点击安安的回复查看请求与缓存诊断，选择命中条查看变化位置</p></div>
       <div class="actions"><label class="inline" title="暂停后保留所有旧记录，保存生效">记录详情<input type="checkbox" role="switch" data-key="inspect_body" id="inspectBody"></label><button id="refreshTraces" data-icon="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
     </div>
     <div id="chatScroll" tabindex="0" aria-label="对话记录">
@@ -181,7 +181,7 @@
       <div id="chatFeed"></div>
     </div>
     <button id="jump" hidden>回到最新 ↓</button>
-    <div class="chat-foot">每轮最多 5 次网页搜索 · 详情过滤敏感字段后长期保存在服务器，暂停记录不会删除历史。</div>
+    <div class="chat-foot">网页搜索达到 5 次后提醒模型收尾 · 详情过滤敏感字段后长期保存在服务器，暂停记录不会删除历史。</div>
   </article>
 </section>
 </div>
