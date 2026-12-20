@@ -10,7 +10,7 @@ from .clean import visible
 from .inspection import clean
 from .input_view import describe
 from .context_policy import LIMITS
-from .bridge import reply_tool
+from .bridge import CONTEXT, reply_tool
 from .metrics import metrics
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
 
@@ -99,7 +99,8 @@ def preview(body):
     tool = reply_tool(turn) if turn.structured else None
     text, summary = visible(output)
     return {
-        "messages": messages,
+        "messages": clean(messages),
+        "context_schema": CONTEXT.parameters if turn.stats["context_tools"] else None,
         "schema": tool.parameters if tool else None,
         "sizes": metrics(turn),
         "choice": "强制"

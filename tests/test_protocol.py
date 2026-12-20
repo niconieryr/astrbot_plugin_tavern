@@ -5,8 +5,16 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
+from astrbot.api import FunctionTool, ToolSet
 from astrbot.api.provider import LLMResponse
-from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
+from astrbot_plugin_tavern.bridge import (
+    Bridge,
+    NAME,
+    reply_tool,
+    check_context,
+    ContextRequested,
+)
+from astrbot_plugin_tavern.input_view import describe
 from astrbot_plugin_tavern.clean import visible
 from astrbot_plugin_tavern.ledger import Ledger
 from astrbot_plugin_tavern.preset import Preset, Turn, dumps, entries
@@ -37,6 +45,79 @@ def output(*args):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_sync_is_a_paired_response_and_preserves_first_media(self):
+        t = turn()
+        image = dict(type="image_url", image_url={"url": "demo"})
+        msgs = Preset().project(
+            t, [user([dict(type="text", text="看这里"), image])], True
+        )
+        self.assertEqual(dumps(msgs).count("看这里"), 1)
+        self.assertEqual(describe({"contexts": msgs})["media"], 1)
+        self.assertEqual(describe({"contexts": msgs})["question"], "看这里")
+        self.assertNotIn("user_input", json.loads(msgs[3]["content"]))
+        self.assertEqual(json.loads(msgs[5]["content"])["user_input"], "看这里")
+        response = dict(
+            name="context",
+            id="call_sync_final",
+            response={"content": msgs[5]["content"]},
+        )
+        body = dict(
+            contents=[
+                dict(
+                    role="user",
+                    parts=[dict(functionResponse=response), dict(inlineData="hidden")],
+                )
+            ]
+        )
+        self.assertEqual(describe(body), describe({"contexts": msgs}))
+        response["id"] = "external"
+        self.assertFalse(describe(body))
+
+    def test_context_name_collision(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        t = turn()
+        t.provider = type("Provider", (), {"provider_config": {}})()
+        b.active[id(t)] = t
+        real = FunctionTool(
+            name="context", description="real", parameters={"type": "object"}
+        )
+        _, req = b.prepare(
+            t.provider,
+            dict(
+                contexts=[user("查一下")],
+                conversation_id=t.cid,
+                extra_user_content_parts=t.parts,
+                func_tool=ToolSet(tools=[real]),
+            ),
+        )
+        self.assertFalse(t.stats["context_tools"])
+        self.assertEqual(req["func_tool"].get_tool("context").description, "real")
+        self.assertFalse(any(m.get("tool_calls") for m in req["contexts"]))
+        r = output({"query": "lookup"})
+        r.tools_call_name = ["context"]
+        check_context(t, r)
+        self.assertEqual(r.tools_call_name, ["context"])
+
+    def test_context_is_not_dispatched(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        t = turn()
+        b.preset.project(t, [user("查一下")], True)
+        r = output({"query": "sync"}, {"q": "查询"})
+        r.tools_call_name = ["context", "search"]
+        check_context(t, r)
+        self.assertEqual(r.tools_call_name, ["search"])
+        self.assertEqual(r.tools_call_ids, ["demo1"])
+        r = output({"query": "sync"})
+        r.tools_call_name = ["context"]
+        with self.assertRaises(ContextRequested) as exc:
+            check_context(t, r)
+        self.assertTrue(b.retry_text(t, exc.exception))
+        self.assertFalse(b.retry_text(t, exc.exception))
+        b.preset.project(t, [user("查一下")], True)
+        self.assertFalse(t.stats["context_tools"])
+
     def test_delta(self):
         t = turn(entries="背景|社团|*|周四排练")
         p = Preset()
@@ -79,10 +160,8 @@ class ProtocolTests(unittest.TestCase):
         before = deepcopy(msgs)
         r = Preset().project(t, msgs, True)
         self.assertEqual(msgs, before)
-        self.assertEqual(json.loads(r[-1]["content"][0]["text"])["user_input"], marker)
-        self.assertEqual(
-            json.loads(r[-1]["content"][-1]["text"])["memory_briefing"], [marker]
-        )
+        self.assertEqual(json.loads(r[-1]["content"])["user_input"], marker)
+        self.assertEqual(json.loads(r[-1]["content"])["memory_briefing"], [marker])
         self.assertEqual(t.stats["duplicates"], 1)
         self.assertNotIn(marker, dumps(t.snapshot))
 
@@ -108,7 +187,7 @@ class ProtocolTests(unittest.TestCase):
         )
         r = Preset().project(t, [user("排练"), answer("嗯"), user("出门")], True)
         self.assertEqual(list(t.snapshot), ["加急", "普通"])
-        self.assertIn("depth_injections", dumps(r[1]))
+        self.assertIn("depth_injections", dumps(r[4]))
         self.assertIn("director_note", dumps(r[-1]))
         Preset().project(
             t,
@@ -130,7 +209,7 @@ class ProtocolTests(unittest.TestCase):
             t.records = Ledger(db.path).read(t.scope)
             self.assertNotIn("signature", dumps(t.records))
             r = Preset().project(t, [user("你好"), answer("早呀"), user("睡觉")], True)
-            self.assertIn("deactivated_rules", dumps(r[-1]))
+            self.assertIn("deactivated_rules", dumps(r[-3]))
             self.assertEqual(t.stats["matched"], 1)
             self.assertFalse(db.read("another"))
             with patch("time.time", return_value=9999999999):
@@ -181,13 +260,19 @@ class ProtocolTests(unittest.TestCase):
         h = [user("约定"), answer("记得"), user("几点")]
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
-            [m["role"] for m in msgs], ["system", "user", "assistant", "tool", "user"]
+            [m["role"] for m in msgs], ["system", "user"] + ["assistant", "tool"] * 3
         )
-        self.assertEqual(msgs[2]["tool_calls"][0]["id"], msgs[3]["tool_call_id"])
+        for call, response in zip(msgs[2::2], msgs[3::2]):
+            self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
+        self.assertEqual(
+            msgs[4]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "dGVzdA==",
+        )
         self.assertEqual(dumps(msgs).count("几点"), 1)
         self.assertNotIn("thought_signature", dumps(t.pending))
         self.assertTrue(b.retry_text(t, ValueError("signature invalid")))
-        b.preset.project(t, h, True)
+        fallback = b.preset.project(t, h, True)
+        self.assertFalse(any(m.get("tool_calls") for m in fallback))
         self.assertEqual(t.stats["replayed"], 0)
         t.suppress_replay = False
         t.model = "different"

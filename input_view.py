@@ -30,7 +30,12 @@ def envelope(part):
     if isinstance(part, dict):
         result = part.get("functionResponse") or part.get("function_response")
         if result:
-            if not isinstance(result, dict) or result.get("name") != "soliumbra_reply":
+            if not isinstance(result, dict):
+                return
+            if result.get("name") != "soliumbra_reply" and not (
+                result.get("name") == "context"
+                and result.get("id") == "call_sync_final"
+            ):
                 return
             part = result.get("response")
             if isinstance(part, dict):
@@ -100,7 +105,14 @@ def describe(body):
         if not isinstance(msg, dict) or msg.get("role") not in ("user", "tool"):
             continue
         tool = msg["role"] == "tool"
-        if tool and msg.get("name") != "soliumbra_reply":
+        if (
+            tool
+            and msg.get("name") != "soliumbra_reply"
+            and not (
+                msg.get("name") == "context"
+                and msg.get("tool_call_id") == "call_sync_final"
+            )
+        ):
             continue
         parts = parts_of(msg)
         # Gemini can merge the replayed input and a new steer into one user message.

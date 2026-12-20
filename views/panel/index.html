@@ -128,7 +128,7 @@
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
       <div class="row divided"><label for="replay">原生回放已签名的回复</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
-      <p>只使用本次加载后同一模型返回的有效签名。旧记录使用文本历史。</p>
+      <p>优先回放同一模型的原始签名。其余历史按回复与下一条输入配对重建。上下文回放不消耗真实工具次数。</p>
     </div>
   </article></div>
 </section>

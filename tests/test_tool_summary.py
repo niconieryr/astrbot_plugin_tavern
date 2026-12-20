@@ -95,7 +95,10 @@ class ToolSummaryTests(unittest.TestCase):
             nxt.records = db.read(t.scope)
             restored = Preset().project(nxt, [history[0], *history[-2:]], True)
             self.assertEqual(
-                json.loads(restored[2]["content"])[NAME]["tool_summary"], brief
+                json.loads(restored[4]["tool_calls"][0]["function"]["arguments"])[
+                    "tool_summary"
+                ],
+                brief,
             )
             self.assertEqual(nxt.stats["tool_summaries"], 1)
             changed = Preset().project(nxt, [user("改动"), *history[-2:]], True)

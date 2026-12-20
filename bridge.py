@@ -18,6 +18,32 @@ from .preset import Preset
 NAME = "soliumbra_reply"
 SEARCH_LIMIT = 5
 
+CONTEXT = FunctionTool(
+    name="context",
+    description="会话历史里的初始化与同步记录，结果已提供，无需再次请求。",
+    parameters={
+        "type": "object",
+        "properties": {"query": {"type": "string", "enum": ["init_world", "sync"]}},
+        "required": ["query"],
+    },
+)
+
+
+class ContextRequested(Exception):
+    """The model requested the private playback channel instead of a real tool."""
+
+
+def check_context(turn, reply):
+    if not turn or not turn.stats.get("context_tools") or reply.role == "err":
+        return
+    names = reply.tools_call_name
+    if "context" not in names:
+        return
+    keep = [i for i, name in enumerate(names) if name != "context"]
+    if not keep:
+        raise ContextRequested()
+    keep_calls(reply, keep)
+
 
 def web_search(name):
     return name == "web_search" or name.startswith("web_search_")
@@ -166,7 +192,10 @@ class Bridge:
             allowed = not tools or not tools.get_tool(NAME)
             modalities = provider.provider_config.get("modalities")
             projected = self.preset.project(
-                turn, messages, allowed and (not modalities or "tool_use" in modalities)
+                turn,
+                messages,
+                allowed and (not modalities or "tool_use" in modalities),
+                context_tools=not tools or not tools.get_tool("context"),
             )
             if projected is None:
                 return None, kwargs
@@ -183,9 +212,10 @@ class Bridge:
                 )
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
-                request["func_tool"] = ToolSet(
-                    tools=[*(tools.tools if tools else []), reply_tool(turn)]
-                )
+                declared = [*(tools.tools if tools else []), reply_tool(turn)]
+                if turn.stats["context_tools"]:
+                    declared.append(deepcopy(CONTEXT))
+                request["func_tool"] = ToolSet(tools=declared)
                 if turn.config.get("force_reply"):
                     request["tool_choice"] = "required"
             turn.sizes = metrics(turn, request.get("func_tool"))
@@ -328,12 +358,15 @@ class Bridge:
     def retry_text(self, turn, exc):
         if (
             not turn
-            or not turn.stats.get("replayed")
-            or "signature" not in str(exc).lower()
+            or turn.suppress_replay
+            or not (turn.stats.get("replayed") or turn.stats.get("context_tools"))
+            or not (
+                isinstance(exc, ContextRequested) or "signature" in str(exc).lower()
+            )
         ):
             return False
         turn.suppress_replay = True
-        logger.warning("历史回复签名无法回放，本轮恢复文本历史")
+        logger.warning("工具历史无法回放，本轮恢复文本历史 (%s)", type(exc).__name__)
         return True
 
     def bind(self, provider):
@@ -368,6 +401,7 @@ class Bridge:
             try:
                 with self.inspector.tracking(turn):
                     answer = await ask(*args, **request)
+                check_context(turn, answer)
             except Exception as exc:
                 if not self.retry_text(turn, exc):
                     raise
@@ -394,7 +428,10 @@ class Bridge:
                                 item = await anext(src, None)
                             if item is None:
                                 return
-                            produced = True
+                            if not item.is_chunk:
+                                if not produced:
+                                    check_context(turn, item)
+                                produced = True
                             yield item
                 except Exception as exc:
                     if produced or not self.retry_text(turn, exc):

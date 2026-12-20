@@ -46,17 +46,18 @@ class PresetTests(unittest.TestCase):
         ]
         original = deepcopy(history)
         a, b = [Preset().project(turn(k), history, True) for k in "AB"]
-        self.assertIn("当前人设", a[0]["content"])
-        self.assertIn("|友人|", a[0]["content"])
-        self.assertIn("|小猫之神|", b[0]["content"])
-        self.assertEqual(a[1:-1], b[1:-1])
-        self.assertIn("小鱼干", read(b[-1], -1)["guide_end"])
-        self.assertIn("你就是夏目安安", b[0]["content"])
+        self.assertIn("当前人设", a[3]["content"])
+        self.assertIn("|友人|", a[3]["content"])
+        self.assertIn("|小猫之神|", b[3]["content"])
+        self.assertEqual(a[4:-1], b[4:-1])
+        self.assertIn("小鱼干", json.loads(b[-1]["content"])["guide_end"])
+        self.assertIn("你就是夏目安安", b[3]["content"])
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
-            json.loads(a[2]["content"])[NAME]["game_content"], "昨晚早睡了"
+            json.loads(a[4]["tool_calls"][0]["function"]["arguments"])["game_content"],
+            "昨晚早睡了",
         )
-        self.assertEqual(read(a[3])["user_input"], "独一份的新问题")
+        self.assertEqual(json.loads(a[5]["content"])["user_input"], "独一份的新问题")
         self.assertEqual(original, history)
 
     def test_custom_and_reset(self):
@@ -83,10 +84,14 @@ class PresetTests(unittest.TestCase):
             scan=1,
         )
         r = Preset().project(x, [user("工作"), answer("行"), user("周五")], True)
-        self.assertEqual(read(r[1])["activated_info"], {"开会": "周五见"})
-        self.assertEqual(read(r[3])["deactivated_info"], ["开会"])
-        self.assertNotIn("activated_rules", read(r[3]))
-        self.assertEqual(read(r[3], -1)["live_d0_directives"], ["确认日期"])
+        self.assertEqual(
+            json.loads(r[3]["content"])["activated_info"], {"开会": "周五见"}
+        )
+        self.assertEqual(json.loads(r[5]["content"])["deactivated_info"], ["开会"])
+        self.assertNotIn("activated_rules", json.loads(r[5]["content"]))
+        self.assertEqual(
+            json.loads(r[-1]["content"])["live_d0_directives"], ["确认日期"]
+        )
         self.assertRaises(ValueError, entries, "错误")
         self.assertRaises(ValueError, entries, "背景|a|*|b\n背景|a|x|b")
 
@@ -103,12 +108,12 @@ class PresetTests(unittest.TestCase):
         for i in range(20):
             h.extend([user(f"问题{i}"), answer(f"回答{i}")])
         r = p.project(x, h + [user("现在")], True)
-        a = read(r[1])["archived_chapters"]
+        a = json.loads(r[3]["content"])["archived_chapters"]
         self.assertEqual(len(a), 12)
         self.assertEqual(a[0]["answer"], "真实小总结")
         self.assertEqual(a[1]["answer"], "回答1")
-        self.assertEqual(read(r[1])["user_input"], "问题12")
-        self.assertEqual(len(r), 18)
+        self.assertEqual(json.loads(r[3]["content"])["user_input"], "问题12")
+        self.assertEqual(len(r), 22)
         x.scope = "other"
         self.assertNotIn("真实小总结", dumps(p.project(x, h + [user("现在")], True)))
 
@@ -173,6 +178,8 @@ class Fake:
         if text == "原样":
             return LLMResponse("assistant", completion_text=text)
         assert kwargs["func_tool"].get_tool(NAME)
+        if kwargs["func_tool"].get_tool("context"):
+            text = json.loads(contexts[3]["content"])["instructions"]
         return LLMResponse(
             "tool",
             tools_call_name=[NAME],

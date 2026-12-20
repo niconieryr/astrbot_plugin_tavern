@@ -395,10 +395,20 @@ async function simulate(){
     out.append(budgetReport(r.stats),chart(r.sizes));
     out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
     detail("清洗后的正文",r.text||"（空）",true);
+    if(r.context_schema)detail("上下文工具 · context",JSON.stringify(r.context_schema,null,2));
     if(r.schema)detail("回复工具 · "+r.choice,JSON.stringify(r.schema,null,2));
     if(r.summary)detail("提取的小总结",r.summary);
     for(const [i,m] of r.messages.entries()){
-      const title=typeof m.content==="string"&&m.content.startsWith('{"depth_injections"')?"深度注入":m.role==="system"?"系统指令与开场":m.role==="assistant"?"安安的回复":i===r.messages.length-1?"当前消息与末尾注入":"用户发言";
+      if(m.tool_calls?.length){
+        for(const {function:fn} of m.tool_calls)detail(fn.name==="context"?"读取上下文 · "+parsePart(fn.arguments).query:"历史回复 · "+fn.name,pretty(fn.arguments));
+        continue;
+      }
+      if(m.role==="tool"){
+        const label=m.name==="context"?(m.tool_call_id==="call_sync_final"?"末尾同步":"初始设定"):"下一条用户消息";
+        detail(label+" · "+m.name,pretty(m.content),i===r.messages.length-1);
+        continue;
+      }
+      const title=typeof m.content==="string"&&m.content.startsWith('{"depth_injections"')?"深度注入":m.role==="system"?"系统指令与开场":m.role==="assistant"?"安安的回复":m.content===CONTEXT_START?"预设开场":i===r.messages.length-1?"当前消息与末尾注入":"用户发言";
       const parts=Array.isArray(m.content)?m.content.map(p=>p.text):[m.content];
       detail(title,parts.map(pretty).join("\n\n"),i===r.messages.length-1);
     }
@@ -579,6 +589,7 @@ function parsePart(v){
   return v;
 }
 function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
+const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body){
   const rows=[];
   const labels={memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
@@ -586,7 +597,7 @@ function segments(body){
   function system(p){
     const text=p?.text??p;
     const match=typeof text==="string"&&text.match(/\n<style_examples>\n(.*?)\n<\/style_examples>$/s);
-    add("系统指令 · 人设与引导",match?text.slice(0,match.index):text);
+    add("系统指令",match?text.slice(0,match.index):text);
     if(match)add("人设示例 · 仅供模仿语气",parsePart(match[1]));
   }
   const sys=body.systemInstruction??body.system_instruction;
@@ -634,8 +645,8 @@ function segments(body){
       }
       for(const [key,value] of Object.entries(v)){
         if(["context","user_input","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
-        const prefix=v.context==="sync"?"末尾同步 · ":"";
-        extras.push([num+prefix+(labels[key]||key),Array.isArray(value)&&value.every(x=>typeof x==="string")?value.join("\n\n"):value]);
+        const prefix=v.context==="sync"?"末尾同步 · ":v.context==="init_world"?"初始设定 · ":"";
+        extras.push([num+prefix+(key==="instructions"?"人设与引导":labels[key]||key),Array.isArray(value)&&value.every(x=>typeof x==="string")?value.join("\n\n"):value]);
       }
     }
     function answer(args){
@@ -645,30 +656,33 @@ function segments(body){
       if(args?.tool_summary)field("历史工具摘要",args.tool_summary);
       if(args?.chapter)field("阶段总结",args.chapter);
     }
-    function invoke(name,args){
+    function invoke(name,args,id){
       if(name==="soliumbra_reply")answer(args);
+      else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))field(name,args.query,"上下文回放");
       else field(name,args,"工具调用");
     }
-    function returned(name,value){
+    function returned(name,value,id){
       if(name==="soliumbra_reply"&&value?.user_input!==undefined)payload(value);
+      else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))payload(value);
       else field(name,value,"工具返回");
     }
-    if(msg.role==="tool")returned(msg.name,parsePart(parts));
+    if(msg.role==="tool")returned(msg.name,parsePart(parts),msg.tool_call_id);
     else for(const p of Array.isArray(parts)?parts:[parts]){
       if(msg.role==="system"){system(p);continue;}
       const call=p?.functionCall||p?.function_call;
       const result=p?.functionResponse||p?.function_response;
-      if(call){invoke(call.name,call.args??call);continue;}
-      if(result){returned(result.name,parsePart(result.response?.content??result.response));continue;}
+      if(call){invoke(call.name,call.args??call,call.id);continue;}
+      if(result){returned(result.name,parsePart(result.response?.content??result.response),result.id);continue;}
       if(p?.inlineData||p?.inline_data||p?.fileData||p?.file_data||["image_url","audio_url","video_url"].includes(p?.type)){
         field("附件","媒体数据已隐藏","媒体附件");continue;
       }
       const value=parsePart(p?.text??p);
-      if(value?.soliumbra_reply)answer(value.soliumbra_reply);
+      if(value===CONTEXT_START)field("",value,"预设开场");
+      else if(value?.soliumbra_reply)answer(value.soliumbra_reply);
       else if(value?.user_input!==undefined||value?.context==="sync"||value?.depth_injections)payload(value);
       else if(value!==""&&value!=null)field("",value,msg.role==="user"?"用户消息":"模型消息");
     }
-    for(const call of msg.tool_calls||[])invoke(call.function.name,parsePart(call.function.arguments));
+    for(const call of msg.tool_calls||[])invoke(call.function.name,parsePart(call.function.arguments),call.id);
     for(const [title,value] of extras)add(title,value);
   });
   if(latest){latest.title=latest.title.replace("用户消息","本轮用户消息");latest.open=true;}
