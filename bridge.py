@@ -95,12 +95,11 @@ def reply_tool(turn):
         "description": "本轮无真实工具返回时填空字符串。否则必须依据本轮完整调用与返回，按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。忽略历史轮次和回复工具，不含隐私、凭据、推理和原始数据。",
     }
     required.append("tool_summary")
-    if turn.chapter_key:
-        props["chapter"] = {
-            "type": "string",
-            "description": "根据 chapter_request 的轮次范围将公开对话概括为一段阶段总结，最多四百字。",
-        }
-        required.append("chapter")
+    props["chapter"] = {
+        "type": "string",
+        "description": "仅当本轮末尾的 context(sync) 含 chapter_request 时，按指定范围概括公开对话，最多四百字。其余情况必须填空字符串。",
+    }
+    required.append("chapter")
     tool.parameters["propertyOrdering"] = list(props)
     return tool
 
@@ -117,7 +116,7 @@ def dump_message(m):
     return data
 
 
-def signed_call(reply, body, tool_summary):
+def signed_call(reply, body, tool_summary, chapter):
     if not body or len(reply.tools_call_ids) != 1:
         return None
     key = reply.tools_call_ids[0]
@@ -131,6 +130,7 @@ def signed_call(reply, body, tool_summary):
         or args.get("game_content") != body
         or set(args) - {"game_content", "summary", "chapter", "tool_summary"}
         or args.get("tool_summary", "") != tool_summary
+        or args.get("chapter", "") != chapter
     ):
         return None
     if any(not isinstance(v, str) or visible(v)[0] != v for v in args.values()):
@@ -300,7 +300,7 @@ class Bridge:
                         chapter = visible(answer["chapter"])[0]
                 raw = "\n".join(bodies) or raw
                 if turn.config.get("replay", True) and len(answers) == 1:
-                    signature = signed_call(reply, raw, tool_summary)
+                    signature = signed_call(reply, raw, tool_summary, chapter)
                 transport = "结构化回复"
             else:
                 raw = ""

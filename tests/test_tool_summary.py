@@ -95,7 +95,7 @@ class ToolSummaryTests(unittest.TestCase):
             nxt.records = db.read(t.scope)
             restored = Preset().project(nxt, [history[0], *history[-2:]], True)
             self.assertEqual(
-                json.loads(restored[4]["tool_calls"][0]["function"]["arguments"])[
+                json.loads(restored[5]["tool_calls"][0]["function"]["arguments"])[
                     "tool_summary"
                 ],
                 brief,
@@ -129,7 +129,8 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(t.tool_names, ["search", "recall"] * 2)
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
-            reply_tool(t).parameters["required"], ["game_content", "tool_summary"]
+            reply_tool(t).parameters["required"],
+            ["game_content", "tool_summary", "chapter"],
         )
         self.b.complete(t, final())
         self.assertEqual(t.steps[-1]["tool_summary_chars"], 0)

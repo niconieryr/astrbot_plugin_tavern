@@ -592,7 +592,7 @@ function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body){
   const rows=[];
-  const labels={memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
+  const labels={bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
     const text=p?.text??p;
@@ -603,7 +603,11 @@ function segments(body){
   const sys=body.systemInstruction??body.system_instruction;
   if(sys)for(const p of sys.parts||[sys])system(p);
   let latest;
-  (body.contents||body.contexts||[]).forEach((msg,i)=>{
+  const messages=body.contents||body.contexts||[];
+  messages.forEach((msg,i)=>{
+    const contextId=msg.parts?.find(p=>p?.functionCall)?.functionCall?.id??messages[i+1]?.tool_calls?.[0]?.id;
+    const guide=(msg.role==="assistant"||msg.role==="model")&&
+      ({call_init_context_00:"开场引导",call_sync_final:"末尾引导"})[contextId];
     const parts=msg.parts??msg.content??[];
     const num=(i+1)+" · ";
     const extras=[];
@@ -623,7 +627,21 @@ function segments(body){
         const steer=notes.some(s=>String(s).startsWith("This is a steer for the current turn"));
         const sender=steer?{name:"补充发言 · 发言人未确认"}:v.sender||{};
         const who=[sender.name,sender.id,sender.chat,v.group,v.time].filter(Boolean);
-        let input=asText(v.user_input).replace(/\[Image (\d+)( in quoted message)?: original path [^\]\r\n]+\]/g,
+        let rawInput=asText(v.user_input);
+        if(Array.isArray(v.prior_inputs)){
+          const chars=Array.from(rawInput);
+          let offset=0;
+          for(const prior of v.prior_inputs){
+            if(!Number.isInteger(prior?.chars)||prior.chars<0)break;
+            const end=offset+prior.chars;
+            if(chars[end]!=="\n"||chars[end+1]!=="\n")break;
+            field([prior.sender?.name||"此前发言",prior.time].filter(Boolean).join(" · "),chars.slice(offset,end).join(""),"用户消息");
+            for(const q of prior.quoted_messages||[])field("引用"+(q.name?" · "+q.name:""),q.text??q);
+            offset=end+2;
+          }
+          rawInput=chars.slice(offset).join("");
+        }
+        let input=rawInput.replace(/\[Image (\d+)( in quoted message)?: original path [^\]\r\n]+\]/g,
           (_,n,quoted)=>"〔"+(quoted?"引用图片":"图片")+" "+n+"〕");
         const quotes=Array.isArray(v.quoted_messages)?[...v.quoted_messages]:[];
         const embedded=steer&&input.match(/\n\n<Quoted Message>\s*\(([^()\n]+)\): (.*?)\n<\/Quoted Message>\s*$/s);
@@ -644,7 +662,7 @@ function segments(body){
         if(notes.length)field("附加提醒",notes.join("\n"));
       }
       for(const [key,value] of Object.entries(v)){
-        if(["context","user_input","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
+        if(["context","user_input","prior_inputs","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
         const prefix=v.context==="sync"?"末尾同步 · ":v.context==="init_world"?"初始设定 · ":"";
         extras.push([num+prefix+(key==="instructions"?"人设与引导":labels[key]||key),Array.isArray(value)&&value.every(x=>typeof x==="string")?value.join("\n\n"):value]);
       }
@@ -677,7 +695,8 @@ function segments(body){
         field("附件","媒体数据已隐藏","媒体附件");continue;
       }
       const value=parsePart(p?.text??p);
-      if(value===CONTEXT_START)field("",value,"预设开场");
+      if(guide)add(num+guide,value);
+      else if(value===CONTEXT_START)field("",value,"预设开场");
       else if(value?.soliumbra_reply)answer(value.soliumbra_reply);
       else if(value?.user_input!==undefined||value?.context==="sync"||value?.depth_injections)payload(value);
       else if(value!==""&&value!=null)field("",value,msg.role==="user"?"用户消息":"模型消息");

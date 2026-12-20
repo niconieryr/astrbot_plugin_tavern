@@ -85,12 +85,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["active"], ["排练"])
         self.assertEqual(result["text"], "桌上")
         self.assertEqual(result["summary"], "找到吉他")
-        self.assertIn(
-            "开场", json.loads(result["messages"][3]["content"])["instructions"]
-        )
-        self.assertIn(
-            "结束", json.loads(result["messages"][-1]["content"])["guide_end"]
-        )
+        self.assertEqual(result["messages"][2], dict(role="assistant", content="开场"))
+        self.assertEqual(result["messages"][-3], dict(role="assistant", content="结束"))
         self.assertEqual(self.config, DEFAULTS)
         for messages in [[], [""], ["a", "b"], ["a"] * 67]:
             with self.assertRaises(ValueError):

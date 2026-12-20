@@ -45,6 +45,92 @@ def output(*args):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_adjacent_inputs_keep_original_lookup_and_trigger(self):
+        p = Preset()
+        t = turn(guide_a="开场白{{history}}结束语")
+        prior = user(
+            [
+                dict(type="text", text="甲\n\n🐾"),
+                dict(
+                    type="text",
+                    text="<system_reminder>User ID: 11, Nickname: 阿星</system_reminder>",
+                ),
+                dict(type="text", text="<Quoted Message>(星): 你好</Quoted Message>"),
+            ]
+        )
+        h = [user("上回"), answer("收到"), prior, user("乙"), user("丙")]
+        original = deepcopy(h)
+        result = p.project(t, h, True)
+        self.assertEqual(original, h)
+        self.assertEqual(result[2], answer("开场白"))
+        self.assertEqual(result[-3], answer("结束语"))
+        self.assertEqual(dumps(result).count("开场白"), 1)
+        self.assertEqual(dumps(result).count("结束语"), 1)
+        self.assertEqual(result[-4]["name"], "soliumbra_reply")
+        payload = json.loads(result[-4]["content"])
+        self.assertEqual(payload["user_input"], "甲\n\n🐾\n\n乙\n\n丙")
+        self.assertEqual(payload["prior_inputs"][0]["sender"]["name"], "阿星")
+        self.assertEqual(
+            payload["prior_inputs"][0]["quoted_messages"][0]["text"], "你好"
+        )
+        view = describe({"contexts": result})
+        self.assertEqual(
+            (view["question"], view["sender"], view["quotes"]), ("丙", "小雨", [])
+        )
+        self.assertEqual(t.user, "丙")
+        p.remember(t, "知道啦", "已回复")
+        again = p.project(turn(), h + [answer("知道啦"), user("下回")], True)
+        self.assertEqual(dumps(again).count("甲"), 1)
+        self.assertEqual(json.loads(again[-4]["content"])["user_input"], "下回")
+        first = p.project(turn(), [prior, user("乙"), answer("好的"), user("丙")], True)
+        self.assertEqual(
+            json.loads(first[4]["content"])["user_input"], "甲\n\n🐾\n\n乙"
+        )
+        only = p.project(turn(), [prior, user("乙")], True)
+        self.assertEqual(
+            json.loads(only[-1]["content"])["user_input"], "甲\n\n🐾\n\n乙"
+        )
+        self.assertEqual(describe({"contexts": only})["question"], "乙")
+
+    def test_bot_mention_only_normalizes_verified_temporary_part(self):
+        t = turn()
+        t.bot_id = "42"
+        label = "<system_reminder>@小雨 refers to you (Your ID: 42).</system_reminder>"
+        other = label.replace("42", "99")
+        original = user(
+            [
+                dict(type="text", text=label),
+                dict(type="text", text=label, _no_save=True),
+                dict(type="text", text=other, _no_save=True),
+            ]
+        )
+        sync = json.loads(Preset().project(t, [original], True)[-1]["content"])
+        self.assertEqual(sync["user_input"], label)
+        self.assertEqual(sync["bot_mentions"], ["@小雨"])
+        self.assertEqual(sync["plugin_context"], [other])
+
+    def test_high_chapter_boundaries_and_budget(self):
+        history = []
+        schema = reply_tool(turn()).parameters
+        self.assertIn("chapter", schema["required"])
+        self.assertIn("空字符串", schema["properties"]["chapter"]["description"])
+        for n in range(1, 45):
+            history.append(user(f"问题{n}"))
+            t = turn(archive="高", chapters=True)
+            result = Preset().project(t, history, True)
+            due = n in (20, 32, 44)
+            self.assertEqual(
+                "chapter_request" in json.loads(result[-1]["content"]), due
+            )
+            self.assertEqual(reply_tool(t).parameters, schema)
+            if due:
+                for cfg in (dict(chapters=False), dict(history_budget=1)):
+                    limited = turn(archive="高", **cfg)
+                    Preset().project(limited, history, True)
+                    self.assertFalse(limited.chapter_key)
+                    self.assertEqual(reply_tool(limited).parameters, schema)
+            history.append(answer(f"回复{n}"))
+
     def test_sync_is_a_paired_response_and_preserves_first_media(self):
         t = turn()
         image = dict(type="image_url", image_url={"url": "demo"})
@@ -54,12 +140,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(dumps(msgs).count("看这里"), 1)
         self.assertEqual(describe({"contexts": msgs})["media"], 1)
         self.assertEqual(describe({"contexts": msgs})["question"], "看这里")
-        self.assertNotIn("user_input", json.loads(msgs[3]["content"]))
-        self.assertEqual(json.loads(msgs[5]["content"])["user_input"], "看这里")
+        self.assertNotIn("user_input", json.loads(msgs[4]["content"]))
+        self.assertEqual(json.loads(msgs[7]["content"])["user_input"], "看这里")
         response = dict(
             name="context",
             id="call_sync_final",
-            response={"content": msgs[5]["content"]},
+            response={"content": msgs[7]["content"]},
         )
         body = dict(
             contents=[
@@ -187,7 +273,7 @@ class ProtocolTests(unittest.TestCase):
         )
         r = Preset().project(t, [user("排练"), answer("嗯"), user("出门")], True)
         self.assertEqual(list(t.snapshot), ["加急", "普通"])
-        self.assertIn("depth_injections", dumps(r[4]))
+        self.assertIn("depth_injections", dumps(r[5]))
         self.assertIn("director_note", dumps(r[-1]))
         Preset().project(
             t,
@@ -209,13 +295,26 @@ class ProtocolTests(unittest.TestCase):
             t.records = Ledger(db.path).read(t.scope)
             self.assertNotIn("signature", dumps(t.records))
             r = Preset().project(t, [user("你好"), answer("早呀"), user("睡觉")], True)
-            self.assertIn("deactivated_rules", dumps(r[-3]))
+            self.assertIn("deactivated_rules", dumps(r[-4]))
             self.assertEqual(t.stats["matched"], 1)
             self.assertFalse(db.read("another"))
             with patch("time.time", return_value=9999999999):
                 self.assertFalse(db.read(t.scope))
             db.clear(t.scope)
             self.assertFalse(db.read(t.scope))
+
+    def test_chapter_only_stored_and_replayed_when_requested(self):
+        for due, chapter in [(False, ""), (False, "误填"), (True, "阶段要点")]:
+            b = Bridge()
+            t = turn()
+            history = [user("问题")]
+            b.preset.project(t, history, True)
+            t.chapter_key = "batch" if due else ""
+            b.complete(t, output({"game_content": "回复", "chapter": chapter}))
+            self.assertEqual(t.pending[1]["chapter"], chapter if due else "")
+            msgs = b.preset.project(t, history + [answer("回复"), user("继续")], True)
+            self.assertNotIn("误填", dumps(msgs))
+            self.assertEqual(t.stats["replayed"], int(due or not chapter))
 
     def test_chapter(self):
         p = Preset()
@@ -224,7 +323,8 @@ class ProtocolTests(unittest.TestCase):
         for i in range(6):
             msgs.append(user(f"问{i}"))
             p.project(t, msgs, True)
-            self.assertEqual("chapter" in reply_tool(t).parameters["required"], i == 5)
+            self.assertEqual(bool(t.chapter_key), i == 5)
+            self.assertIn("chapter", reply_tool(t).parameters["required"])
             p.remember(t, f"答{i}", f"小结{i}", "本章简介" if i == 5 else "")
             msgs.append(answer(f"答{i}"))
         msgs.append(user("继续"))
@@ -260,12 +360,16 @@ class ProtocolTests(unittest.TestCase):
         h = [user("约定"), answer("记得"), user("几点")]
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
-            [m["role"] for m in msgs], ["system", "user"] + ["assistant", "tool"] * 3
+            [m["role"] for m in msgs],
+            ["system", "user", "assistant"]
+            + ["assistant", "tool"] * 2
+            + ["assistant", "assistant", "tool"],
         )
-        for call, response in zip(msgs[2::2], msgs[3::2]):
+        for i in (3, 5, 8):
+            call, response = msgs[i : i + 2]
             self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
         self.assertEqual(
-            msgs[4]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            msgs[5]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
             "dGVzdA==",
         )
         self.assertEqual(dumps(msgs).count("几点"), 1)

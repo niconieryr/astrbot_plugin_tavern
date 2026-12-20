@@ -53,6 +53,14 @@ def envelope(part):
 
 def present(value, extras):
     text = value["user_input"]
+    # The chat bubble represents only the event that triggered this request.
+    prior = value.get("prior_inputs")
+    if isinstance(prior, list):
+        for item in prior:
+            n = item.get("chars") if isinstance(item, dict) else None
+            if not isinstance(n, int) or n < 0 or text[n : n + 2] != "\n\n":
+                break
+            text = text[n + 2 :]
     sender = value.get("sender")
     name = sender.get("name", "") if isinstance(sender, dict) else ""
     quoted = value.get("quoted_messages")

@@ -135,6 +135,7 @@ class Tavern(Star):
             cid,
             provider,
             request=req,
+            bot_id=str(event.get_self_id() or ""),
             examples=examples_from(req.contexts),
         )
         original = getattr(req.conversation, "history", None)
