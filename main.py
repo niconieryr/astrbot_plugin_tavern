@@ -13,6 +13,7 @@ from .bridge import Bridge
 from .context_policy import examples_from
 from .panel import Panel
 from .ledger import Ledger
+from .guides import overrides
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
@@ -136,6 +137,12 @@ class Tavern(Star):
             entries(config.get("entries", ""))
         except ValueError:
             config["entries"] = ""
+        if mode == "B" and config.get("b_modules"):
+            try:
+                overrides(config.get("b_edits", "{}"))
+            except ValueError as exc:
+                logger.warning("B 模块配置无效，本轮使用整段引导。%s", exc)
+                config["b_modules"] = False
         sender = {
             "name": event.get_sender_name(),
             "id": str(event.get_sender_id()),

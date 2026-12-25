@@ -59,6 +59,33 @@
     <button data-guide="A" class="card morning" aria-pressed="true"><span class="guide-label"><span>A</span>友人引导</span><span class="badge" hidden>全局</span></button>
     <button data-guide="B" class="card evening" aria-pressed="false"><span class="guide-label"><span>B</span>猫神引导</span><span class="badge" hidden>全局</span></button>
   </div>
+  <div id="bMode" class="row" hidden>
+    <div class="actions bTabs" aria-label="B 引导方式">
+      <button id="byModule">分模块</button><button id="byText">整段引导</button>
+    </div>
+    <span id="bTotal"></span>
+  </div>
+  <div id="bPanel" hidden>
+    <article class="bIndex">
+      <div class="bFind"><input type="search" id="bSearch" aria-label="搜索引导模块" placeholder="搜索名称或对白"></div>
+      <div id="bList" aria-label="B 引导目录"></div>
+    </article>
+    <article class="bPage">
+      <div class="bar">
+        <div class="actions bTabs" aria-label="模块视图">
+          <button id="bEdit">编辑</button><button id="bRead">本段预览</button><button id="bFull">完整预览</button>
+        </div>
+        <button id="bSim" class="link">查看组装 →</button>
+      </div>
+      <div class="row bTitle">
+        <div><h3 id="bName"></h3><p id="bHint"></p></div>
+        <button id="bReset" class="link">恢复本段</button>
+      </div>
+      <textarea id="bText" aria-label="当前模块对白" maxlength="8000" spellcheck="false"></textarea>
+      <div id="bChat" tabindex="0" hidden></div>
+      <div class="foot"><span id="bNote"></span><span id="bCount"></span></div>
+    </article>
+  </div>
   <div class="columns editors">
     <article>
       <div class="bar"><h3 data-icon="pen"><span id="editing">引导词</span></h3><button id="reset" class="link" data-icon="undo">恢复默认</button></div>

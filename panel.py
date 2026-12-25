@@ -6,6 +6,7 @@ import re
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
+from .guides import MODULES, SLOTS, overrides
 from .clean import visible
 from .inspection import clean
 from .input_view import describe
@@ -37,6 +38,7 @@ def validate(values):
     for key in ("guide_a", "guide_b"):
         if values[key].count("{{history}}") > 1:
             raise ValueError(f"方案 {key[-1].upper()} 只能放置一个历史分界。")
+    overrides(values["b_edits"])
     seen = set()
     for i, line in enumerate(values["routes"].splitlines(), 1):
         if not line.strip():
@@ -186,7 +188,13 @@ class Panel:
 
     def snapshot(self):
         values = {k: self.plugin.config.get(k, v) for k, v in DEFAULTS.items()}
-        return {"values": values, "defaults": DEFAULTS, "revision": digest(values)}
+        return {
+            "values": values,
+            "defaults": DEFAULTS,
+            "revision": digest(values, MODULES),
+            "modules": MODULES,
+            "slots": SLOTS,
+        }
 
     async def traces(self):
         if self.closed:

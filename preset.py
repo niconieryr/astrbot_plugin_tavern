@@ -22,6 +22,7 @@ from .context_policy import (
     parse_result,
 )
 from .metrics import size
+from .guides import assemble
 
 SCHEMA = json.loads(
     Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
@@ -498,23 +499,55 @@ class Preset:
             if config.get("summaries") == "关闭":
                 fmt = fmt.replace("，summary 仅概括本轮公开事实，不写分析", "")
         intro, tail = intro.strip(), tail.strip()
-        instructions = [IDENTITY, fmt] if native else [IDENTITY, intro, fmt]
-        if config.get("attribute_memory", True):
-            instructions.append(ATTRIBUTION)
-        if examples:
-            instructions.append(
+        example_block = (
+            (
                 "以下示例只供模仿说话风格，不是聊天历史或真实经历。\n<style_examples>\n"
                 + dumps(examples)
                 + "\n</style_examples>"
             )
-        if config.get("world"):
-            instructions.insert(1, config["world"])
-        system = "\n\n".join(instructions)
+            if examples
+            else ""
+        )
         base = next((m for m in head if m["role"] == "system"), None)
+        modules = assemble(turn, examples)
+        if modules:
+            slots, skipped = modules
+            # Keep the rule dialogue in the existing baseline fingerprint. It
+            # follows archives inside init_world, not in a model chat message.
+            intro, tail = slots["rules"], slots["tail"]
+            stats["b_skipped"] = skipped
+            instructions = [
+                IDENTITY,
+                fmt,
+                ATTRIBUTION if config.get("attribute_memory", True) else "",
+                slots["opening"],
+                "【当前角色设定】\n" + message_text(base)
+                if base and message_text(base)
+                else "",
+                slots["persona"],
+                example_block,
+                slots["examples"],
+                "【常驻背景】\n" + config["world"] if config.get("world") else "",
+                slots["world"],
+                "" if native else intro,
+            ]
+            system = "\n\n".join(s for s in instructions if s)
+        else:
+            instructions = [IDENTITY, fmt] if native else [IDENTITY, intro, fmt]
+            if config.get("attribute_memory", True):
+                instructions.append(ATTRIBUTION)
+            if example_block:
+                instructions.append(example_block)
+            if config.get("world"):
+                instructions.insert(1, config["world"])
+            system = "\n\n".join(instructions)
         result = [
             {
                 "role": "system",
-                "content": ((message_text(base) + "\n\n") if base else "") + system,
+                "content": (
+                    (message_text(base) + "\n\n") if base and not modules else ""
+                )
+                + system,
             }
         ]
         result.extend(m for m in head if m is not base)
@@ -537,7 +570,7 @@ class Preset:
             result.append(
                 {"role": "user", "content": "请读取 context 中的设定，并继续当前对话。"}
             )
-            if intro:
+            if intro and not modules:
                 result.append({"role": "assistant", "content": intro})
         briefs = past_tools(rounds, cutoff, active_start, notes, stats, config)
         recalled = 0
@@ -554,9 +587,11 @@ class Preset:
         turn.chapter_key = ""
         chapters = {}
         matched = replayed = cleaned = 0
+        persona_chars = len(message_text(base)) if base else 0
         sizes = {
-            "人设与系统": len(message_text(base)) if base else 0,
+            "人设与系统": persona_chars,
             "引导与规则": len(system)
+            - (persona_chars if modules else 0)
             + (len(CONTEXT_SYSTEM) + len(intro) + len(tail) if native else 0),
             "历史对话": 0,
             "归档": 0,
@@ -813,6 +848,8 @@ class Preset:
                 first["text"] = dumps(data)
             sizes["归档"] = size(compact)
         if native:
+            if modules and intro:
+                baseline["guide_rules"] = intro
             result.extend(context_pair("init_world", baseline))
         resolved = []
         for m in history:

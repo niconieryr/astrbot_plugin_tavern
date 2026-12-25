@@ -174,8 +174,150 @@ function chat(){
   }
   panel.scrollTop=position;
 }
+let bId="summon", bView="edit", bChanges={}, bBroken=false;
+const bSource=m=>bChanges[m.id]?.text??m.text;
+const bOn=m=>bChanges[m.id]?.enabled!==false;
+function bConditions(){
+  const reasons=new Map();
+  for(const m of [...server.modules].reverse()){
+    if(!bOn(m))reasons.set(m.id,"已关闭");
+    else if(["structured","summary","chapter"].includes(m.need)&&!draft.structured)reasons.set(m.id,"需开启结构化回复");
+    else if(m.need==="summary"&&draft.summaries==="关闭")reasons.set(m.id,"小总结已关闭");
+    else if(m.need==="chapter"&&(!draft.chapters||draft.archive==="关闭"))reasons.set(m.id,"需开启归档和阶段总结");
+    else if(m.children?.every(id=>reasons.has(id)))reasons.set(m.id,"组内没有启用的正文");
+  }
+  return reasons;
+}
+function writeB(m,data){
+  const patch={...bChanges[m.id],...data};
+  if(patch.text===m.text)delete patch.text;
+  if(patch.enabled)delete patch.enabled;
+  if(Object.keys(patch).length)bChanges[m.id]=patch;
+  else delete bChanges[m.id];
+  draft.b_edits=JSON.stringify(bChanges);
+  changed();
+}
+function bBubbles(target,text){
+  let speech;
+  for(const line of text.split("\n")){
+    const match=line.match(/^\s*\|([^|]+)\|(.*)$/);
+    if(!match&&speech){speech.textContent+="\n"+line;continue;}
+    if(!line.trim())continue;
+    const who=match?match[1].trim():"引导", mine=who==="夏目安安";
+    const block=el("div","",mine?"bubble mine":"bubble");
+    const avatar=el("span",mine?"安":who==="小猫之神"?"喵":who.slice(0,1),"avatar");
+    avatar.title=who;avatar.setAttribute("aria-label",who);
+    speech=el("div",match?match[2]:line,"speech");
+    block.append(avatar,speech);target.append(block);
+  }
+}
+function bCatalogue(){
+  const list=$("#bList"),pos=list.scrollTop, q=$("#bSearch").value.trim().toLowerCase();
+  const reasons=bConditions();
+  let group;
+  list.replaceChildren();
+  for(const [i,m] of server.modules.entries()){
+    if(q&&!(m.group+m.title+bSource(m)).toLowerCase().includes(q))continue;
+    if(group!==m.group){
+      group=m.group;
+      list.append(el("h4",group));
+    }
+    const row=el("div","","bItem"), select=el("button"), toggle=el("input");
+    row.dataset.id=m.id;
+    select.append(el("span",String(i+1).padStart(2,"0")),el("span",m.title));
+    select.setAttribute("aria-pressed",String(m.id===bId&&bView!=="full"));
+    select.onclick=()=>{bId=m.id;if(bView==="full")bView="edit";drawB();};
+    toggle.type="checkbox";toggle.checked=bOn(m);toggle.setAttribute("role","switch");
+    toggle.setAttribute("aria-label","启用"+m.title);
+    toggle.onchange=()=>{
+      writeB(m,{enabled:toggle.checked});
+      drawB(false);
+      $("#bList [data-id='"+m.id+"'] input")?.focus({preventScroll:true});
+    };
+    row.classList.toggle("bSkip",reasons.has(m.id));
+    row.title=reasons.get(m.id)||server.slots[m.slot];
+    row.append(select,toggle);list.append(row);
+  }
+  if(!list.children.length)list.append(el("p","没有找到匹配的模块。","empty"));
+  list.scrollTop=pos;
+}
+function bSummary(){
+  const active=server.modules.filter(m=>bOn(m));
+  $("#bTotal").textContent=draft.b_modules?
+    "启用 "+active.length+" / "+server.modules.length+" · "+active.reduce((n,m)=>n+bSource(m).length,0).toLocaleString()+" 字":
+    "使用原有整段引导，分模块草稿保留";
+  for(const row of all("#bList .bItem")){
+    row.classList.toggle("bCustom",bChanges[row.dataset.id]?.text!==undefined);
+  }
+  const m=server.modules.find(x=>x.id===bId);
+  $("#bReset").disabled=bChanges[m.id]?.text===undefined;
+  $("#bCount").textContent=bView==="full"?"模拟群聊":bSource(m).length+" / 8000";
+}
+function drawB(reset=true){
+  const m=server.modules.find(x=>x.id===bId),full=bView==="full",editing=bView==="edit";
+  bCatalogue();bSummary();
+  for(const [id,mode] of [["bEdit","edit"],["bRead","read"],["bFull","full"]]){
+    $("#"+id).setAttribute("aria-pressed",String(bView===mode));
+  }
+  const reasons=bConditions(),chat=$("#bChat"),input=$("#bText");
+  $("#bName").textContent=full?"完整引导":m.title;
+  const condition=({group:"仅群聊",examples:"有人设示例时",structured:"结构化回复",summary:"启用小总结时",chapter:"启用阶段总结时"})[m.need];
+  $("#bHint").textContent=full?"含人设示例的群聊，实际内容以组装预览为准":[server.slots[m.slot],condition,reasons.get(m.id)].filter(Boolean).join(" · ");
+  $("#bReset").hidden=full;
+  $("#bNote").textContent=full?"只显示生效的对白，资料用位置标记代替":editing?"用 |角色名| 开始一段对白。关闭后保留文字。":reasons.get(m.id)?"此段不会注入，仍可预览":"此段将按条件注入";
+  input.hidden=!editing;chat.hidden=editing;
+  if(editing){
+    if(input.value!==bSource(m))input.value=bSource(m);
+    if(reset)input.scrollTop=0;
+    return;
+  }
+  const pos=chat.scrollTop;
+  chat.replaceChildren();
+  if(full){
+    const markers={opening:"当前人设",persona:"人设示例",examples:"常驻背景",world:"历史归档",rules:"真实对话与工具回放",tail:"同步本轮信息"};
+    for(const slot of Object.keys(markers)){
+      for(const part of server.modules.filter(v=>v.slot===slot&&!reasons.has(v.id))){
+        const label=el("button",part.title+"  ↗","link bJump");
+        label.onclick=()=>{bId=part.id;bView="edit";$("#bSearch").value="";drawB();$("#bList [data-id='"+bId+"']")?.scrollIntoView({block:"nearest"});};
+        chat.append(label);bBubbles(chat,bSource(part));
+      }
+      chat.append(el("div",markers[slot],"split"));
+    }
+  }else bBubbles(chat,bSource(m));
+  chat.scrollTop=reset?0:pos;
+}
+function showB(){
+  const isB=guide==="B", modular=isB&&draft.b_modules&&!bBroken;
+  $("#bMode").hidden=!isB;$("#bPanel").hidden=!modular;
+  $(".editors").hidden=modular;
+  $("#byModule").setAttribute("aria-pressed",String(draft.b_modules));
+  $("#byText").setAttribute("aria-pressed",String(!draft.b_modules));
+  if(!isB)return;
+  if(bBroken){
+    $("#bTotal").textContent="模块记录损坏，需修复插件配置 b_edits。";
+    $("#byModule").disabled=true;return;
+  }
+  $("#byModule").disabled=false;
+  if(modular)drawB();else bSummary();
+}
+$("#byModule").onclick=()=>{draft.b_modules=true;changed();showB();};
+$("#byText").onclick=()=>{draft.b_modules=false;changed();showB();};
+$("#bText").oninput=e=>{
+  writeB(server.modules.find(m=>m.id===bId),{text:e.target.value});bSummary();
+};
+$("#bSearch").oninput=bCatalogue;
+$("#bReset").onclick=async()=>{
+  const m=server.modules.find(v=>v.id===bId);
+  if(await confirmAction("恢复「"+m.title+"」的默认对白？","保留本段开关和其他草稿。保存后生效。")){
+    writeB(m,{text:m.text});drawB();
+  }
+};
+$("#bEdit").onclick=()=>{bView="edit";drawB();};
+$("#bRead").onclick=()=>{bView="read";drawB();};
+$("#bFull").onclick=()=>{bView="full";drawB();};
+$("#bSim").onclick=()=>{$("#testMode").value="B";tab("preview");simulate();};
 function editGuide(name){
-  guide=name;
+  guide=name;showB();
   $("#editing").textContent=guide+" · 引导词";
   all(".card").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.guide===guide)));
   $("#script").value=draft[guideKey()];
@@ -344,6 +486,7 @@ all("[data-key]").forEach(node=>{
     draft[k]=k==="force_reply"?node.value==="true":node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
     if(k==="structured")$("#toolOptions").hidden=!draft.structured;
     if(k==="mode")updateMode();
+    if(["structured","summaries","archive","chapters"].includes(k))showB();
     if(k==="archive")archiveHelp();
     if(["entries","routes"].includes(k))rows(k);
     changed();
@@ -392,6 +535,11 @@ async function simulate(){
     const chips=el("div","","chips");
     for(const s of ["原文 "+r.stats.recent+" 轮","归档 "+r.stats.archived+" 轮","注入 "+r.stats.active+" 条",r.structured?"结构化回复":"普通回复"])chips.append(el("span",s));
     out.append(chips,el("p",r.active.length?"命中条目 · "+r.active.join("、"):"本轮未命中话题条目。"));
+    if(r.stats.b_skipped){
+      const omitted=server.modules.filter(m=>r.stats.b_skipped[m.id]);
+      out.append(el("p","猫神引导 · 实际组装 "+(server.modules.length-omitted.length)+" / "+server.modules.length+" 段"));
+      if(omitted.length)detail("本次跳过的引导模块",omitted.map(m=>m.title+" · "+r.stats.b_skipped[m.id]).join("\n"));
+    }
     out.append(budgetReport(r.stats),chart(r.sizes));
     out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
     detail("清洗后的正文",r.text||"（空）",true);
@@ -410,7 +558,9 @@ async function simulate(){
       }
       const title=typeof m.content==="string"&&m.content.startsWith('{"depth_injections"')?"深度注入":m.role==="system"?"系统指令与开场":m.role==="assistant"?"安安的回复":m.content===CONTEXT_START?"预设开场":i===r.messages.length-1?"当前消息与末尾注入":"用户发言";
       const parts=Array.isArray(m.content)?m.content.map(p=>p.text):[m.content];
-      detail(title,parts.map(pretty).join("\n\n"),i===r.messages.length-1);
+      const next=r.messages[i+1]?.tool_calls?.[0]?.id;
+      const guideTitle=m.role==="assistant"&&({call_init_context_00:"开场引导",call_sync_final:"末尾引导"})[next];
+      detail(guideTitle||title,parts.map(pretty).join("\n\n"),i===r.messages.length-1);
     }
   }catch(e){
     if(id===previewId)out.replaceChildren(el("p",e.message||"预览失败，请稍后重试。"));
@@ -592,7 +742,7 @@ function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body){
   const rows=[];
-  const labels={current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
+  const labels={guide_rules:"B · 规则对白",current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
     const text=p?.text??p;
@@ -664,6 +814,13 @@ function segments(body){
       for(const [key,value] of Object.entries(v)){
         if(["context","user_input","prior_inputs","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
         const prefix=v.context==="sync"?"末尾同步 · ":v.context==="init_world"?"初始设定 · ":"";
+        if(v.context==="init_world"&&["instructions","guide_rules"].includes(key)&&typeof value==="string"&&value.includes("【B · ")){
+          for(const chunk of value.split(/\n\n(?=【B · |【当前角色设定】|【常驻背景】|以下示例只供模仿说话风格)/)){
+            const start=chunk.match(/^【([^\n]+?)】\n/);
+            extras.push([num+prefix+(start?start[1]:chunk.startsWith("以下示例")?"人设示例":"人设与引导"),chunk]);
+          }
+          continue;
+        }
         extras.push([num+prefix+(key==="instructions"?"人设与引导":labels[key]||key),Array.isArray(value)&&value.every(x=>typeof x==="string")?value.join("\n\n"):value]);
       }
     }
@@ -980,6 +1137,11 @@ function showTrace(turn){
 function render(snapshot,initial){
   server=snapshot;
   draft={...snapshot.values};
+  try{
+    bChanges=JSON.parse(draft.b_edits);
+    bBroken=!bChanges||Array.isArray(bChanges)||typeof bChanges!=="object"||
+      Object.entries(bChanges).some(([id,v])=>!server.modules.some(m=>m.id===id)||!v||typeof v!=="object"||typeof (v.text??"")!=="string");
+  }catch{bChanges={};bBroken=true;}
   $("#liveMode").textContent="全局 · "+draft.mode;
   $("#liveTool").textContent=draft.structured?(draft.force_reply?"强制调用":"自动选择"):"纯文本";
   $("#liveSummary").textContent=draft.structured?"小总结 · "+draft.summaries:"";
