@@ -273,7 +273,22 @@ def split_extras(messages, enabled, bot_id):
     return cleaned, live, duplicates
 
 
-def user_parts(m, current):
+IMAGE_NOTE = re.compile(
+    r"^\[Image (?:unavailable\]|(?:\d+|Attachment)(?: in quoted message)?: original path |Caption(?: in quoted message)?\])"
+)
+
+
+def has_image_parts(message):
+    """Host notices can survive even if the image was skipped or unavailable."""
+    parts = message.get("content")
+    return isinstance(parts, list) and any(
+        p.get("type") == "image_url"
+        or (i and p.get("type") == "text" and IMAGE_NOTE.match(p.get("text") or ""))
+        for i, p in enumerate(parts)
+    )
+
+
+def user_parts(m, preserve_parts):
     c = m.get("content")
     if isinstance(c, str):
         return c, []
@@ -282,7 +297,7 @@ def user_parts(m, current):
     for i, p in enumerate(c or []):
         if (
             p.get("type") != "text"
-            or (i and current)
+            or (i and preserve_parts)
             or MEDIA.search(p.get("text", ""))
         ):
             rest.append(p)
@@ -611,7 +626,10 @@ class Preset:
         first = cutoff
         for i, group in enumerate(rounds):
             latest = i == len(rounds) - 1
-            user, rest = user_parts(group[0], latest)
+            # Keep the live text/image sequence on replay, even when the
+            # notice is all that remains. Archive and ledger keys stay intact.
+            preserve_parts = latest or (i >= cutoff and has_image_parts(group[0]))
+            user, rest = user_parts(group[0], preserve_parts)
             final = group[-1]
             saved = notes[i] if not latest else None
             reply, summary = replies[i] if not latest else ("", "")
