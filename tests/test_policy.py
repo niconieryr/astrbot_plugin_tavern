@@ -45,6 +45,32 @@ def payload(m):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_tool_picture_belongs_to_current_call_only(self):
+        for flag in (True, False):
+            p, t = Preset(), turn()
+            parts = [
+                text("[Image from tool 'lookup', path='cached.png']"),
+                dict(
+                    type="image_url",
+                    image_url={"url": "TOOL_IMAGE", "tool_result_index": 0},
+                ),
+            ]
+            picture = dict(user(parts), _turn_continuation=flag)
+            current = [user("画画"), *tool("a", "已发送"), picture]
+            wire = p.project(t, current, True)
+            self.assertEqual(t.tool_names, ["lookup"])
+            self.assertIn("TOOL_IMAGE", dumps(wire))
+            p.remember(t, "画好了", "小结", tool_summary="画了一只猫")
+            history = [*current, reply("画好了"), user("换个背景")]
+            replay = dumps(p.project(turn(), history, True))
+            self.assertIn("画了一只猫", replay)
+            self.assertIn("画好了", replay)
+            self.assertNotIn("cached.png", replay)
+            self.assertNotIn("TOOL_IMAGE", replay)
+            self.assertIn("TOOL_IMAGE", dumps(history))
+            no_tools = [current[0], picture, *history[-2:]]
+            self.assertNotIn("TOOL_IMAGE", dumps(p.project(turn(), no_tools, True)))
+
     def test_tools(self):
         current = tool("d", "当轮原文" * 500)
         past = [

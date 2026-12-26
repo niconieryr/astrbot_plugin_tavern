@@ -245,11 +245,11 @@ def past_tools(rounds, start, current, notes, stats, config):
         if exchanges:
             counts["past_tools"] += sum(m["role"] == "tool" for m in exchanges)
             before += sum(tokens(tool_text(m)) for m in exchanges)
-            rounds[i] = [group[0]] + [
-                m
-                for m in group[1:]
-                if m["role"] != "tool" and not m.get("tool_calls") and not tool_image(m)
-            ]
+        rounds[i] = [group[0]] + [
+            m
+            for m in group[1:]
+            if m["role"] != "tool" and not m.get("tool_calls") and not tool_image(m)
+        ]
         # The host may already have stripped all tool messages from this turn.
         brief = (notes[i] or {}).get("tool_summary")
         if not brief:
@@ -269,13 +269,21 @@ def past_tools(rounds, start, current, notes, stats, config):
 
 
 def tool_image(msg):
-    c = msg.get("content")
-    return (
-        msg.get("role") == "user"
-        and isinstance(c, list)
-        and c
-        and all(p.get("image_url", {}).get("tool_result_index") is not None for p in c)
-    )
+    """AstrBot pairs each tool image with a generated path/resize notice."""
+    parts = msg.get("content")
+    if msg.get("role") != "user" or not isinstance(parts, list) or not parts:
+        return False
+    indexed = False
+    for part in parts:
+        if part.get("type") == "image_url" and (
+            part.get("image_url", {}).get("tool_result_index") is not None
+        ):
+            indexed = True
+        elif part.get("type") != "text" or not re.fullmatch(
+            r"\[Image from tool '[^']+', path=.+\]", part.get("text", "")
+        ):
+            return False
+    return indexed or bool(msg.get("_turn_continuation"))
 
 
 def normalize_rounds(rounds, turn, live, archive_end):

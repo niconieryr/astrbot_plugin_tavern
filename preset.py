@@ -20,6 +20,7 @@ from .context_policy import (
     plan,
     past_tools,
     separate_examples,
+    tool_image,
     tool_text,
     parse_result,
 )
@@ -158,14 +159,7 @@ def message_text(m):
 
 
 def is_user(m):
-    if m["role"] != "user" or m.get("_turn_continuation"):
-        return False
-    c = m.get("content")
-    return not (
-        isinstance(c, list)
-        and c
-        and all(p.get("image_url", {}).get("tool_result_index") is not None for p in c)
-    )
+    return m["role"] == "user" and not m.get("_turn_continuation") and not tool_image(m)
 
 
 def restore_markers(messages, turn):
