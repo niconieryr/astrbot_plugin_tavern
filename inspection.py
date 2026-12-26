@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
 from .trace_store import TraceStore, encode, room_id
-from .input_view import describe, input_steps
+from .input_view import continuations, describe, input_steps
 
 _CURRENT = ContextVar("tavern_request", default=None)
 HIDDEN = "〔已隐藏〕"
@@ -211,6 +211,10 @@ class Inspector:
                 "request": body,
                 "output": clean(output),
             }
+            extra = list(continuations(request.get("contexts", [])))
+            if extra:
+                step["followup_count"] = len(extra)
+                data["followup"] = clean(extra[-1])
             step["scope_ref"] = turn.scope
             step["detail_id"] = secrets.token_hex(16)
             room, name = chat_identity(turn)
@@ -280,7 +284,11 @@ class Inspector:
                 "output": data["output"]
             }
             if step["step"] in starts:
-                info.update(describe(data["request"]) or {"question": "", "sender": ""})
+                info.update(
+                    data.get("followup")
+                    or describe(data["request"])
+                    or {"question": "", "sender": ""}
+                )
             timeline.append(info)
             if step["detail_id"] == key:
                 selected = data

@@ -209,26 +209,53 @@ class TraceStore:
         # Derive the display from stored snapshots so old conversations benefit too.
         for row in result:
             row["followups"] = []
+            row["speech"] = []
             # The last step can share the first step's input. Only its final
             # output supplies the notes, never a tool result or replayed input.
             latest = self.get(row["latest"])
+            steps = self.steps(row["latest"])
+            row["answer_at"] = steps[-1]["at"]
+            for step in steps:
+                if not step.get("speech"):
+                    continue
+                snap = (
+                    latest
+                    if step["detail_id"] == row["latest"]
+                    else self.get(step["detail_id"])
+                )
+                body = snap["output"].get("visible")
+                if body:
+                    row["speech"].append(
+                        dict(
+                            text=body,
+                            step=step["step"],
+                            at=step["at"],
+                            detail_id=step["detail_id"],
+                            source=step["speech"],
+                            tools=[n for n in step["tools"] if n != "soliumbra_reply"],
+                        )
+                    )
+            if steps[-1].get("speech"):
+                row["answer"] = ""
             if row["transport"] != "工具调用":
                 output = latest["output"]
                 for key in ("summary", "comment"):
                     value = output.get(key)
                     if isinstance(value, str) and value.strip():
                         row[key] = value.strip()
-            for index, step in enumerate(input_steps(self.steps(row["latest"]))):
+            for index, step in enumerate(input_steps(steps)):
                 data = (
                     latest
                     if step["detail_id"] == row["latest"]
                     else self.get(step["detail_id"])
                 )
-                view = describe(data["request"])
+                view = data.get("followup") or describe(data["request"])
                 if index == 0:
                     row.update(view)
                 elif view.get("steer"):
-                    row["followups"].append(dict(view, at=step["at"]))
+                    row["followups"].append(
+                        dict(view, at=step["at"], step=step["step"])
+                    )
         return dict(
             room=room,
             turns=result,

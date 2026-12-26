@@ -11,6 +11,7 @@ from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 from astrbot_plugin_tavern.bridge import NAME, Bridge
 from astrbot_plugin_tavern.ledger import Ledger
 from astrbot_plugin_tavern.preset import Turn, dumps
+from astrbot_plugin_tavern.speech import SAY, SayTool
 
 
 def user(text, *uploads):
@@ -241,6 +242,43 @@ class HistoryPictures(unittest.TestCase):
 
 
 class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
+    async def test_say_keeps_preview_bound_to_drawing(self):
+        for pos in (0, 1):
+            t = turn()
+            t.say = SayTool()
+            t.artroom.delivered = output("a" * 32)
+            batch = delivery(index=1 - pos)
+            batch[0]["content"] = "找个好角度。"
+            batch[0]["tool_calls"].insert(
+                pos,
+                {
+                    "id": "say",
+                    "function": {
+                        "name": SAY,
+                        "arguments": dumps({"text": "找个好角度。"}),
+                    },
+                },
+            )
+            batch.insert(
+                1 + pos,
+                {"role": "tool", "tool_call_id": "say", "content": "中途发言记录"},
+            )
+            b = Bridge()
+            self.addCleanup(b.close)
+            messages = b.preset.project(t, [user("拍照"), *batch], True)
+            self.assertEqual(dumps(messages).count("找个好角度。"), 1)
+            wire = await ProviderGoogleGenAI._prepare_conversation(
+                None, {"messages": messages, "model": "gemini-3"}
+            )
+            responses = [
+                p.function_response for p in wire[-1].parts if p.function_response
+            ]
+            self.assertEqual(responses[pos].name, SAY)
+            self.assertFalse(responses[pos].parts)
+            self.assertEqual(responses[1 - pos].name, "artroom_selfie")
+            self.assertIn("[图片 1 · 自拍]", responses[1 - pos].response["content"])
+            self.assertEqual(responses[1 - pos].parts[0].inline_data.data, b"abc")
+
     async def test_gemini_prefix_and_preview(self):
         async def wire(messages, model):
             return await ProviderGoogleGenAI._prepare_conversation(

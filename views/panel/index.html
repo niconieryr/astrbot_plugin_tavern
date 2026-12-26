@@ -173,6 +173,8 @@
     <div id="toolOptions">
       <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
+      <div class="row divided"><label for="intermediate">允许中途发言</label><input id="intermediate" type="checkbox" role="switch" data-key="intermediate_reply"></div>
+      <p>安安可在画图、搜索等操作前先说一句，也可以直接执行。中途发言独立保留，最后统一总结。非流式发送请关闭 AstrBot 的「合并 Agent 中间消息」。</p>
       <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>
       <p>小总结用于归档。安安还可以随回复写一条额外留言，两者都显示在上下文透视中。有真实工具返回时另填整轮工具摘要。QQ 只发正文。</p>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>

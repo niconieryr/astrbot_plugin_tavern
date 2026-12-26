@@ -14,6 +14,7 @@ from .clean import visible, decode_args, collect_extras
 from .metrics import metrics, record
 from .inspection import Inspector, clean
 from .preset import Preset
+from .speech import SAY, SayTool, install
 
 NAME = "soliumbra_reply"
 SEARCH_LIMIT = 5
@@ -62,7 +63,7 @@ def keep_calls(reply, keep):
 
 REPLY = FunctionTool(
     name=NAME,
-    description="提交本轮最终消息。需要查资料或播放时先单独调用真实工具，完成后再提交。",
+    description="提交本轮最终消息。需要查资料或播放时先使用真实工具，完成后再单独提交最终消息。",
     parameters={
         "type": "object",
         "properties": {
@@ -165,6 +166,7 @@ class Bridge:
     def start(self, turn):
         if not self.bind(turn.provider):
             return False
+        install(turn)
         self.active[id(turn)] = turn
         return True
 
@@ -207,6 +209,8 @@ class Bridge:
                 + str(id(provider))
             )
             tools = kwargs.get("func_tool")
+            say = tools.get_tool(SAY) if tools else None
+            turn.say = say if isinstance(say, SayTool) else None
             allowed = not tools or not tools.get_tool(NAME)
             modalities = provider.provider_config.get("modalities")
             projected = self.preset.project(
@@ -230,7 +234,9 @@ class Bridge:
             # authoritative for permissions and enabled tools on every step.
             ordered = sorted(tools.tools, key=lambda tool: tool.name) if tools else []
             if tools and not turn.structured:
-                request["func_tool"] = ToolSet(tools=ordered)
+                request["func_tool"] = ToolSet(
+                    tools=[tool for tool in ordered if tool is not turn.say]
+                )
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
                 declared = [*ordered, reply_tool(turn)]
@@ -257,6 +263,7 @@ class Bridge:
         artwork = turn.artroom.delivered if turn.artroom else {}
         has_results = bool(turn.tool_names or artwork)
         names = reply.tools_call_name
+        speaking = turn.structured and turn.say is not None and SAY in names
         output = None
         if turn.capture is not None:
             output = {
@@ -268,7 +275,8 @@ class Bridge:
                         "id": reply.tools_call_ids[i]
                         if i < len(reply.tools_call_ids)
                         else None,
-                        "reply": turn.structured and name == NAME,
+                        "reply": turn.structured
+                        and (name == NAME or (speaking and name == SAY)),
                     }
                     for i, (name, args) in enumerate(zip(names, reply.tools_call_args))
                 ],
@@ -278,6 +286,10 @@ class Bridge:
         turn.pending = None
         if turn.structured and NAME in names:
             keep = [i for i, n in enumerate(names) if n != NAME]
+            # A final answer paired only with speech is already complete.
+            if speaking and all(names[i] == SAY for i in keep):
+                keep = []
+                speaking = False
             answers = [
                 decode_args(args)
                 for n, args in zip(names, reply.tools_call_args)
@@ -315,6 +327,8 @@ class Bridge:
             else:
                 raw = ""
             keep_calls(reply, keep)
+        if speaking:
+            raw = turn.say.select(reply)
         tool_notes = []
         body, short = visible(raw, tool_notes=tool_notes, extras=extras)
         if not reply.tools_call_name:
@@ -339,7 +353,9 @@ class Bridge:
             )
         else:
             transport = "工具调用"
-        record(turn, reply, transport, list(names))
+        record(turn, reply, transport, [n for n in names if n != SAY or not turn.say])
+        if transport == "工具调用" and body:
+            turn.steps[-1]["speech"] = SAY if speaking else "native"
         turn.steps[-1]["search_reminder"] = turn.stats.get("search_reminder", False)
         if not reply.tools_call_name:
             step = turn.steps[-1]

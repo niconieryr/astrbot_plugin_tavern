@@ -15,10 +15,33 @@ def input_steps(steps):
     previous = None
     for step in steps:
         stats = step.get("stats", {})
-        point = sum(stats.get(k, 0) for k in ("recent", "archived", "budget_dropped"))
+        point = (
+            sum(stats.get(k, 0) for k in ("recent", "archived", "budget_dropped")),
+            step.get("followup_count", 0),
+        )
         if point != previous:
             yield step
         previous = point
+
+
+def continuations(messages):
+    """Read native 4.30 follow-ups before Gemini merges adjacent user parts."""
+    for msg in messages:
+        if msg.get("role") != "user" or not msg.get("_turn_continuation"):
+            continue
+        parts = parts_of(msg)
+        if not any(
+            isinstance(p, dict) and p.get("_no_save") and STEER in (p.get("text") or "")
+            for p in parts
+        ):
+            continue
+        text = "".join(
+            p.get("text") or ""
+            for p in parts
+            if isinstance(p, dict) and p.get("type") == "text" and not p.get("_no_save")
+        )
+        if text.strip():
+            yield present({"user_input": text, "notices": [STEER]}, [])
 
 
 def parts_of(message):

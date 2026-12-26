@@ -13,6 +13,7 @@ from .inspection import chat_identity, clean
 from .input_view import describe
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
+from .speech import SAY_SCHEMA, SayTool
 from .metrics import metrics
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
 
@@ -112,6 +113,8 @@ def preview(body):
     preset = Preset()
     if body.get("demo") is True:
         history = demo_history(history, preset, turn)
+    if config.get("intermediate_reply", True):
+        turn.say = SayTool()
     messages = preset.project(turn, history, True)
     tool = reply_tool(turn) if turn.structured else None
     extras = {}
@@ -124,6 +127,7 @@ def preview(body):
         "messages": clean(messages),
         "context_schema": CONTEXT.parameters if turn.stats["context_tools"] else None,
         "schema": tool.parameters if tool else None,
+        "say_schema": SAY_SCHEMA if tool and turn.say else None,
         "sizes": metrics(turn),
         "choice": "强制"
         if turn.structured and config.get("force_reply")

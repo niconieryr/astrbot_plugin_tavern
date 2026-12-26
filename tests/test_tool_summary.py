@@ -145,13 +145,16 @@ class ToolSummaryTests(unittest.TestCase):
                 replay = self.p.project(nxt, history, True)
                 if structured:
                     reply = json.loads(
-                        replay[5]["tool_calls"][0]["function"]["arguments"]
+                        replay[7]["tool_calls"][0]["function"]["arguments"]
                     )
                 else:
-                    reply = json.loads(replay[2]["content"])["soliumbra_reply"]
+                    reply = json.loads(replay[4]["content"])["soliumbra_reply"]
+                start = 5 if structured else 2
                 self.assertEqual(
-                    reply["game_content"], "我先查查。\n\n再看下时间。\n\n见面吧"
+                    replay[start : start + 2],
+                    [assistant("我先查查。"), assistant("再看下时间。")],
                 )
+                self.assertEqual(reply["game_content"], "见面吧")
                 self.assertEqual("tool_summary" in reply, budget == 0)
                 self.assertEqual(nxt.stats["matched"], 1)
                 wire = dumps(replay)

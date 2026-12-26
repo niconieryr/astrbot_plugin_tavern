@@ -125,6 +125,12 @@
     "default": true,
     "hint": "只在本次请求提供。媒体解析沿用原生回复，普通文字也可直接返回。"
   },
+  "intermediate_reply": {
+    "type": "bool",
+    "description": "允许中途发言",
+    "default": true,
+    "hint": "允许模型用 soliumbra_say 在实际工具执行前自然接话。需开启结构化回复。"
+  },
   "force_reply": {
     "type": "bool",
     "description": "强制工具回复",

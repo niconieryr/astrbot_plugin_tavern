@@ -16,7 +16,7 @@ from .qq_context import changes, group_context
 from .context_policy import (
     ATTRIBUTION,
     measure,
-    merge_tool_speech,
+    separate_speech,
     normalize_rounds,
     plan,
     past_tools,
@@ -28,6 +28,7 @@ from .context_policy import (
 from .metrics import size
 from .pictures import GUIDE, PictureIndex, record_images
 from .guides import assemble
+from .speech import SAY, SAY_RULE, drop_echo
 
 SCHEMA = json.loads(
     Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
@@ -360,6 +361,7 @@ class Turn:
     simulate: bool = False
     group_name: str = ""
     artroom: object | None = field(default=None, repr=False)
+    say: object | None = field(default=None, repr=False)
 
     def current_parts(self):
         if self.request is not None:
@@ -542,12 +544,18 @@ class Preset:
         fields, stats, active_start = normalize_rounds(rounds, turn, live, archive_end)
         keys, notes, replies = self.match_history(turn, rounds, fields)
         # The ledger and image references are keyed by the original final reply.
-        # Merge speech only on the provider copy, after matching and before budgeting.
-        merge_tool_speech(rounds, active_start, replies)
+        speech = separate_speech(rounds, active_start, replies)
+        if turn.say:
+            for group in rounds[active_start:]:
+                for msg in group[1:]:
+                    if msg["role"] == "assistant":
+                        drop_echo(msg)
         cutoff = plan(rounds, archive_end, fields, stats, active_start, replies)
         group_base, states = group_context(config, turn.group_id)
         fmt = FORMAT if turn.structured else PLAIN
         if turn.structured:
+            if turn.say:
+                fmt = SAY_RULE + fmt.replace("需要工具就先用，别与最终答复并行。", "")
             if config.get("force_reply"):
                 fmt = fmt.replace("最后优先", "最后必须").replace(
                     "也可直接发正文。", ""
@@ -896,6 +904,25 @@ class Preset:
             if content:
                 history.append({"role": "user", "content": content})
             for item in group[1:]:
+                if j := item.get("_speech"):
+                    body = item["content"]
+                    if native and turn.say:
+                        key = f"call_say_{i + 1:02d}_{j}"
+                        call = history_call(SAY, key, {"text": body})
+                        history.extend(
+                            [
+                                {"role": "assistant", "tool_calls": [call]},
+                                {
+                                    "role": "tool",
+                                    "name": SAY,
+                                    "tool_call_id": key,
+                                    "content": "中途发言记录，无需重复。",
+                                },
+                            ]
+                        )
+                    else:
+                        history.append({"role": "assistant", "content": body})
+                    continue
                 if (
                     item is final
                     and not latest
@@ -909,7 +936,10 @@ class Preset:
                             and (saved.get("tool_summary") or None) == brief
                         ):
                             replayed += 1
-                        answer = {"game_content": reply, **extras}
+                        answer = {
+                            "game_content": speech.get(i, reply),
+                            **extras,
+                        }
                         if labels:
                             answer["images"] = labels
                         if brief:
