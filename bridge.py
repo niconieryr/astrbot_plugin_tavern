@@ -96,7 +96,7 @@ def reply_tool(turn):
     # Keep the declaration identical before and after a tool returns.
     props["tool_summary"] = {
         "type": "string",
-        "description": "本轮无真实工具返回时填空字符串。否则必须依据本轮完整调用与返回，按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。忽略历史轮次和回复工具，不含隐私、凭据、推理和原始数据。",
+        "description": "本轮既无真实工具返回也无画室成图时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。画室成图按实际所见简述主体、场景、显著细节与变化，不写图片编号。忽略历史轮次和回复工具，不含隐私、凭据、推理和原始数据。",
     }
     required.append("tool_summary")
     props["chapter"] = {
@@ -197,6 +197,8 @@ class Bridge:
             return None, kwargs
         turn = matches[0]
         turn.parts = parts
+        if turn.artroom:
+            turn.artroom.targets = {}
         try:
             messages = [dump_message(m) for m in kwargs["contexts"]]
             turn.model = (
@@ -241,6 +243,8 @@ class Bridge:
             self.inspector.begin(turn)
             return turn, request
         except Exception as exc:
+            if turn.artroom:
+                turn.artroom.targets = {}
             logger.warning("安安酒馆组装失败，本次沿用原请求 (%s)", type(exc).__name__)
             return None, kwargs
 
@@ -250,6 +254,8 @@ class Bridge:
         raw = reply.completion_text or ""
         extras = {}
         summary = chapter = tool_summary = ""
+        artwork = turn.artroom.delivered if turn.artroom else {}
+        has_results = bool(turn.tool_names or artwork)
         names = reply.tools_call_name
         output = None
         if turn.capture is not None:
@@ -296,7 +302,7 @@ class Bridge:
                     if isinstance(answer.get("summary"), str):
                         short = visible(answer["summary"])[0] or short
                     summary = summary or short
-                    if turn.tool_names and isinstance(answer.get("tool_summary"), str):
+                    if has_results and isinstance(answer.get("tool_summary"), str):
                         brief = clean(visible(answer["tool_summary"])[0])
                         if brief and brief not in tool_summary.split("\n"):
                             tool_summary = "\n".join(
@@ -312,8 +318,11 @@ class Bridge:
         tool_notes = []
         body, short = visible(raw, tool_notes=tool_notes, extras=extras)
         if not reply.tools_call_name:
-            if turn.tool_names and not tool_summary and transport == "纯文本":
+            if has_results and not tool_summary and transport == "纯文本":
                 tool_summary = clean("\n".join(dict.fromkeys(filter(None, tool_notes))))
+            if artwork and not tool_summary.strip():
+                prompt = clean(artwork["prompt"]).strip()
+                tool_summary = "生成要求（未提供画面描述）：" + prompt[:500]
             if not body and (
                 raw or not (reply.result_chain and reply.result_chain.chain)
             ):
@@ -335,7 +344,7 @@ class Bridge:
         if not reply.tools_call_name:
             step = turn.steps[-1]
             step["summary_chars"] = len((summary or short)[:200])
-            if turn.tool_names:
+            if has_results:
                 step["tool_summary_chars"] = len(tool_summary)
                 step["tool_results"] = len(turn.tool_names)
             step["summary_mode"] = turn.config.get("summaries", "可选")
@@ -352,7 +361,7 @@ class Bridge:
             if not reply.tools_call_name and extras.get("comment"):
                 output["comment"] = extras["comment"]
             output["chapter"] = chapter
-            if turn.tool_names and not reply.tools_call_name:
+            if has_results and not reply.tools_call_name:
                 output["tool_summary"] = tool_summary
             self.inspector.finish(turn, request, output, turn.steps[-1])
         self.traces.appendleft(turn.steps[-1])

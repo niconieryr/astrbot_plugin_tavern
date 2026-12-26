@@ -25,6 +25,7 @@ from .context_policy import (
     parse_result,
 )
 from .metrics import size
+from .pictures import GUIDE, PictureIndex, record_images
 from .guides import assemble
 
 SCHEMA = json.loads(
@@ -357,6 +358,7 @@ class Turn:
     group_state: dict = field(default_factory=dict)
     simulate: bool = False
     group_name: str = ""
+    artroom: object | None = field(default=None, repr=False)
 
     def current_parts(self):
         if self.request is not None:
@@ -438,6 +440,7 @@ class Preset:
                 batch=turn.chapter_key,
                 scope=turn.scope,
             )
+            record_images(turn, note)
             turn.pending = (k, note)
             self.notes[k] = note
             self.notes.move_to_end(k)
@@ -467,7 +470,9 @@ class Preset:
             if final["role"] == "assistant" and not final.get("tool_calls"):
                 pair = visible(message_text(final), extras=extras)
             key = digest(turn.scope, user_parts(group[0], True)[0], pair[0])
-            chain = digest("row2", chain, self.source(group, fields[i]), key)
+            source = self.source(group, fields[i])
+            upload_key = digest(chain, source)
+            chain = digest("row2", chain, source, key)
             saved = None
             if pair[0] and turn.cid:
                 saved = self.notes.get(chain) or turn.records.get(chain)
@@ -478,6 +483,9 @@ class Preset:
                 saved = None
             short = (saved or {}).get("summary") or pair[1]
             if saved:
+                # Derive the same private upload reference as on the original
+                # request, including for older snapshots with QQ provenance.
+                saved = {**saved, "upload_key": upload_key}
                 origin = i - saved.get("steers", 0)
                 if 0 <= origin <= i:
                     fields[origin].update(saved.get("qq", {}))
@@ -657,6 +665,7 @@ class Preset:
         prefix = []
         attachments = []
         first = cutoff
+        pictures = PictureIndex(turn)
         for i, group in enumerate(rounds):
             latest = i == len(rounds) - 1
             # Keep the live text/image sequence on replay, even when the
@@ -740,6 +749,12 @@ class Preset:
                 continue
             if i < cutoff:
                 continue
+            upload_key = (
+                digest(turn.chain, turn.source_key)
+                if i == active_start
+                else (saved or {}).get("upload_key")
+            )
+            rest, labels = pictures.annotate(rest, saved, i == active_start, upload_key)
             # Fold only adjacent inputs on the wire. Keep original indices for
             # history lookup, budgets, archives and the current trigger.
             if native and not latest and len(group) == 1:
@@ -815,6 +830,10 @@ class Preset:
                     sync["guide_end"] = tail
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
+                if pictures.targets:
+                    sync["image_selection"] = GUIDE
+                if pictures.current:
+                    sync["current_artwork"] = pictures.current
             sizes["本轮消息" if latest else "历史对话"] += size(
                 {k: v for k, v in payload.items() if k != "archived_chapters"}
             )
@@ -886,6 +905,8 @@ class Preset:
                         ):
                             replayed += 1
                         answer = {"game_content": reply, **extras}
+                        if labels:
+                            answer["images"] = labels
                         if brief:
                             answer["tool_summary"] = brief
                         sizes["历史对话"] += len(reply) + (
@@ -966,4 +987,6 @@ class Preset:
             "history_clean": config.get("history_clean", "标准"),
             "media": media,
         }
+        if turn.artroom:
+            turn.artroom.targets = pictures.targets
         return result + history

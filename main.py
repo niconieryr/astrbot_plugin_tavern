@@ -12,6 +12,7 @@ from astrbot.api.star import Context, Star, StarTools
 from .bridge import Bridge
 from .context_policy import examples_from
 from .panel import Panel
+from .pictures import SESSION
 from .ledger import Ledger
 from .guides import overrides
 from .qq_context import GROUP_FIELDS, group_rows, provenance
@@ -172,6 +173,7 @@ class Tavern(Star):
             or "",
             qq=provenance(event.get_messages(), sender["id"]),
             examples=examples_from(req.contexts),
+            artroom=event.get_extra(SESSION),
         )
         original = getattr(req.conversation, "history", None)
         if isinstance(original, str) and original:
