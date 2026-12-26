@@ -3,6 +3,18 @@ const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const icons = {
+  orbit:"M12 2a10 10 0 1 0 10 10M12 6a6 6 0 1 0 6 6M12 12l4-4m3-7 1.1 2.9L23 5l-2.9 1.1L19 9l-1.1-2.9L15 5l2.9-1.1z",
+  panel:"M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM15 4v16",
+  search:"M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14M15 15l6 6",
+  close:"m6 6 12 12M18 6 6 18",
+  back:"m15 5-7 7 7 7",
+  next:"m9 5 7 7-7 7",
+  note:"M5 3h14v13l-5 5H5zM9 8h6m-6 4h4m1 9v-5h5",
+  photo:"M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm-2 14 5-5 4 4 5-6 4 5M8 7a1.2 1.2 0 1 0 .1 0Z",
+  pointer:"M6 11V9a6 6 0 0 1 12 0v6a6 6 0 0 1-12 0zM12 7v3",
+  sparkle:"M11 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9Zm8-2v6m-3-3h6",
+  timer:"M12 5a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm0 4v4l3 2M10 2h4",
+  tools:"M14 6a5 5 0 0 0-6 6L3 17a2.8 2.8 0 0 0 4 4l5-5a6 6 0 0 0 7-8l-4 4-3-3 4-4z",
   menu:"M3 6h18M3 12h18M3 18h18",
   monitor:"M3 4h18v13H3zM12 17v4M7 21h10",
   sun:"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0",
@@ -65,6 +77,8 @@ function confirmAction(title,hint){
 }
 function status(){
   const changed=dirty();
+  $("#lensSave").hidden=!changed;
+  $("#lensSave").disabled=busy;
   $("#save").disabled=busy||!changed;
   $("#reload").disabled=busy;
   $("#ready").inert=busy;
@@ -381,7 +395,8 @@ function tab(id){
     rooms=[];
     drawRooms();
   }
-  all("section").forEach(s=>s.hidden=s.id!==id);
+  all("#ready>section").forEach(s=>s.hidden=s.id!==id);
+  document.body.classList.toggle("inspecting",id==="inspector");
   $("#title").textContent=$("nav [aria-current]").textContent;
   menu(false);
   $("#ready").scrollTop=0;
@@ -657,6 +672,7 @@ $("#closeTurn").onclick=closeDetail;
 drawer.oncancel=closeDetail;
 drawer.onclick=e=>{if(e.target===drawer)closeDetail();};
 function resetChat(){
+  resetLens();
   closeDetail();feed.clear();revision=0;older=false;activeChat=[];traceId++;
   $("#chatFeed").replaceChildren();$("#older").hidden=$("#jump").hidden=true;
   $("#refreshTraces").disabled=$("#older").disabled=false;
@@ -675,15 +691,14 @@ function drawRooms(){
   const list=$("#roomList"),select=$("#roomSelect"),query=$("#roomSearch").value.trim().toLowerCase();
   const bots=new Set(rooms.filter(r=>!r.id.startsWith("legacy:")).map(r=>r.id.split(":")[1]));
   const picked=rooms.find(r=>r.id===selectedRoom);
-  $("#roomTitle").textContent=picked?roomInfo(picked,bots).label:"对话记录";
-  $("#roomMeta").textContent=picked?picked.turns+" 轮对话"+(picked.active?" · 正在回复":""):"";
-  $("#roomCount").textContent=rooms.length+" 个";
+  roomHead(picked,bots);
+  $("#roomCount").textContent=rooms.length;
   select.hidden=!rooms.length;
   list.replaceChildren();select.replaceChildren();
   for(const r of rooms){
     const info=roomInfo(r,bots);
     select.append(new Option(info.label+(r.active?" · 正在回复":""),r.id,false,r===picked));
-    if(!info.label.toLowerCase().includes(query))continue;
+    if(!info.label.toLowerCase().includes(query)||roomKind&&info.kind!==roomKind)continue;
     const item=el("button","","room-item");
     item.title=info.label;
     item.setAttribute("aria-label",info.label);
@@ -691,9 +706,15 @@ function drawRooms(){
     const copy=el("span","","room-copy"),sub=el("span","","room-sub");
     sub.append(el("span",info.bot?"机器人 "+info.bot:info.number===info.title?info.type:info.number));
     sub.append(r.active?el("strong","回复中"):el("span",r.turns+" 轮"));
-    copy.append(el("span",info.title),sub);
-    item.append(el("span",info.type[0],"room-kind "+info.kind),copy);
-    item.onclick=()=>chooseRoom(r.id);
+    const name=el("span","","room-name");
+    name.append(el("b",info.title));
+    if(r.at){
+      const sameDay=dateText(r.at)===dateText(Date.now()/1000);
+      name.append(el("time",sameDay?clockText(r.at).slice(0,5):new Date(r.at*1000).toLocaleDateString("zh-CN",{month:"numeric",day:"numeric"})));
+    }
+    copy.append(name,sub);
+    item.append(avatar(info.number,info.title,info.kind),copy);
+    item.onclick=()=>{hideRooms();chooseRoom(r.id);};
     list.append(item);
   }
   if(!list.children.length)list.append(el("div",rooms.length?"没有匹配的会话":"暂无会话","empty"));
@@ -762,67 +783,19 @@ function inputContent(host,row){
     card.append(el("b",quote.name?"引用 · "+quote.name:"引用消息"),el("div",quote.text));
     host.append(card);
   }
-  if(row.question){
+  const question=displayQuestion(row);
+  if(question){
     const body=el("div","","user-copy");
     const bot="@夏目安安";
-    if(row.question.startsWith(bot)){
-      body.append(el("span",bot,"bot-mention"),row.question.slice(bot.length));
-    }else body.textContent=row.question;
+    if(question.startsWith(bot)){
+      body.append(el("span",bot,"bot-mention"),question.slice(bot.length));
+    }else body.textContent=question;
     host.append(body);
   }
-  if(row.media)host.append(el("span",row.media+" 个媒体片段 · 内容已隐藏","msg-meta"));
-  if(!row.question&&!row.media&&!row.quotes?.length)host.append(el("span","未提取到文字","msg-meta"));
-}
-function bubble(turn,running){
-  const block=el("div","","chat-pair");
-  const messages=[...(turn.followups||[]),...(turn.speech||[])].sort((a,b)=>a.step-b.step);
-  for(const row of [turn,...messages]){
-    const stamp=row.at?eventClock(row.at,turn.at):"刚刚";
-    if(row.detail_id&&row.text){
-      const bot=el("div","","chat-message from-bot during-tool");
-      const title=el("span","夏目安安 · "+stamp+" · 中途发言","who");
-      const button=el("button","","bubble bot-card");
-      button.append(el("span",row.text,"bot-copy"));
-      const label=row.tools?.length?" · "+row.tools.map(toolTitle).join("、"):"";
-      button.append(el("span","第 "+row.step+" 次请求"+label+" ›","bubble-action"));
-      button.onclick=()=>openTurn(turn.turn_id,row);
-      bot.append(title,button);
-      block.append(bot);
-      continue;
-    }
-    const user=el("div","","chat-message from-user");
-    const who=authorLabel(row);
-    const content=el("div","","bubble user-card");
-    inputContent(content,row);
-    user.append(el("span",[who,messageStamp(row),processingDelay(row)].filter(Boolean).join(" · "),"who"),content);
-    block.append(user);
-  }
-  const bot=el("div","","chat-message from-bot");
-  const info=el("span","夏目安安"+(turn.answer&&turn.answer_at?" · "+eventClock(turn.answer_at,turn.at):"")+(turn.speech?.length&&turn.answer?" · 最终回复":""),"who");
-  const button=el("button","","bubble bot-card");
-  const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):"没有可展示的最终正文";
-  button.append(el("span",turn.answer||pending,"bot-copy"));
-  if(turn.latest){
-    button.append(el("span",turn.steps+" 次请求 · "+turn.tools+" 次工具　查看详情 ›","bubble-action"));
-    button.onclick=()=>openTurn(turn.turn_id);
-  }else{
-    button.disabled=true;
-  }
-  bot.append(info,button);
-  if(turn.blocked_chars)bot.append(el("span","已拦截非结构化文本 · "+turn.blocked_chars+" 字符","guard-note"));
-  if(turn.legacy_speech)bot.append(el("span","旧版曾发送工具附带的文本 · 气泡已隐藏，原记录保留","guard-note"));
-  if(turn.summary||turn.comment){
-    const notes=el("div","","reply-notes");
-    for(const [key,label] of [["summary","小总结"],["comment","额外留言"]]){
-      if(!turn[key])continue;
-      const note=el("div","","reply-note "+key);
-      note.append(el("strong",label),el("span",turn[key]));
-      notes.append(note);
-    }
-    bot.append(notes);
-  }
-  block.append(bot);
-  return block;
+  if(row.images?.length)host.append(photoStrip(row.images));
+  const hidden=(row.media||0)-(row.images?.length||0);
+  if(hidden>0)host.append(el("span",hidden+" 个附件暂无预览","msg-meta"));
+  if(!row.question&&!row.media&&!row.quotes?.length&&!row.images?.length)host.append(el("span","未提取到文字","msg-meta"));
 }
 function drawChat(disabled,prepend){
   const follow=nearBottom(),height=scroller.scrollHeight,top=scroller.scrollTop;
@@ -834,7 +807,7 @@ function drawChat(disabled,prepend){
   for(const t of items){
     const date=t.at?dateText(t.at):"";
     if(date&&date!==day){frag.append(el("div",date,"day"));day=date;}
-    frag.append(bubble(t,running.has(t.turn_id)));
+    frag.append(chatTurn(t,running.has(t.turn_id)));
   }
   if(!items.length)frag.append(el("div",disabled?"记录已暂停，历史仍保留。开启记录详情并保存后可查看。":"等待安安的下一次对话…","empty"));
   $("#chatFeed").replaceChildren(frag);
@@ -843,6 +816,7 @@ function drawChat(disabled,prepend){
   else if(follow)scrollLatest();
   else scroller.scrollTop=top;
   $("#jump").hidden=nearBottom();
+  updateLens(items,disabled);
 }
 async function loadTraces(prepend=false){
   if($("#inspector").hidden||document.hidden)return;
@@ -898,7 +872,17 @@ async function readDetail(key){
     const turn=groupTurns(d.requests)[0];
     if(!turn||turn.id!==uid)throw new Error("请求与对话不匹配");
     detailId=key;
-    detailState.questions=new Map(d.timeline.filter(t=>Object.hasOwn(t,"question")).map(t=>[t.step,t]));
+    // A step also contains old context and outgoing images. Only attach the
+    // current speaker's pictures to each input bubble, just like the chat.
+    const feedTurn=feed.get(uid);
+    const inputs=[feedTurn,...(feedTurn?.followups||[])];
+    let slot=0;
+    function withUploads(row){
+      return {...row,images:inputs[slot++]?.images||[]};
+    }
+    detailState.questions=new Map(d.timeline.filter(t=>Object.hasOwn(t,"question")).map(t=>[
+      t.step,{...withUploads(t),more_inputs:(t.more_inputs||[]).map(withUploads)}
+    ]));
     $("#turnTitle").textContent="本轮请求 · "+turn.steps.length+" 次";
     renderDetail(d,turn,detailState);
     showTrace(turn);
@@ -921,7 +905,7 @@ function parsePart(v){
 }
 function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
-function segments(body){
+function segments(body,images=[]){
   const rows=[];
   const labels={guide_rules:"B · 规则对白",current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   Object.assign(labels,{group_background:"群聊背景",member_profiles:"群友资料",d0_injections:"群状态变化",deactivated_d0:"失效群状态",live_group_state:"当前群状态",mentions:"提及账号",quoted_mentions:"引用中的提及",quoted_sender_ids:"引用作者账号",image_sources:"图片归属"});
@@ -1035,14 +1019,19 @@ function segments(body){
       else field(name,value,"工具返回");
     }
     if(msg.role==="tool")returned(msg.name,parsePart(parts),msg.tool_call_id);
-    else for(const p of Array.isArray(parts)?parts:[parts]){
+    else for(const [j,p] of (Array.isArray(parts)?parts:[parts]).entries()){
       if(msg.role==="system"){system(p);continue;}
       const call=p?.functionCall||p?.function_call;
       const result=p?.functionResponse||p?.function_response;
       if(call){invoke(call.name,call.args??call,call.id);continue;}
       if(result){returned(result.name,parsePart(result.response?.content??result.response),result.id);continue;}
       if(p?.inlineData||p?.inline_data||p?.fileData||p?.file_data||["image_url","audio_url","video_url"].includes(p?.type)){
-        field("附件","媒体数据已隐藏","媒体附件");continue;
+        const photo=images.find(a=>a.msg===i&&a.part===j);
+        if(photo){
+          field(photoTitle(photo),"","媒体附件");
+          card.fields.at(-1).push(photo);
+        }else field("附件","暂无预览","媒体附件");
+        continue;
       }
       const value=parsePart(p?.text??p);
       if(guide)add(num+guide,value);
@@ -1135,7 +1124,7 @@ function stepTitle(step){
   if(step.transport==="格式重试")return "格式不符 · 重新请求";
   if(step.transport==="已拦截")return "格式不符 · 已停止发送";
   if(step.transport!=="工具调用")return "生成回复";
-  const names=step.tools.filter(n=>n!=="soliumbra_reply");
+  const names=(step.tools||[]).filter(n=>n!=="soliumbra_reply");
   if(!names.length&&step.speech)return "中途发言";
   const kinds=[...new Set(names.map(toolTitle))];
   return (step.speech?"中途发言 → ":"")+(kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
@@ -1150,10 +1139,10 @@ function drawRows(list,rows,query,mode="flow"){
     if(row.meta)heading.append(el("span",row.meta,"msg-meta"));
     if(row.preview)heading.append(el("span",row.preview.slice(0,160),"msg-preview"));
     box.append(heading);
-    for(const [label,value] of row.fields){
+    for(const [label,value,photo] of row.fields){
       const group=el("div","",label.startsWith("引用")?"part quote":"part");
       if(label)group.append(el("div",label,"part-label"));
-      group.append(el("pre",value,mode==="json"?"json":""));
+      group.append(photo?photoStrip([photo]):el("pre",value,mode==="json"?"json":""));
       box.append(group);
     }
     list.append(box);
@@ -1217,6 +1206,7 @@ function renderDetail(d,turn,state){
     node.append(heading);
     const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
     node.append(meta);
+    if(s?.images?.length)node.append(photoStrip(s.images,true));
     const actions=el("div","","inspect-tabs step-actions"),extra=el("div","","step-data"),list=el("div","","step-results");
     if(step.searches!=null)meta.textContent+=" · 网页搜索 "+step.searches+" 次"+(step.search_reminder?" · 已提醒停止搜索":"")+(step.searches>5?" · 超出建议次数":"");
     const rows=outputRows(s||step,true);
@@ -1242,7 +1232,7 @@ function renderDetail(d,turn,state){
       if(state.step===step.step){
         const mode=state.mode;
         extra.append(el("div","第 "+step.step+" 次请求 · "+({input:source,output:"模型输出与工具返回",json:"过滤后的输入与输出"})[mode],"info"));
-        const rows=mode==="input"?segments(d.request):mode==="output"?outputRows(s,false):
+        const rows=mode==="input"?segments(d.request,s.images):mode==="output"?outputRows(s,false):
           [{title:"请求与输出 JSON",fields:[["",asText({source:d.source,model:d.model,request:d.request,output:d.output})]]}];
         rowBrowser(extra,rows,mode);
       }
@@ -1261,7 +1251,7 @@ function renderDetail(d,turn,state){
     empty.hidden=cards.some(c=>!c.node.hidden);
   }
   const empty=el("p","本轮没有匹配的工具或回复。");
-  host.append(empty,el("p","时间为每次模型返回的时刻。已过滤媒体数据、签名和常见凭据。","flow-note"));
+  host.append(empty,el("p","时间为每次模型返回的时刻。图片为静态预览，JSON 已过滤媒体原文、签名和常见凭据。","flow-note"));
   search.oninput=()=>{state.query=search.value;drawFlow();};
   expand.onclick=()=>{
     const items=cards.filter(c=>!c.node.hidden).flatMap(c=>[...c.list.querySelectorAll(".tool-card")]);
@@ -1270,6 +1260,7 @@ function renderDetail(d,turn,state){
     expand.textContent=open?"收起所有工具":"展开所有工具";
   };
   drawFlow();
+  discardOldPhotos();
 }
 function hitRate(rows){
   if(!rows.length||rows.some(r=>!Number.isFinite(r.input)||!Number.isFinite(r.cached)))return null;
@@ -1335,6 +1326,10 @@ function showTrace(turn){
   }
   top.append(summary,el("p",partial?"仅统计仍保留的请求，较早的步骤已移出列表。":"本轮 "+steps.length+" 次模型请求的 token 合计，缺少用量时显示 —。"));
   top.append(cachePanel(turn));
+  if(!r.stats||!r.sizes){
+    out.append(el("p","本轮未记录上下文统计。"));
+    return;
+  }
   const group=el("div","","columns report-grid"),right=el("div","","facts");
   right.append(el("h3","消息与记忆"),el("p","第 "+r.step+" 次请求 · "+r.transport));
   if(r.summary_chars!=null){

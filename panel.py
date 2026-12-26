@@ -1,6 +1,7 @@
 """Configuration and isolated previews for the authenticated AstrBot view."""
 
 import asyncio
+import base64
 import re
 
 from astrbot.api import logger
@@ -205,6 +206,7 @@ class Panel:
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
             ("detail", self.detail, "POST", "查看单次模型请求和输出"),
             ("chat", self.chat, "POST", "按对话读取透视记录"),
+            ("picture", self.picture, "POST", "查看本会话的图片预览"),
             ("save", self.save, "POST", "保存酒馆设置"),
             ("preview", self.simulate, "POST", "模拟上下文与清洗"),
         ):
@@ -259,6 +261,30 @@ class Panel:
             return error_response("找不到这条请求记录。", status_code=200)
         return json_response(detail, headers={"Cache-Control": "no-store"})
 
+    async def picture(self):
+        data = await request.json(default={})
+        if (
+            self.closed
+            or not self.plugin.config.get("inspect_body")
+            or not isinstance(data, dict)
+            or not isinstance(data.get("room"), str)
+            or not isinstance(data.get("id"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", data["id"])
+        ):
+            return error_response("图片不可用。", status_code=200)
+        raw = await asyncio.to_thread(
+            self.plugin.bridge.inspector.store.picture,
+            data["room"],
+            data["id"],
+            data.get("full") is True,
+        )
+        if not raw or self.closed or not self.plugin.config.get("inspect_body"):
+            return error_response("图片不可用。", status_code=200)
+        return json_response(
+            {"jpeg": base64.b64encode(raw).decode("ascii")},
+            headers={"Cache-Control": "no-store"},
+        )
+
     async def chat(self):
         data = await request.json(default={})
         if self.closed:
@@ -310,6 +336,7 @@ class Panel:
                 "step": len(t.steps) + 1,
                 "question": clean(t.user) if t.user != "<attachment>" else "",
                 "sender": clean(t.sender.get("name", "")),
+                "sender_id": t.sender.get("id", ""),
                 **(
                     clean(live_inputs(t)[0])
                     if len(t.inputs) > 1

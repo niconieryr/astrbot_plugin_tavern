@@ -1,5 +1,6 @@
 """Opt-in local snapshots. Never read headers, query strings or reasoning."""
 
+import asyncio
 import json
 import re
 import secrets
@@ -8,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
+from .gallery import request_pictures
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
@@ -156,6 +158,14 @@ class Inspector:
                 body = json.loads(request.content)
                 if isinstance(body, dict) and "contents" in body:
                     capture.update(source="gemini", body=clean(body))
+                    capture["pictures"] = []
+                    capture["pictures"] = await asyncio.to_thread(
+                        request_pictures,
+                        body,
+                        self.store,
+                        capture["active"],
+                        capture["command"],
+                    )
             except Exception:
                 # Unread streams and alternate transports use the projection.
                 return
@@ -182,6 +192,8 @@ class Inspector:
                 "started": time.monotonic(),
                 "source": "projected",
                 "body": None,
+                "active": [v for v, _ in turn.inputs],
+                "command": bool(turn.artroom and turn.artroom.delivered.get("command")),
             }
             self.bind(turn.provider)
 
@@ -198,8 +210,18 @@ class Inspector:
             if step["step"] == 1:
                 step.update(turn.timing)
             body = capture["body"]
+            images = capture.get("pictures", [])
             if body is None:
                 tools = request.get("func_tool")
+                try:
+                    images = request_pictures(
+                        {"contexts": request["contexts"]},
+                        self.store,
+                        capture.get("active", []),
+                        capture.get("command"),
+                    )
+                except Exception:
+                    pass
                 body = clean(
                     {
                         "contexts": request["contexts"],
@@ -232,7 +254,9 @@ class Inspector:
             step["scope_ref"] = turn.scope
             step["detail_id"] = secrets.token_hex(16)
             room, name = chat_identity(turn)
-            self.store.save(step, data, initial=True, room=room, name=name)
+            self.store.save(
+                step, data, initial=True, room=room, name=name, pictures=images
+            )
         except Exception as exc:
             step.pop("detail_id", None)
             step["detail_error"] = True
@@ -278,6 +302,7 @@ class Inspector:
         seen = 0
         selected = None
         previous, at, seq, ref = self.store.previous_start(key)
+        images = self.store.images(steps[0]["turn_id"])
         for step in steps:
             data = self.get(step["detail_id"])
             if step["step"] == 1:
@@ -298,6 +323,8 @@ class Inspector:
             info = {k: step[k] for k in ("step", "at", "transport")} | {
                 "output": data["output"]
             }
+            if images:
+                info["images"] = [img for img in images if img["step"] == step["step"]]
             if step["step"] in starts:
                 if step["step"] == 1:
                     info.update(timing_fields(step))

@@ -372,6 +372,7 @@ class Turn:
     batches: list = field(default_factory=list)
     inputs: list = field(default_factory=list)
     detach: object | None = field(default=None, repr=False)
+    detach_send: object | None = field(default=None, repr=False)
     runtime_context: object | None = field(default=None, repr=False)
 
     @property

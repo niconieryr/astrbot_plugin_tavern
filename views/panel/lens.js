@@ -1,0 +1,352 @@
+"use strict";
+// Chat inspection has its own navigation. Leaving the view restores the editor.
+let roomKind="",peekId="",peekRevision=0,peekToken=0,filterText="";
+const lens=$("#inspector"), photoDialog=$("#photoDialog"),wide=matchMedia("(min-width: 1130px)");
+const thumbs=new Map(),pendingPics=new Map();
+const peekVisible=()=>lens.classList.contains("show-peek");
+const botId=()=>selectedRoom.startsWith("legacy:")?"":selectedRoom.split(":")[1];
+const byId=value=>/^[1-9][0-9]{0,19}$/.test(value);
+const lensLabel=(name,label)=>{
+  const b=el("span",label,"lens-label"); b.prepend(icon(name));return b;
+};
+function avatar(id,name,kind="person"){
+  const node=el("span",Array.from(name||"?")[0],"portrait "+kind);
+  node.title=name||"";
+  if(!byId(id)||kind==="legacy")return node;
+  const img=new Image();
+  img.alt="";
+  img.referrerPolicy="no-referrer";
+  img.loading="lazy";
+  img.decoding="async";
+  img.onerror=()=>img.remove();
+  img.src=(kind==="group"?
+    "https://p.qlogo.cn/gh/"+id+"/"+id+"/100":"https://q1.qlogo.cn/g?b=qq&s=100&nk="+id);
+  node.append(img);
+  return node;
+}
+function roomHead(room,bots){
+  const info=room?roomInfo(room,bots):null;
+  $("#roomTitle").textContent=info?.title||"对话记录";
+  $("#roomTitle").title=info?.label||"";
+  $("#roomType").textContent=info?.type||"";
+  $("#roomMeta").textContent=info?[info.number===info.title?"":info.number,room.turns+" 轮对话"].filter(Boolean).join("   ·   "):"";
+  const user=el("div");
+  user.append(el("b","夏目安安"),el("small",botId()?"QQ  "+botId():"安安酒馆"));
+  $(".account").replaceChildren(avatar(botId(),"夏目安安","bot"),user,icon("sparkle"));
+}
+function displayQuestion(row){
+  const text=(row.question||"").replace(/\[Image (\d+)( in quoted message)?: original path [^\]\n]+\]/g,
+    (_,n,quoted)=>row.images?.[Number(n)-1]?"":"〔"+(quoted?"引用图片":"图片")+" "+n+"〕").trim();
+  return text==="<attachment>"&&row.images?.length?"":text;
+}
+function hideRooms(){lens.classList.remove("show-rooms");}
+$("#roomBack").onclick=()=>{togglePeek(false);lens.classList.add("show-rooms");};
+all("[data-kind]").forEach((b,i)=>b.onclick=()=>{
+  roomKind=b.dataset.kind;
+  $(".lens-filters").style.setProperty("--pos",i*100+"%");
+  all("[data-kind]").forEach(n=>n.setAttribute("aria-pressed",String(n===b)));
+  drawRooms();
+});
+$("#roomList").onkeydown=e=>{
+  if(["ArrowUp","ArrowDown"].includes(e.key)){
+    const next=e.key==="ArrowUp"?e.target.previousElementSibling:e.target.nextElementSibling;
+    if(next){e.preventDefault();next.focus();}
+  }
+};
+$("#lensMenu").onclick=()=>tab("guides");
+$("#lensHome").onclick=()=>{hideRooms();scrollLatest();};
+all("[data-go]").forEach(b=>b.onclick=()=>tab(b.dataset.go));
+$("#lensSave").onclick=()=>sync(true);
+$("#lensTheme").onclick=()=>{
+  const dark=getComputedStyle(document.body).colorScheme==="dark";
+  $(dark?"button[data-look=light]":"button[data-look=dark]").click();
+};
+function showTheme(){
+  $("#lensTheme").replaceChildren(icon(getComputedStyle(document.body).colorScheme==="dark"?"sun":"moon"));
+}
+new MutationObserver(showTheme).observe(document.body,{attributes:true,attributeFilter:["data-look","class"]});
+showTheme();
+const logo=document.querySelector(".brand svg").cloneNode(true);
+$(".lens-brand").prepend(logo);
+
+const photoTitle=p=>({quote:"引用图片",history:"历史来图",history_quote:"历史引用",sent:"安安发送",
+  artwork:"画室作品",input:"用户来图",context:"上下文图片"})[p.kind]||"上下文图片";
+let pictureNumber=0,slide=0,slides=[];
+async function loadPhoto(p,full=false){
+  const room=selectedRoom,key=room+":"+p.id+":"+full;
+  if(!full&&thumbs.has(key))return thumbs.get(key);
+  if(!pendingPics.has(key)){
+    const promise=bridge.apiPost("picture",{room,id:p.id,full}).then(data=>{
+      const url="data:image/jpeg;base64,"+data.jpeg;
+      if(!full&&room===selectedRoom&&$("#inspectBody").checked){
+        if(thumbs.size>=100)thumbs.delete(thumbs.keys().next().value);
+        thumbs.set(key,url);
+      }
+      return url;
+    }).finally(()=>pendingPics.delete(key));
+    pendingPics.set(key,promise);
+  }
+  return pendingPics.get(key);
+}
+const photoWatcher=new IntersectionObserver(entries=>{
+  for(const {isIntersecting,target} of entries){
+    if(!isIntersecting)continue;
+    photoWatcher.unobserve(target);
+    if(target.isConnected)target.loadPicture();
+  }
+},{rootMargin:"180px"});
+function discardOldPhotos(){
+  photoWatcher.disconnect();
+  all(".photo-tile:not(.loaded,.failed)").forEach(n=>photoWatcher.observe(n));
+}
+function photoStrip(images,small=false){
+  const group=el("div","","photo-strip"+(small?" compact":""));
+  for(const [index,p] of images.entries()){
+    const button=el("button","","photo-tile");
+    button.title="放大 · "+photoTitle(p);
+    button.setAttribute("aria-label",button.title);
+    const ratio=Math.max(.64,Math.min(2.1,p.width/p.height||1));
+    if(!small&&images.length===1){
+      button.style.aspectRatio=String(ratio);
+      button.style.width=Math.min(328,211*ratio)+"px";
+    }
+    button.append(icon("photo"));
+    const img=new Image();
+    img.alt=photoTitle(p);
+    img.onload=()=>button.classList.add("loaded");
+    const failed=()=>{button.classList.add("failed");button.replaceChildren(el("span","暂无预览"));};
+    img.onerror=failed;
+    button.loadPicture=()=>loadPhoto(p).then(url=>{if(button.isConnected)img.src=url;}).catch(failed);
+    button.append(img);
+    if(small||p.kind==="quote")button.append(el("span",photoTitle(p),"photo-caption"));
+    button.onclick=()=>{slides=images;showPhoto(index);};
+    group.append(button);
+    photoWatcher.observe(button);
+  }
+  return group;
+}
+async function showPhoto(n){
+  slide=(n+slides.length)%slides.length;
+  const p=slides[slide],token=++pictureNumber,viewer=$("#photoFrame img"),status=$("#photoFrame span");
+  $("#photoLabel").textContent=photoTitle(p)+"  ·  "+p.width+" × "+p.height;
+  $(".photo-actions span").textContent=(slide+1)+" / "+slides.length;
+  $(".photo-actions").hidden=slides.length<2;
+  viewer.removeAttribute("src");
+  status.textContent="加载中…";
+  if(!photoDialog.open)photoDialog.showModal();
+  try{
+    const url=await loadPhoto(p,true);
+    if(token!==pictureNumber)return;
+    viewer.src=url;status.textContent="";
+  }catch{if(token===pictureNumber)status.textContent="图片不可用";}
+}
+$("#photoPrev").onclick=()=>showPhoto(slide-1);
+$("#photoNext").onclick=()=>showPhoto(slide+1);
+$("#photoClose").onclick=()=>photoDialog.close();
+photoDialog.onclick=e=>{if(e.target===photoDialog)photoDialog.close();};
+photoDialog.onclose=()=>{pictureNumber++;slides=[];$("#photoFrame img").removeAttribute("src");};
+photoDialog.onkeydown=e=>{
+  if(e.key==="ArrowLeft")showPhoto(slide-1);
+  if(e.key==="ArrowRight")showPhoto(slide+1);
+};
+
+function chatTurn(turn,running){
+  const block=el("div","","chat-pair");
+  block.dataset.turn=turn.turn_id;
+  function message(row,bot,tag=""){
+    const node=el("div","","chat-message "+(bot?"from-bot":"from-user"));
+    const name=bot?"夏目安安":row.sender||(row.steer?"发言人未确认":"用户");
+    const person=avatar(bot?botId():row.sender_id,name,bot?"bot":"user");
+    const stamp=bot?(row.at?eventClock(row.at,turn.at):""):messageStamp(row);
+    const who=el("div","","who");
+    const author=el("b",name);
+    author.title=bot?botId():authorLabel(row);
+    who.append(author);
+    if(bot)who.append(el("span","BOT","bot-badge"));
+    if(tag)who.append(el("span",tag,"chat-tag"));
+    who.append(el("time",stamp));
+    if(!bot&&processingDelay(row))who.title=processingDelay(row);
+    node.append(person,who);
+    block.append(node);
+    return node;
+  }
+  const messages=[...(turn.followups||[]),...(turn.speech||[]),...(turn.sent_images||[])].sort(
+    (a,b)=>a.step-b.step||(a.at||0)-(b.at||0));
+  function reply(node,text,row){
+    const card=el("button","","bubble bot-card");
+    card.append(el("span",text,"bot-copy"));
+    card.disabled=!turn.latest;
+    card.onclick=()=>{
+      if(row||!wide.matches||peekId===turn.turn_id&&peekVisible())openTurn(turn.turn_id,row);
+      else selectPeek(turn);
+    };
+    node.append(card);
+  }
+  for(const row of [turn,...messages]){
+    if(row.kind==="sent"){
+      const img=message(row,true,"");
+      img.classList.add("sent-image");
+      img.append(photoStrip([row]));
+    }else if(row.detail_id&&row.text){
+      const node=message(row,true,"中途发言");
+      reply(node,row.text,row);
+    }else{
+      const node=message(row,false,row.steer?"补充发言":"");
+      const content=el("div","","bubble user-card");
+      inputContent(content,row);
+      node.append(content);
+    }
+  }
+  const bot=message({at:turn.answer_at},true);
+  if(messages.at(-1)?.kind==="sent"&&turn.answer)bot.classList.add("continuation");
+  const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):"没有可展示的最终正文";
+  reply(bot,turn.answer||pending);
+  if(turn.latest){
+    const details=el("button","","bubble-action");
+    details.append(icon("orbit"),el("span",turn.steps+" 次请求  ·  "+turn.tools+" 次工具"),icon("next"));
+    details.onclick=()=>openTurn(turn.turn_id);
+    bot.append(details);
+  }
+  if(turn.blocked_chars)bot.append(el("span","已拦截非结构化文本 · "+turn.blocked_chars+" 字符","guard-note"));
+  if(turn.legacy_speech)bot.append(el("span","旧版工具附带的文本已隐藏，原记录保留","guard-note"));
+  if(turn.summary||turn.comment){
+    const notes=el("div","","reply-notes");
+    for(const [key,label] of [["summary","小总结"],["comment","留言"]]){
+      if(!turn[key])continue;
+      const note=el("div","","reply-note "+key);
+      note.append(lensLabel(key==="summary"?"note":"chat",label),el("span",turn[key]));
+      notes.append(note);
+    }
+    bot.append(notes);
+  }
+  return block;
+}
+$("#showNotes").onclick=()=>{
+  const follow=nearBottom();
+  $("#showNotes").setAttribute("aria-pressed",String(!lens.classList.toggle("hide-notes")));
+  if(follow)scrollLatest();
+};
+function filterChat(q){
+  filterText=q.trim().toLowerCase();
+  let count=0;
+  for(const node of all(".chat-pair")){
+    node.hidden=!!filterText&&!node.textContent.toLowerCase().includes(filterText);
+    if(!node.hidden)count++;
+  }
+  for(const node of all("#chatFeed .day"))node.hidden=!!filterText;
+  $("#chatFind span").textContent=count+" 轮";
+}
+function findMessages(show){
+  $("#chatFind").hidden=!show;
+  const input=$("#chatFind input");
+  if(show)input.focus();
+  else{input.value="";filterChat("");}
+}
+$("#findInChat").onclick=()=>findMessages($("#chatFind").hidden);
+$("#chatFind button").onclick=()=>findMessages(false);
+$("#chatFind input").oninput=e=>filterChat(e.target.value);
+$("#chatFind input").onkeydown=e=>{if(e.key==="Escape")findMessages(false);};
+
+function togglePeek(show){
+  lens.classList.toggle("show-peek",show);
+  $("#lensInfo").setAttribute("aria-pressed",String(show));
+  if(show)hideRooms();
+}
+function resetLens(){
+  hideRooms();
+  peekToken++;peekId="";peekRevision=0;
+  $("#peekContent").replaceChildren();
+  if(photoDialog.open)photoDialog.close();
+  thumbs.clear();photoWatcher.disconnect();
+  findMessages(false);
+  togglePeek(wide.matches);
+}
+$("#closePeek").onclick=()=>togglePeek(false);
+$("#lensInfo").onclick=()=>{
+  if(peekVisible())togglePeek(false);
+  else{
+    const turn=feed.get(peekId)||[...feed.values()].sort((a,b)=>b.seq-a.seq)[0];
+    if(turn)selectPeek(turn);
+    else togglePeek(true);
+  }
+};
+wide.onchange=()=>{
+  togglePeek(wide.matches);
+  if(wide.matches&&!lens.hidden)updateLens([...feed.values()].sort((a,b)=>a.seq-b.seq),false);
+};
+togglePeek(wide.matches);
+function updateLens(items,disabled){
+  filterChat(filterText);discardOldPhotos();
+  if(disabled){resetLens();return;}
+  const last=items.filter(t=>t.latest).at(-1);
+  if(!last){$("#peekContent").replaceChildren(el("p","等待下一轮对话…","empty"));return;}
+  for(const n of all(".chat-pair"))n.classList.toggle("inspected",n.dataset.turn===peekId);
+  const current=feed.get(peekId);
+  const turn=current&&!nearBottom()?current:last;
+  if(peekVisible()&&(turn.turn_id!==peekId||turn.revision!==peekRevision))selectPeek(turn);
+}
+async function selectPeek(turn){
+  const token=++peekToken;
+  const host=$("#peekContent");
+  togglePeek(true);
+  peekId=turn.turn_id;
+  peekRevision=turn.revision;
+  for(const n of all(".chat-pair"))n.classList.toggle("inspected",n.dataset.turn===peekId);
+  host.replaceChildren(el("p","正在读取…","empty"));
+  try{
+    const data=await bridge.apiPost("detail",{id:turn.latest,room:selectedRoom});
+    if(token!==peekToken)return;
+    renderPeek(turn,data);
+  }catch{if(token===peekToken)host.replaceChildren(el("p","无法读取这轮请求。","empty"));}
+}
+function renderPeek(turn,data){
+  const host=$("#peekContent"),steps=data.requests;
+  host.replaceChildren();host.scrollTop=0;
+  const heading=el("div","","peek-model"),model=el("div");
+  model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
+  heading.append(lensLabel("sparkle",""),model);
+  const chip=el("span",steps.at(-1).transport,"status-chip");
+  heading.append(chip);
+  const totals=el("div","","peek-totals");
+  for(const [k,l] of [["input","输入"],["output","输出"],["cached","缓存命中"]]){
+    const total=steps.every(s=>Number.isFinite(s[k]))?steps.reduce((a,s)=>a+s[k],0):null;
+    const cell=el("div");
+    cell.append(el("span",l),el("b",k==="cached"?percentHit(hitRate(steps)):amount(total)));
+    cell.title=l+"  "+amount(total)+" tokens";
+    totals.append(cell);
+  }
+  const bar=el("div","","peek-track"),fill=el("i");
+  fill.style.width=100*(hitRate(steps)||0)+"%";bar.append(fill);
+  host.append(heading,totals,bar);
+  const calls=el("div","","peek-section");
+  const title=el("h3","请求过程");
+  const seconds=steps.at(-1).at-steps[0].request_at;
+  title.append(el("small",seconds>=0?"共 "+elapsed(seconds*1000):steps.length+" 次请求"));
+  calls.append(title);
+  for(const s of steps){
+    const row=el("button","","peek-step");
+    const label=el("span");
+    const name=stepTitle(s);
+    label.append(el("b",name),el("small","第 "+s.step+" 次请求"+(Number.isFinite(s.duration_ms)?" · "+(s.duration_ms/1000).toFixed(1)+" s":"")));
+    const symbol=s.transport!=="工具调用"?"chat":name.includes("图")?"photo":name.includes("搜索")?"search":name.includes("发言")?"chat":"tools";
+    row.append(lensLabel(symbol,""),label,icon("next"));
+    row.onclick=()=>openTurn(turn.turn_id,s);
+    calls.append(row);
+  }
+  host.append(calls);
+  const allImages=new Map();
+  for(const step of data.timeline){
+    for(const p of step.images||[]){
+      const existing=allImages.get(p.id);
+      if(!existing||p.kind==="sent"||existing.kind!=="sent"&&["input","quote"].includes(p.kind))allImages.set(p.id,p);
+    }
+  }
+  if(allImages.size){
+    const photos=el("div","","peek-section peek-gallery"),gallery=el("h3","上下文与回图");
+    gallery.append(el("small",allImages.size+" 张"));
+    photos.append(gallery,photoStrip([...allImages.values()],true));host.append(photos);
+  }
+  const more=el("button","完整请求与输出","peek-more");
+  more.append(icon("next"));more.onclick=()=>openTurn(turn.turn_id);
+  host.append(more);
+}

@@ -176,6 +176,8 @@ class Bridge:
         return True
 
     def finish(self, turn):
+        if turn.detach_send:
+            turn.detach_send()
         if turn.detach:
             turn.detach()
         self.active.pop(id(turn), None)
@@ -548,6 +550,8 @@ class Bridge:
 
     def close(self):
         for turn in list(self.active.values()):
+            if turn.detach_send:
+                turn.detach_send()
             if turn.detach:
                 turn.detach()
         self.inspector.close()

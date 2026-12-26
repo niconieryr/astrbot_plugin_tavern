@@ -11,6 +11,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
+from .gallery import deliveries
 from .context_policy import examples_from
 from .panel import Panel
 from .pictures import SESSION
@@ -22,6 +23,7 @@ from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
+SENT = "astrbot_plugin_tavern:sent"
 
 
 def session(event):
@@ -217,6 +219,59 @@ class Tavern(Star):
                 run_context,
                 self.context.get_config(event.unified_msg_origin),
             )
+            if turn.config.get("inspect_body") and not turn.detach_send:
+                self.observe_sends(event, turn)
+
+    def observe_sends(self, event, turn):
+        """Direct tool sends bypass the host's after_message_sent hook."""
+        original = getattr(event, "send", None)
+        if not callable(original) or not hasattr(event, "__dict__"):
+            return
+        existed = "send" in vars(event)
+
+        async def observed(message, *args, **kwargs):
+            result = await original(message, *args, **kwargs)
+            if turn.steps and not turn.cleared and turn.config.get("inspect_body"):
+                await self.sent(turn.steps[-1], chain=getattr(message, "chain", ()))
+            return result
+
+        def detach():
+            if event.send is observed:
+                if existed:
+                    event.send = original
+                else:
+                    del event.send
+            turn.detach_send = None
+
+        try:
+            event.send = observed
+        except (AttributeError, TypeError):
+            return
+        turn.detach_send = detach
+
+    async def sent(self, step, *, assets=(), chain=()):
+        from astrbot.api.message_components import Image
+
+        if not self.config.get("inspect_body") or self.panel.closed:
+            return
+        try:
+            if assets or any(isinstance(c, Image) for c in chain or ()):
+                await asyncio.to_thread(
+                    deliveries,
+                    self.bridge.inspector.store,
+                    step.get("detail_id"),
+                    int(time()),
+                    assets=assets,
+                    chain=chain,
+                )
+        except Exception as exc:
+            logger.warning("透视回图未能保存 (%s)", type(exc).__name__)
+
+    @filter.after_message_sent()
+    async def after_send(self, event: AstrMessageEvent):
+        step = event.get_extra(SENT)
+        if step:
+            await self.sent(step, chain=getattr(event.get_result(), "chain", ()))
 
     @filter.on_llm_tool_respond()
     async def tool_response(
@@ -234,6 +289,21 @@ class Tavern(Star):
         if turn:
             event.set_extra(TURN, None)
             last = turn.steps[-1] if turn.steps else {}
+            if (
+                last.get("detail_id")
+                and turn.config.get("inspect_body")
+                and not turn.cleared
+            ):
+                event.set_extra(SENT, last)
+                if turn.artroom and turn.artroom.delivered:
+                    # Command images can precede the very first model request.
+                    assets = turn.artroom.delivered.get("ids", ())
+                    await self.sent(
+                        turn.steps[0]
+                        if turn.artroom.delivered.get("command")
+                        else last,
+                        assets=assets,
+                    )
             if last.get("storage") == "待写入":
                 last["storage"] = "未写入"
             if (

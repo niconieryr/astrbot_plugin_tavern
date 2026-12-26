@@ -28,6 +28,7 @@ def encode(value):
 class TraceStore:
     def __init__(self, path=None):
         self.lock = threading.RLock()
+        self.plugin_data = Path(path).parent.parent if path else None
         if path:
             path = Path(path)
             path.touch(mode=0o600, exist_ok=True)
@@ -51,6 +52,14 @@ class TraceStore:
           meta BLOB, payload BLOB, UNIQUE(turn_id,step)
         );
         CREATE TABLE IF NOT EXISTS room_names(room TEXT PRIMARY KEY, name TEXT);
+        CREATE TABLE IF NOT EXISTS pictures(
+          id TEXT PRIMARY KEY, width INTEGER, height INTEGER, preview BLOB, thumb BLOB
+        );
+        CREATE TABLE IF NOT EXISTS picture_links(
+          detail_id TEXT, msg INTEGER, part INTEGER, kind TEXT, slot INTEGER,
+          at INTEGER, picture TEXT, PRIMARY KEY(detail_id,msg,part)
+        );
+        CREATE INDEX IF NOT EXISTS links_picture ON picture_links(picture);
         """)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -108,9 +117,10 @@ class TraceStore:
             return [
                 dict(r)
                 for r in self.db.execute("""
-                SELECT c.room AS id, coalesce(n.name,'') AS name, c.turns
+                SELECT c.room AS id, coalesce(n.name,'') AS name, c.turns, latest_row.at AS at
                 FROM (SELECT room, count(*) AS turns, max(seq) AS latest
                       FROM conversations GROUP BY room) c
+                JOIN conversations latest_row ON latest_row.seq=c.latest
                 LEFT JOIN room_names n ON c.room=n.room ORDER BY c.latest DESC
             """)
             ]
@@ -121,7 +131,69 @@ class TraceStore:
             (uid,),
         )
 
-    def save(self, step, data, *, initial=False, room=None, name=""):
+    def has_picture(self, key):
+        with self.lock:
+            return bool(
+                self.db.execute("SELECT 1 FROM pictures WHERE id=?", (key,)).fetchone()
+            )
+
+    def picture(self, room, key, full):
+        # Media is never served by path, and a reference in this room is required.
+        field = "preview" if full else "thumb"
+        with self.lock:
+            row = self.db.execute(
+                f"""
+                SELECT {field} FROM pictures WHERE id=? AND EXISTS (
+                    SELECT 1 FROM picture_links JOIN requests USING(detail_id)
+                    JOIN conversations USING(turn_id) WHERE room=? AND picture=?
+                )""",
+                (key, room, key),
+            ).fetchone()
+            return row[0] if row else None
+
+    def _link(self, key, msg, part, kind, slot, at, picture, values):
+        if values is not None:
+            self.db.execute(
+                "INSERT OR IGNORE INTO pictures VALUES(?,?,?,?,?)", (picture, *values)
+            )
+        self.db.execute(
+            "INSERT OR IGNORE INTO picture_links VALUES(?,?,?,?,?,?,?)",
+            (key, msg, part, kind, slot, at, picture),
+        )
+
+    def sent_picture(self, key, at, item):
+        with self.lock, self.db:
+            row = self.db.execute(
+                "SELECT turn_id FROM requests WHERE detail_id=?", (key,)
+            ).fetchone()
+            if not row:
+                return
+            existing = self.db.execute(
+                """
+                SELECT picture FROM picture_links JOIN requests USING(detail_id)
+                WHERE turn_id=? AND msg=-1""",
+                (row[0],),
+            ).fetchall()
+            if any(r[0] == item[0] for r in existing):
+                return
+            self._link(key, -1, len(existing), "sent", -1, at, *item)
+            self.bump(row[0])
+
+    def images(self, uid):
+        with self.lock:
+            return [
+                dict(r)
+                for r in self.db.execute(
+                    """
+                SELECT detail_id,step,msg,part,kind,slot,at,picture AS id,width,height
+                FROM picture_links JOIN requests USING(detail_id)
+                JOIN pictures ON picture=pictures.id WHERE turn_id=?
+                ORDER BY step,msg,part""",
+                    (uid,),
+                )
+            ]
+
+    def save(self, step, data, *, initial=False, room=None, name="", pictures=()):
         raw = zlib.compress(encode(data), 1)
         key, uid, idx = step["detail_id"], step["turn_id"], step["step"]
         meta = encode(step)
@@ -150,6 +222,8 @@ class TraceStore:
                 )
                 if not cur.rowcount:
                     return
+                for record in pictures:
+                    self._link(key, *record)
                 calls = sum(
                     not c.get("reply") and not c.get("blocked")
                     for c in data["output"].get("calls", [])
@@ -198,12 +272,16 @@ class TraceStore:
                 room = rooms[0]["id"] if rooms else ""
             if since:
                 rows = self.db.execute(
-                    "SELECT * FROM conversations WHERE room=? AND revision>? ORDER BY revision LIMIT ?",
+                    """SELECT *, (SELECT count(*) FROM conversations prev
+                    WHERE prev.room=c.room AND prev.seq<=c.seq) AS room_seq
+                    FROM conversations c WHERE room=? AND revision>? ORDER BY revision LIMIT ?""",
                     (room, since, limit + 1),
                 ).fetchall()
             else:
                 rows = self.db.execute(
-                    "SELECT * FROM conversations WHERE room=? AND seq<? ORDER BY seq DESC LIMIT ?",
+                    """SELECT *, (SELECT count(*) FROM conversations prev
+                    WHERE prev.room=c.room AND prev.seq<=c.seq) AS room_seq
+                    FROM conversations c WHERE room=? AND seq<? ORDER BY seq DESC LIMIT ?""",
                     (room, before or 2**63 - 1, limit + 1),
                 ).fetchall()
             result = [dict(row) for row in rows[:limit]]
@@ -271,6 +349,16 @@ class TraceStore:
                             )
                         )
                 seen = max(seen, len(data.get("inputs", [])), 1)
+            inputs = [row, *row["followups"]]
+            for image in self.images(row["turn_id"]):
+                if image["kind"] == "sent":
+                    row.setdefault("sent_images", []).append(image)
+                elif 0 <= image["slot"] < len(inputs):
+                    target = inputs[image["slot"]]
+                    pictures = target.setdefault("images", [])
+                    # The same input usually appears in every subsequent tool step.
+                    if not pictures or pictures[0]["step"] == image["step"]:
+                        pictures.append(image)
         return dict(
             room=room,
             turns=result,

@@ -3,6 +3,8 @@
 import json
 import re
 
+from .qq_context import valid_id
+
 STEER = "This is a steer for the current turn"
 QUOTED = re.compile(
     r"\n\n<Quoted Message>\s*\(([^()\n]+)\): (.*?)\n</Quoted Message>\s*$", re.S
@@ -193,7 +195,16 @@ def present(value, extras):
     if mentions:
         text = "\n".join([s for s in (text, *mentions) if s])
     return dict(
-        question=text, sender=str(name or ""), quotes=quotes, media=media, steer=steer
+        **(
+            {"sender_id": sender["id"]}
+            if not steer and isinstance(sender, dict) and valid_id(sender.get("id"))
+            else {}
+        ),
+        question=text,
+        sender=str(name or ""),
+        quotes=quotes,
+        media=media,
+        steer=steer,
     )
 
 
