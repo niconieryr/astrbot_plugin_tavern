@@ -74,6 +74,10 @@ REPLY = FunctionTool(
                 "type": "string",
                 "description": "只概括公开的聊天事实，至多八十字，不推测心理",
             },
+            "comment": {
+                "type": "string",
+                "description": "可选。安安有想额外说的话，可以在这里给后台读者留一句简短的感想。不会发到 QQ，不重复正文或小总结，不写推理、隐私或工具原文。没有想说的就省略。",
+            },
         },
         "required": ["game_content"],
     },
@@ -345,6 +349,8 @@ class Bridge:
         if output is not None:
             output["visible"] = body
             output["summary"] = summary or short
+            if not reply.tools_call_name and extras.get("comment"):
+                output["comment"] = extras["comment"]
             output["chapter"] = chapter
             if turn.tool_names and not reply.tools_call_name:
                 output["tool_summary"] = tool_summary

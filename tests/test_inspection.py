@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from astrbot.api.provider import LLMResponse
-from astrbot_plugin_tavern.bridge import Bridge, NAME
+from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
 from astrbot_plugin_tavern.panel import Panel
 from astrbot_plugin_tavern.preset import Turn
 from astrbot_plugin_tavern.inspection import clean, attach_returns
@@ -58,8 +58,11 @@ class Provider:
 
     async def text_chat_stream(self, contexts, extra_user_content_parts, **kw):
         await self.send("stream")
-        yield LLMResponse("assistant", completion_text="部分", is_chunk=True)
-        yield LLMResponse("assistant", completion_text="完整")
+        yield LLMResponse("assistant", completion_text="完整<comment>旁", is_chunk=True)
+        yield LLMResponse(
+            "assistant",
+            completion_text="完整<comment>旁注</comment><summary>小结</summary>",
+        )
 
 
 class InspectionTests(unittest.IsolatedAsyncioTestCase):
@@ -127,7 +130,69 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         d = self.b.inspector.get(key)
         self.assertEqual(d["source"], "gemini")
         self.assertEqual(d["output"]["visible"], chunks[-1].completion_text)
-        self.assertEqual(self.b.inspector.store.feed()["turns"][0]["answer"], "完整")
+        self.assertEqual([c.completion_text for c in chunks], ["完整", "完整"])
+        row = self.b.inspector.store.feed()["turns"][0]
+        self.assertEqual(
+            (row["answer"], row["comment"], row["summary"]), ("完整", "旁注", "小结")
+        )
+
+    async def test_final_notes_after_tools(self):
+        t = turn(self.p)
+        t.config.update(summaries="必填", history_clean="深度")
+        t.structured = True
+        schema = reply_tool(t).parameters
+        self.assertIn("summary", schema["required"])
+        self.assertIn("comment", schema["properties"])
+        self.assertNotIn("comment", schema["required"])
+        first = self.send_step(t, ["lookup"])
+        store = self.b.inspector.store
+        before = store.feed()
+        self.assertNotIn("comment", before["turns"][0])
+        self.assertNotIn("summary", before["turns"][0])
+        self.b.inspector.begin(t)
+        response = LLMResponse(
+            "tool",
+            tools_call_name=[NAME],
+            tools_call_ids=["answer"],
+            tools_call_args=[
+                dict(
+                    game_content="下午见",
+                    summary="约在下午排练",
+                    comment="期待合奏",
+                    tool_summary="查询时间",
+                )
+            ],
+        )
+        self.b.complete(t, response, {"contexts": []})
+        self.b.finish(t)
+        self.assertEqual(response.completion_text, "下午见")
+        self.assertFalse(response.tools_call_args)
+        after = store.feed(since=before["revision"])
+        row = after["turns"][0]
+        self.assertEqual(
+            (row["answer"], row["summary"], row["comment"]),
+            ("下午见", "约在下午排练", "期待合奏"),
+        )
+        self.assertNotIn("tool_summary", row)
+        self.assertEqual(
+            self.inspect(first)["timeline"][-1]["output"]["comment"], "期待合奏"
+        )
+        self.assertNotIn("期待合奏", (await self.panel.traces()).body.decode())
+
+    async def test_filtered_notes(self):
+        t = turn(self.p)
+        t.config["summaries"] = "关闭"
+        self.b.inspector.begin(t)
+        response = LLMResponse(
+            "assistant",
+            completion_text="收到<summary>忽略</summary><think><comment>隐藏</comment></think><comment>口令 password=DEMO</comment>",
+        )
+        self.b.complete(t, response, {"contexts": []})
+        self.assertEqual(response.completion_text, "收到")
+        row = self.b.inspector.store.feed()["turns"][0]
+        self.assertNotIn("summary", row)
+        self.assertNotIn("DEMO", row["comment"])
+        self.assertTrue(row["comment"].startswith("口令"))
 
     async def test_clear_inflight(self):
         t = turn(self.p)

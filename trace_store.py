@@ -209,8 +209,21 @@ class TraceStore:
         # Derive the display from stored snapshots so old conversations benefit too.
         for row in result:
             row["followups"] = []
+            # The last step can share the first step's input. Only its final
+            # output supplies the notes, never a tool result or replayed input.
+            latest = self.get(row["latest"])
+            if row["transport"] != "工具调用":
+                output = latest["output"]
+                for key in ("summary", "comment"):
+                    value = output.get(key)
+                    if isinstance(value, str) and value.strip():
+                        row[key] = value.strip()
             for index, step in enumerate(input_steps(self.steps(row["latest"]))):
-                data = self.get(step["detail_id"])
+                data = (
+                    latest
+                    if step["detail_id"] == row["latest"]
+                    else self.get(step["detail_id"])
+                )
                 view = describe(data["request"])
                 if index == 0:
                     row.update(view)

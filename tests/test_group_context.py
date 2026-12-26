@@ -226,6 +226,10 @@ class ReplayTests(unittest.TestCase):
                 self.assertNotIn("内部", dumps(t.records))
 
     def test_untrusted_and_truncated_tags(self):
+        self.assertEqual(
+            visible('{"comment":"旁注","game_content":"好呀"'), ("好呀", "")
+        )
+        self.assertEqual(visible('{"comment":"截断'), ("", ""))
         for raw in (
             "<think><comment>隐藏</comment></think>",
             "<details><options>隐藏</options></details>",

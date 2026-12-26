@@ -35,7 +35,7 @@ _PRIVATE = {
     "analysis",
 }
 _ENVELOPE = re.compile(
-    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|tool_summary|json_patch|chapter|report_nya|analysis)"\s*:'
+    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|comment|tool_summary|json_patch|chapter|report_nya|analysis)"\s*:'
 )
 
 

@@ -756,6 +756,16 @@ function bubble(turn,running){
     button.disabled=true;
   }
   bot.append(info,button);
+  if(turn.summary||turn.comment){
+    const notes=el("div","","reply-notes");
+    for(const [key,label] of [["summary","小总结"],["comment","额外留言"]]){
+      if(!turn[key])continue;
+      const note=el("div","","reply-note "+key);
+      note.append(el("strong",label),el("span",turn[key]));
+      notes.append(note);
+    }
+    bot.append(notes);
+  }
   block.append(bot);
   return block;
 }
@@ -941,7 +951,7 @@ function segments(body){
       card.preview=asText(args?.game_content??args);
       if(args?.summary)field("小总结",args.summary);
       if(args?.options)field("选项 · 未发送",args.options);
-      if(args?.comment)field("评论 · 未发送",args.comment);
+      if(args?.comment)field("额外留言 · 未发送",args.comment);
       if(args?.tool_summary)field("历史工具摘要",args.tool_summary);
       if(args?.chapter)field("阶段总结",args.chapter);
     }
@@ -1012,10 +1022,11 @@ function outputRows(step,full){
     row.preview=[call.args?.query??call.args?.keyword??asText(call.args),label,source||"未确认"].join(" · ");
     row.tool=true;
   }
-  if(o.visible||o.summary||o.chapter||o.tool_summary){
+  if(o.visible||o.summary||o.comment||o.chapter||o.tool_summary){
     const fields=[];
     if(o.visible)fields.push(["正文",o.visible]);
     if(o.summary)fields.push(["本轮小总结",o.summary]);
+    if(o.comment)fields.push(["额外留言 · 未发送",o.comment]);
     if(Object.hasOwn(o,"tool_summary"))fields.push(["本轮工具摘要",o.tool_summary||"未生成，历史不会截取工具原文。"]);
     if(o.chapter)fields.push(["阶段总结",o.chapter]);
     add(step.transport==="工具调用"?"中间文本":"最终回复",...fields);

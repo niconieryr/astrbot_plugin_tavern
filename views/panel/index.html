@@ -174,7 +174,7 @@
       <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
       <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>
-      <p>小总结用于归档。有真实工具返回时，最终回复还需单独提交整轮工具摘要。两种摘要都不会发到聊天中。</p>
+      <p>小总结用于归档。安安还可以随回复写一条额外留言，两者都显示在上下文透视中。有真实工具返回时另填整轮工具摘要。QQ 只发正文。</p>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
       <div class="row divided"><label for="replay">复用历史输入快照</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
@@ -187,7 +187,7 @@
   <article class="padded">
     <div class="row"><label for="historyClean"><strong>模型历史清洗</strong></label><select data-key="history_clean" id="historyClean"><option>轻度</option><option>标准</option><option>深度</option></select></div>
     <p>QQ 只显示正文。各档保留近期发言人、引用、@、图片归属和预算内的工具摘要，均移除内部推理。只回放模型实际给出的附注。</p>
-    <div class="policy-list"><p><b>轻度</b>保留小总结、选项和评论</p><p><b>标准</b>附注只保留评论</p><p><b>深度</b>移除全部附注</p></div>
+    <div class="policy-list"><p><b>轻度</b>保留小总结、选项和额外留言</p><p><b>标准</b>附注只保留额外留言</p><p><b>深度</b>移除全部附注</p></div>
     <button id="previewClean" class="link" data-icon="play">对比 QQ 显示与历史回放</button>
   </article>
   <article class="padded">
@@ -246,7 +246,7 @@
       <div id="chatFeed"></div>
     </div>
     <button id="jump" hidden>回到最新 ↓</button>
-    <div class="chat-foot">点击安安的回复查看请求、工具与缓存诊断。暂停记录会隐藏历史，已保存的详情仍保留在服务器。</div>
+    <div class="chat-foot">QQ 只发正文，小总结和额外留言不会发送。点击安安的回复查看请求、工具与缓存诊断。</div>
   </article>
 </section>
 </div>

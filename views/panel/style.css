@@ -272,6 +272,11 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 .quoted-message b{display:block;color:var(--accent);font-size:12px;margin-bottom:2px}
 .bot-mention{color:var(--accent);margin-right:.35em;font-weight:600}
 .from-bot{justify-self:start;align-items:flex-start}
+.reply-notes{display:grid;gap:6px;margin:4px 0 0 5px;max-width:min(100%,58ch);padding-left:12px;border-left:2px solid var(--line);font-size:13px;line-height:1.65;color:var(--muted)}
+.reply-note{display:grid;grid-template-columns:4em minmax(0,1fr);gap:10px}
+.reply-note strong{color:var(--avatar-ink);font-weight:600}
+.reply-note.comment strong{color:var(--accent)}
+.reply-note span{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .who{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .bubble{padding:11px 15px;border-radius:15px 15px 4px 15px;background:var(--tint);white-space:pre-wrap;line-height:1.75;overflow-wrap:anywhere;max-width:100%}
 .bot-card{background:var(--paper);border-radius:4px 15px 15px;display:flex;flex-direction:column;align-items:stretch;gap:8px;text-align:left;font-weight:400}
