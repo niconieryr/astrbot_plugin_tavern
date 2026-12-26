@@ -201,6 +201,41 @@ def request_pictures(body, store, active, command=False):
     return result
 
 
+def turn_gallery(images, sources):
+    """Group the turn's ordered picture links without changing per-step inputs."""
+    viewed, projected, sent = {}, {}, {}
+    for image in images:
+        key, step = image["id"], image["step"]
+        if image["kind"] == "sent" or image["msg"] < 0:
+            group = sent
+        elif sources.get(step) == "gemini":
+            group = viewed
+        else:
+            group = projected
+        if key not in group:
+            group[key] = {k: image[k] for k in ("id", "width", "height", "kind")}
+            group[key]["steps"] = []
+        item = group[key]
+        if not item["steps"] or item["steps"][-1] != step:
+            item["steps"].append(step)
+        if image["kind"] in ("input", "quote"):
+            item["kind"] = image["kind"]
+
+    # A delivered picture may reappear as model input in a later request.
+    # Its delivery alone is never evidence that the model received it.
+    for key in viewed:
+        projected.pop(key, None)
+    for group in (viewed, projected):
+        for key, item in group.items():
+            if key in sent:
+                item["sent_steps"] = sent.pop(key)["steps"]
+    return {
+        "viewed": list(viewed.values()),
+        "projected": list(projected.values()),
+        "sent": list(sent.values()),
+    }
+
+
 def local_picture(path, root):
     """Read only a regular file under an approved media directory."""
     if not path or not root:

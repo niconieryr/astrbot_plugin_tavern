@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image, PngImagePlugin
 from astrbot.api.message_components import Image as QQImage
 from astrbot_plugin_tavern.bridge import Bridge
-from astrbot_plugin_tavern.gallery import deliveries, request_pictures
+from astrbot_plugin_tavern.gallery import deliveries, request_pictures, turn_gallery
 from astrbot_plugin_tavern.main import Tavern
 from astrbot_plugin_tavern.panel import Panel
 from astrbot_plugin_tavern.trace_store import TraceStore
@@ -123,6 +123,14 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 [p["kind"] for p in s["images"]], ["history", "quote", "context"]
             )
+        gallery = detail["gallery"]
+        self.assertEqual(
+            [(p["kind"], p["steps"]) for p in gallery["viewed"]],
+            [("history", [1, 2]), ("quote", [1, 2]), ("context", [1, 2])],
+        )
+        self.assertFalse(gallery["sent"] or gallery["projected"])
+        first = self.bridge.inspector.detail(t.steps[0]["detail_id"], self.room)
+        self.assertEqual(gallery, first["gallery"])
         other = TraceStore(self.path)
         self.addCleanup(other.close)
         row = other.feed(room=self.room)["turns"][0]
@@ -140,6 +148,40 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("jpeg", await self.picture(room, id_))
         self.cfg["inspect_body"] = False
         self.assertNotIn("jpeg", await self.picture(self.room, key))
+
+    def test_gallery_counts_only_confirmed_inputs_once_in_request_order(self):
+        def link(key, step, kind="context"):
+            return dict(
+                id=key,
+                step=step,
+                kind=kind,
+                msg=-1 if kind == "sent" else 0,
+                width=80,
+                height=50,
+            )
+
+        gallery = turn_gallery(
+            [
+                link("a", 1, "sent"),
+                link("b", 1),
+                link("b", 1, "quote"),
+                link("c", 2),
+                link("a", 2),
+                link("d", 3, "sent"),
+                link("a", 3),
+                link("b", 3),
+            ],
+            {1: "gemini", 2: "projected", 3: "gemini"},
+        )
+        self.assertEqual(
+            [(p["id"], p["steps"]) for p in gallery["viewed"]],
+            [("b", [1, 3]), ("a", [3])],
+        )
+        self.assertEqual(gallery["viewed"][0]["kind"], "quote")
+        self.assertEqual(gallery["viewed"][1]["sent_steps"], [1])
+        self.assertEqual([p["id"] for p in gallery["sent"]], ["d"])
+        self.assertEqual([p["id"] for p in gallery["projected"]], ["c"])
+        self.assertFalse(any(turn_gallery([], {}).values()))
 
     async def test_sends_only_after_success_and_detach(self):
         t = await self.capture()
@@ -159,6 +201,9 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         await event.send(msg)
         self.assertGreater(feed()["revision"], rev)
         self.assertEqual(len(feed()["sent_images"]), 1)
+        gallery = self.bridge.inspector.detail(t.steps[-1]["detail_id"])["gallery"]
+        self.assertEqual(len(gallery["viewed"]), 3)
+        self.assertEqual(gallery["sent"][0]["id"], feed()["sent_images"][0]["id"])
         self.bridge.finish(t)
         self.assertIs(event.send, orig)
 

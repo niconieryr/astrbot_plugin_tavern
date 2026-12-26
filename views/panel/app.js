@@ -845,7 +845,7 @@ function authorLabel(row){
   const name=row.sender|| (row.steer?"发言人未确认":"用户");
   return (row.steer?"补充发言 · ":"")+name+(row.sender_id?" #"+row.sender_id:"");
 }
-function inputContent(host,row){
+function inputContent(host,row,gallery=null){
   for(const quote of row.quotes||[]){
     const card=el("blockquote","","quoted-message");
     card.append(el("b",quote.name?"引用 · "+quote.name:"引用消息"),el("div",quote.text));
@@ -860,7 +860,7 @@ function inputContent(host,row){
     }else body.textContent=question;
     host.append(body);
   }
-  if(row.images?.length)host.append(photoStrip(row.images));
+  if(row.images?.length)host.append(gallery?photoLinks(row.images,gallery):photoStrip(row.images));
   const hidden=(row.media||0)-(row.images?.length||0);
   if(hidden>0)host.append(el("span",hidden+" 个附件暂无预览","msg-meta"));
   if(!row.question&&!row.media&&!row.quotes?.length&&!row.images?.length)host.append(el("span","未提取到文字","msg-meta"));
@@ -1260,12 +1260,12 @@ function rowBrowser(host,rows,mode){
   search.oninput=draw;
   controls.append(search,expand);host.append(controls,list);draw();
 }
-function questionBox(row,label){
+function questionBox(row,label,gallery){
   const box=el("div","","question");
   box.append(el("strong",label));
   const who=row&&authorLabel(row);
   if(who)box.append(el("span",who,"msg-meta"));
-  inputContent(box,row||{});
+  inputContent(box,row||{},gallery);
   if(row?.steer)box.append(el("span",messageStamp(row),"msg-meta"));
   return box;
 }
@@ -1275,14 +1275,15 @@ function renderDetail(d,turn,state){
   const source={gemini:"Gemini 实际请求",projected:"发送前组装副本",limited:"请求体超限"}[d.source];
   const [start]=state.questions.keys();
   const initial=state.questions.get(start);
-  const first=questionBox(initial,start===1?"用户发言":"最早可查看的输入");
+  const first=questionBox(initial,start===1?"用户发言":"最早可查看的输入",d.gallery);
   first.append(timingStrip(initial||{}));
-  for(const more of initial?.more_inputs||[])first.append(questionBox(more,"补充输入"));
+  for(const more of initial?.more_inputs||[])first.append(questionBox(more,"补充输入",d.gallery));
   const controls=el("div","","inspect-tabs"),search=el("input"),expand=el("button","展开所有工具");
   search.type="search";search.placeholder="搜索本轮工具、返回和回复";search.setAttribute("aria-label",search.placeholder);
   search.value=state.query;
   controls.append(search,expand);
-  host.replaceChildren(first,controls);
+  const photos=turnGallery(d.gallery,host);
+  host.replaceChildren(first,photos,controls);
   const cards=[];
   for(const step of turn.steps){
     const s=timeline.get(step.step);
@@ -1290,8 +1291,8 @@ function renderDetail(d,turn,state){
     if(state.stepId===step.detail_id)node.classList.add("focus-step");
     if(step.step!==start&&state.questions.has(step.step)){
       const row=state.questions.get(step.step);
-      node.append(questionBox(row,"补充输入"));
-      for(const more of row.more_inputs||[])node.append(questionBox(more,"补充输入"));
+      node.append(questionBox(row,"补充输入",d.gallery));
+      for(const more of row.more_inputs||[])node.append(questionBox(more,"补充输入",d.gallery));
     }
     const title=el("strong",stepTitle(step));
     const when=step.request_at?eventClock(step.request_at,initial?.sent_at||initial?.received_at)+" → "+eventClock(step.at,step.request_at):"返回 "+clockText(step.at);
@@ -1302,7 +1303,6 @@ function renderDetail(d,turn,state){
     node.append(heading);
     const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
     node.append(meta);
-    if(s?.images?.length)node.append(photoStrip(s.images,true));
     const actions=el("div","","inspect-tabs step-actions"),extra=el("div","","step-data"),list=el("div","","step-results");
     if(step.searches!=null)meta.textContent+=" · 网页搜索 "+step.searches+" 次"+(step.search_reminder?" · 已提醒停止搜索":"")+(step.searches>5?" · 超出建议次数":"");
     const rows=outputRows(s||step,true);

@@ -71,6 +71,56 @@ showTheme();
 
 const photoTitle=p=>({quote:"引用图片",history:"历史来图",history_quote:"历史引用",sent:"安安发送",
   artwork:"画室作品",input:"用户来图",context:"上下文图片"})[p.kind]||"上下文图片";
+function photoSteps(steps){
+  const ranges=[];
+  for(let i=0;i<steps.length;i++){
+    const first=steps[i];
+    while(steps[i+1]===steps[i]+1)i++;
+    ranges.push(first===steps[i]?first:first+"–"+steps[i]);
+  }
+  return "第 "+ranges.join("、")+" 步";
+}
+function photoInfo(p){
+  const labels=[photoTitle(p)];
+  if(p.steps?.length)labels.push(photoSteps(p.steps));
+  if(p.sent_steps?.length)labels.push(photoSteps(p.sent_steps)+"已发给 QQ");
+  return labels.join(" · ");
+}
+// Keep attribution beside the speaker, with one set of thumbnails per turn.
+function photoLinks(images,gallery){
+  const links=el("div","","photo-links");
+  for(const [id,p] of new Map(images.map(p=>[p.id,p]))){
+    const group=[gallery.viewed,gallery.projected].find(list=>list.some(item=>item.id===id))||images;
+    const index=group.findIndex(item=>item.id===id);
+    const link=el("button",photoTitle(p)+(group.length>1?" · 图 "+(index+1):""));
+    link.prepend(icon("photo"));
+    link.onclick=()=>{slides=group;showPhoto(index);};
+    links.append(link);
+  }
+  return links;
+}
+function turnGallery(gallery,host){
+  const fragment=document.createDocumentFragment();
+  for(const [key,title] of [["viewed","本轮查看的图片"],["projected","仅在组装副本中出现"],["sent","安安发送的图片"]]){
+    const items=gallery?.[key];
+    if(!items?.length)continue;
+    const previous=host.querySelector('[data-gallery="'+key+'"]');
+    const signature=JSON.stringify(items);
+    if(previous?.galleryKey===signature){
+      fragment.append(previous);
+      continue;
+    }
+    const box=el("details","","turn-gallery");
+    box.galleryKey=signature;
+    box.dataset.gallery=key;
+    box.open=previous?.open??true;
+    const summary=el("summary");
+    summary.append(icon("photo"),el("span",title),el("small",items.length+" 张"),icon("next"));
+    box.append(summary,photoStrip(items,true));
+    fragment.append(box);
+  }
+  return fragment;
+}
 let pictureNumber=0,slide=0,slides=[];
 async function loadPhoto(p,full=false){
   const room=selectedRoom,key=room+":"+p.id+":"+full;
@@ -103,7 +153,7 @@ function photoStrip(images,small=false){
   const group=el("div","","photo-strip"+(small?" compact":""));
   for(const [index,p] of images.entries()){
     const button=el("button","","photo-tile");
-    button.title="放大 · "+photoTitle(p);
+    button.title="放大 · "+photoInfo(p);
     button.setAttribute("aria-label",button.title);
     const ratio=Math.max(.64,Math.min(2.1,p.width/p.height||1));
     if(!small&&images.length===1){
@@ -119,6 +169,7 @@ function photoStrip(images,small=false){
     button.loadPicture=()=>loadPhoto(p).then(url=>{if(button.isConnected)img.src=url;}).catch(failed);
     button.append(img);
     if(small||p.kind==="quote")button.append(el("span",photoTitle(p),"photo-caption"));
+    if(p.steps&&images.length>1)button.append(el("span",String(index+1),"photo-num"));
     button.onclick=()=>{slides=images;showPhoto(index);};
     group.append(button);
     photoWatcher.observe(button);
@@ -128,7 +179,7 @@ function photoStrip(images,small=false){
 async function showPhoto(n){
   slide=(n+slides.length)%slides.length;
   const p=slides[slide],token=++pictureNumber,viewer=$("#photoFrame img"),status=$("#photoFrame span");
-  $("#photoLabel").textContent=photoTitle(p)+"  ·  "+p.width+" × "+p.height;
+  $("#photoLabel").textContent=photoInfo(p)+"  ·  "+p.width+" × "+p.height;
   $(".photo-actions span").textContent=(slide+1)+" / "+slides.length;
   $(".photo-actions").hidden=slides.length<2;
   viewer.removeAttribute("src");
@@ -303,6 +354,7 @@ async function selectPeek(turn){
 function renderPeek(turn,data){
   const host=$("#peekContent"),steps=data.requests;
   const position=host.scrollTop;
+  const photos=turnGallery(data.gallery,host);
   host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
   model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
@@ -336,18 +388,7 @@ function renderPeek(turn,data){
     calls.append(row);
   }
   host.append(calls);
-  const allImages=new Map();
-  for(const step of data.timeline){
-    for(const p of step.images||[]){
-      const existing=allImages.get(p.id);
-      if(!existing||p.kind==="sent"||existing.kind!=="sent"&&["input","quote"].includes(p.kind))allImages.set(p.id,p);
-    }
-  }
-  if(allImages.size){
-    const photos=el("div","","peek-section peek-gallery"),gallery=el("h3","上下文与回图");
-    gallery.append(el("small",allImages.size+" 张"));
-    photos.append(gallery,photoStrip([...allImages.values()],true));host.append(photos);
-  }
+  host.append(photos);
   const more=el("button","完整请求与输出","peek-more");
   more.append(icon("next"));more.onclick=()=>openTurn(turn.turn_id);
   host.append(more);

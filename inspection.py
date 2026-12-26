@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
-from .gallery import request_pictures
+from .gallery import request_pictures, turn_gallery
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
@@ -304,8 +304,10 @@ class Inspector:
         selected = None
         previous, at, seq, ref = self.store.previous_start(key)
         images = self.store.images(steps[0]["turn_id"])
+        sources = {}
         for step in steps:
             data = self.get(step["detail_id"])
+            sources[step["step"]] = data.get("source")
             if step["step"] == 1:
                 if ref and step.get("scope_ref") and ref != step["scope_ref"]:
                     previous = None
@@ -340,7 +342,12 @@ class Inspector:
                 selected = data
         if selected is None:
             return None
-        return {**selected, "requests": steps, "timeline": timeline}
+        return {
+            **selected,
+            "requests": steps,
+            "timeline": timeline,
+            "gallery": turn_gallery(images, sources),
+        }
 
     def pause(self):
         self.generation += 1

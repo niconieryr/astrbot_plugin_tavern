@@ -2,7 +2,7 @@ name: astrbot_plugin_tavern
 display_name: 安安酒馆
 desc: 为 Gemini 群聊提供可切换的友人和猫神引导、分层上下文、话题注入与回复清洗。
 author: niconieryr
-version: "1.22.0"
+version: "1.23.0"
 repo: https://github.com/niconieryr/astrbot_plugin_tavern
 astrbot_version: ">=4.30.5,<4.31"
 support_platforms:
