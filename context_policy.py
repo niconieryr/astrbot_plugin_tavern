@@ -349,6 +349,9 @@ def normalize_rounds(rounds, turn, live, archive_end):
     turn.steers = len(rounds) - 1 - current
     if "bot_mentions" in live:
         turn.qq = {**turn.qq, "bot_mentions": live.pop("bot_mentions")}
+    if turn.timing and "time" not in turn.qq:
+        # A processing-time reminder is not evidence of when QQ sent the message.
+        fields[current].pop("time", None)
     fields[current].update(turn.qq)
     before = 0
     for i in range(archive_end, current):

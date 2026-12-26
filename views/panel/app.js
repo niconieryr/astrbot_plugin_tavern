@@ -717,6 +717,41 @@ scroller.onscroll=()=>{$("#jump").hidden=nearBottom();};
 function dateText(at){
   return new Date(at*1000).toLocaleDateString("zh-CN",{month:"long",day:"numeric",year:"numeric"});
 }
+function eventClock(at,origin){
+  if(!origin||dateText(at)===dateText(origin))return clockText(at);
+  const next=new Date(origin*1000);
+  next.setDate(next.getDate()+1);
+  const day=dateText(at)===dateText(next.getTime()/1000)?"次日":dateText(at);
+  return day+" "+clockText(at);
+}
+function elapsed(ms){
+  if(ms<1000)return Math.round(ms)+" 毫秒";
+  const sec=Math.round(ms/1000);
+  return sec<60?sec+" 秒":Math.floor(sec/60)+" 分"+(sec%60?" "+sec%60+" 秒":"");
+}
+function messageStamp(row){
+  if(row.sent_at)return clockText(row.sent_at);
+  if(row.received_at)return "收到 "+clockText(row.received_at);
+  if(row.processing_at||row.steer||!row.at)return "发言时间未知";
+  return "旧记录 · 请求返回 "+clockText(row.at);
+}
+function processingDelay(row){
+  const delay=row.processing_at-row.received_at;
+  return delay>=2?"处理前等待 "+elapsed(delay*1000):"";
+}
+function timingStrip(row){
+  const strip=el("div","","timing-strip");
+  for(const [key,label] of [["sent_at","QQ 发言"],["received_at","收到"],["processing_at","酒馆开始处理"]]){
+    if(!row[key])continue;
+    const item=el("span",label+" ");
+    item.append(el("b",eventClock(row[key],row.sent_at||row.received_at)));
+    item.title=dateText(row[key])+" · 浏览器本地时间";
+    strip.append(item);
+  }
+  if(!row.sent_at&&!row.received_at)strip.prepend(el("span","未记录原消息时间"));
+  if(processingDelay(row))strip.append(el("span",processingDelay(row),"wait-time"));
+  return strip;
+}
 function inputContent(host,row){
   for(const quote of row.quotes||[]){
     const card=el("blockquote","","quoted-message");
@@ -738,7 +773,7 @@ function bubble(turn,running){
   const block=el("div","","chat-pair");
   const messages=[...(turn.followups||[]),...(turn.speech||[])].sort((a,b)=>a.step-b.step);
   for(const row of [turn,...messages]){
-    const stamp=row.at?clockText(row.at):"刚刚";
+    const stamp=row.at?eventClock(row.at,turn.at):"刚刚";
     if(row.detail_id&&row.text){
       const bot=el("div","","chat-message from-bot during-tool");
       const title=el("span","夏目安安 · "+stamp+" · 中途发言","who");
@@ -755,11 +790,11 @@ function bubble(turn,running){
     const who=row.steer?"补充发言 · 发言人未确认":row.sender||"用户";
     const content=el("div","","bubble user-card");
     inputContent(content,row);
-    user.append(el("span",[who,stamp].join(" · "),"who"),content);
+    user.append(el("span",[who,messageStamp(row),processingDelay(row)].filter(Boolean).join(" · "),"who"),content);
     block.append(user);
   }
   const bot=el("div","","chat-message from-bot");
-  const info=el("span","夏目安安"+(turn.answer&&turn.answer_at?" · "+clockText(turn.answer_at):"")+(turn.speech?.length&&turn.answer?" · 最终回复":""),"who");
+  const info=el("span","夏目安安"+(turn.answer&&turn.answer_at?" · "+eventClock(turn.answer_at,turn.at):"")+(turn.speech?.length&&turn.answer?" · 最终回复":""),"who");
   const button=el("button","","bubble bot-card");
   const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):"没有可展示的最终正文";
   button.append(el("span",turn.answer||pending,"bot-copy"));
@@ -1135,7 +1170,9 @@ function renderDetail(d,turn,state){
   const timeline=new Map(d.timeline.map(s=>[s.step,s]));
   const source={gemini:"Gemini 实际请求",projected:"发送前组装副本",limited:"请求体超限"}[d.source];
   const [start]=state.questions.keys();
-  const first=questionBox(state.questions.get(start),start===1?"用户发言":"最早可查看的输入");
+  const initial=state.questions.get(start);
+  const first=questionBox(initial,start===1?"用户发言":"最早可查看的输入");
+  first.append(timingStrip(initial||{}));
   const controls=el("div","","inspect-tabs"),search=el("input"),expand=el("button","展开所有工具");
   search.type="search";search.placeholder="搜索本轮工具、返回和回复";search.setAttribute("aria-label",search.placeholder);
   search.value=state.query;
@@ -1151,7 +1188,11 @@ function renderDetail(d,turn,state){
       node.append(questionBox(row,"补充输入"));
     }
     const title=el("strong",stepTitle(step));
-    heading.append(el("span",String(step.step),"step-num"),title,el("span",clockText(step.at),"step-time"));
+    const when=step.request_at?eventClock(step.request_at,initial?.sent_at||initial?.received_at)+" → "+eventClock(step.at,step.request_at):"返回 "+clockText(step.at);
+    const time=el("span",when,"step-time");
+    time.title=step.request_at?"模型请求开始 → 返回 · 浏览器本地时间":"模型返回 · 浏览器本地时间";
+    if(Number.isFinite(step.duration_ms))time.append(el("b",elapsed(step.duration_ms)));
+    heading.append(el("span",String(step.step),"step-num"),title,time);
     node.append(heading);
     const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
     node.append(meta);

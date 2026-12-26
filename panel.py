@@ -15,6 +15,7 @@ from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
 from .speech import SAY_SCHEMA, SayTool
 from .metrics import metrics
+from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
 
 
@@ -303,6 +304,8 @@ class Panel:
         result["active"] = [
             {
                 "turn_id": t.turn_id,
+                **t.timing,
+                "at": user_time(t.timing),
                 "scope": t.scope[:8],
                 "step": len(t.steps) + 1,
                 "question": clean(t.user) if t.user != "<attachment>" else "",

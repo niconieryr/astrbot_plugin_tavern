@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections import OrderedDict
+from time import time
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -14,6 +15,7 @@ from .context_policy import examples_from
 from .panel import Panel
 from .pictures import SESSION
 from .ledger import Ledger
+from .message_time import event_timing, message_clock
 from .guides import overrides
 from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import MODES, Turn, digest, entries, mode_name, route
@@ -123,6 +125,7 @@ class Tavern(Star):
     async def prepare(self, event: AstrMessageEvent, req: ProviderRequest):
         if event.get_platform_name() not in ("aiocqhttp", "onebot"):
             return
+        timing = event_timing(event.message_obj, int(time()))
         mode, _ = await self.current(event)
         if mode == "关闭":
             return
@@ -156,6 +159,12 @@ class Tavern(Star):
             "id": str(event.get_sender_id()),
             "chat": "群聊" if event.get_group_id() else "私聊",
         }
+        host = self.context.get_config(event.unified_msg_origin)
+        qq = provenance(event.get_messages(), sender["id"])
+        if host.get("provider_settings", {}).get("datetime_system_prompt", True):
+            clock = message_clock(timing, host.get("timezone"))
+            if clock:
+                qq["time"] = clock
         turn = Turn(
             config,
             mode,
@@ -171,7 +180,8 @@ class Tavern(Star):
                 getattr(event.message_obj, "group", None), "group_name", ""
             )
             or "",
-            qq=provenance(event.get_messages(), sender["id"]),
+            qq=qq,
+            timing=timing,
             examples=examples_from(req.contexts),
             artroom=event.get_extra(SESSION),
         )

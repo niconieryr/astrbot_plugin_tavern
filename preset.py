@@ -63,6 +63,7 @@ CONTEXT_SYSTEM = (
     "可先调用其他真实工具，收到结果后再用 soliumbra_reply 提交最终回复。"
 )
 QQ_CONTEXT = (
+    "time 是发言时间，current_time 是处理本轮消息时的时间，两者可能因排队而不同。"
     "群友资料 member_profiles 按 QQ 号对应，群背景和资料仅供参考。"
     "mentions 是直接提及，quoted_mentions 和 quoted_sender_ids 属于引用。"
     "image_sources 记录原消息图片归属，sender 来自发言人，quote 来自被引用的人，"
@@ -362,6 +363,7 @@ class Turn:
     group_name: str = ""
     artroom: object | None = field(default=None, repr=False)
     say: object | None = field(default=None, repr=False)
+    timing: dict = field(default_factory=dict)
 
     def current_parts(self):
         if self.request is not None:

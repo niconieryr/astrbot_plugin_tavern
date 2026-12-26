@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 
 from .input_view import describe, input_steps
+from .message_time import timing_fields, user_time
 from .qq_context import valid_id
 
 
@@ -214,6 +215,10 @@ class TraceStore:
             # output supplies the notes, never a tool result or replayed input.
             latest = self.get(row["latest"])
             steps = self.steps(row["latest"])
+            first = steps[0]
+            if first["step"] == 1:
+                row.update(timing_fields(first))
+                row["at"] = user_time(first) or row["at"]
             row["answer_at"] = steps[-1]["at"]
             for step in steps:
                 if not step.get("speech"):

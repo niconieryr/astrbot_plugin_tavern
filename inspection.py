@@ -3,12 +3,14 @@
 import json
 import re
 import secrets
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, describe, input_steps
+from .message_time import timing_fields
 
 _CURRENT = ContextVar("tavern_request", default=None)
 HIDDEN = "〔已隐藏〕"
@@ -176,6 +178,8 @@ class Inspector:
         if turn.config.get("inspect_body") and not turn.cleared:
             turn.capture = {
                 "generation": self.generation,
+                "request_at": int(time.time()),
+                "started": time.monotonic(),
                 "source": "projected",
                 "body": None,
             }
@@ -186,6 +190,13 @@ class Inspector:
         if not capture or capture["generation"] != self.generation or turn.cleared:
             return
         try:
+            if "started" in capture:
+                step["request_at"] = capture["request_at"]
+                step["duration_ms"] = round(
+                    (time.monotonic() - capture["started"]) * 1000
+                )
+            if step["step"] == 1:
+                step.update(turn.timing)
             body = capture["body"]
             if body is None:
                 tools = request.get("func_tool")
@@ -284,6 +295,8 @@ class Inspector:
                 "output": data["output"]
             }
             if step["step"] in starts:
+                if step["step"] == 1:
+                    info.update(timing_fields(step))
                 info.update(
                     data.get("followup")
                     or describe(data["request"])

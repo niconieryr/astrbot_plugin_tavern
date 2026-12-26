@@ -357,11 +357,16 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 .flow-step .question{margin:0 0 10px}
 .flow-step>.question+.flow-head{position:relative}
 .flow-step>.question+.flow-head .step-num{left:-39px}
-.flow-head{display:flex;align-items:center;gap:6px;min-height:29px;overflow-wrap:anywhere}
+.flow-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:29px;overflow-wrap:anywhere}
 .step-num{position:absolute;top:0;left:-15px;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;color:var(--avatar-ink);background:var(--avatar);font-weight:700}
 .flow-step:last-of-type .step-num{background:var(--solid);color:white}
 .step-time,.step-meta,.flow-note{color:var(--muted);font-size:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.step-time,.timing-strip{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-variant-numeric:tabular-nums}
 .step-time{margin-left:auto}
+.timing-strip{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.timing-strip span{max-width:100%;overflow-wrap:anywhere}
+.timing-strip b,.step-time b{font-weight:600}
+.timing-strip .wait-time,.step-time b{color:var(--accent)}
 .step-actions{margin:7px 0}
 .step-data:not(:empty){padding:10px;border:1px solid var(--line);border-radius:12px;margin:10px 0;background:var(--window)}
 .flow-note{margin:14px 0 0}
