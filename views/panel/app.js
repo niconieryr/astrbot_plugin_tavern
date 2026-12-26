@@ -376,7 +376,11 @@ function tab(id){
     if(b.dataset.tab===id)b.setAttribute("aria-current","page");
     else b.removeAttribute("aria-current");
   });
-  if(id!=="inspector")resetChat();
+  if(id!=="inspector"){
+    resetChat();
+    rooms=[];
+    drawRooms();
+  }
   all("section").forEach(s=>s.hidden=s.id!==id);
   $("#title").textContent=$("nav [aria-current]").textContent;
   menu(false);
@@ -639,6 +643,7 @@ function chart(values){
   return node;
 }
 const feed=new Map();
+let selectedRoom="",rooms=[];
 let revision=0,older=false,activeChat=[],selectedId=null,readId=0,traceId=0,detailId=null,detailState=null;
 const scroller=$("#chatScroll"),drawer=$("#turnDialog");
 function closeDetail(){
@@ -653,8 +658,54 @@ drawer.onclick=e=>{if(e.target===drawer)closeDetail();};
 function resetChat(){
   closeDetail();feed.clear();revision=0;older=false;activeChat=[];traceId++;
   $("#chatFeed").replaceChildren();$("#older").hidden=$("#jump").hidden=true;
-  $("#refreshTraces").disabled=false;
+  $("#refreshTraces").disabled=$("#older").disabled=false;
+  $("#liveChat").textContent="正在同步";
 }
+function roomInfo(r,bots){
+  const [kind,bot,target]=r.id.split(":");
+  const legacy=kind==="legacy",type=legacy?"旧会话":kind==="group"?"群聊":"私聊";
+  const number=legacy?bot.slice(0,8):target;
+  const title=r.name||number;
+  const separate=!legacy&&bots.size>1;
+  const label=type+" · "+title+(r.name&&title!==number?" ("+number+")":"")+(separate?" · 机器人 "+bot:"");
+  return {kind,type,number,title,label,bot:separate?bot:""};
+}
+function drawRooms(){
+  const list=$("#roomList"),select=$("#roomSelect"),query=$("#roomSearch").value.trim().toLowerCase();
+  const bots=new Set(rooms.filter(r=>!r.id.startsWith("legacy:")).map(r=>r.id.split(":")[1]));
+  const picked=rooms.find(r=>r.id===selectedRoom);
+  $("#roomTitle").textContent=picked?roomInfo(picked,bots).label:"对话记录";
+  $("#roomMeta").textContent=picked?picked.turns+" 轮对话"+(picked.active?" · 正在回复":""):"";
+  $("#roomCount").textContent=rooms.length+" 个";
+  select.hidden=!rooms.length;
+  list.replaceChildren();select.replaceChildren();
+  for(const r of rooms){
+    const info=roomInfo(r,bots);
+    select.append(new Option(info.label+(r.active?" · 正在回复":""),r.id,false,r===picked));
+    if(!info.label.toLowerCase().includes(query))continue;
+    const item=el("button","","room-item");
+    item.title=info.label;
+    item.setAttribute("aria-label",info.label);
+    if(r===picked)item.setAttribute("aria-current","true");
+    const copy=el("span","","room-copy"),sub=el("span","","room-sub");
+    sub.append(el("span",info.bot?"机器人 "+info.bot:info.number===info.title?info.type:info.number));
+    sub.append(r.active?el("strong","回复中"):el("span",r.turns+" 轮"));
+    copy.append(el("span",info.title),sub);
+    item.append(el("span",info.type[0],"room-kind "+info.kind),copy);
+    item.onclick=()=>chooseRoom(r.id);
+    list.append(item);
+  }
+  if(!list.children.length)list.append(el("div",rooms.length?"没有匹配的会话":"暂无会话","empty"));
+}
+function chooseRoom(room){
+  if(selectedRoom===room)return;
+  resetChat();
+  selectedRoom=room;
+  drawRooms();
+  loadTraces();
+}
+$("#roomSelect").onchange=e=>chooseRoom(e.target.value);
+$("#roomSearch").oninput=drawRooms;
 function scrollLatest(){
   scroller.scrollTop=scroller.scrollHeight;
   $("#jump").hidden=true;
@@ -690,7 +741,7 @@ function bubble(turn,running){
     const who=row.steer?"补充发言 · 发言人未确认":row.sender||"用户";
     const content=el("div","","bubble user-card");
     inputContent(content,row);
-    user.append(el("span",[who,stamp,turn.scope].join(" · "),"who"),content);
+    user.append(el("span",[who,stamp].join(" · "),"who"),content);
     block.append(user);
   }
   const bot=el("div","","chat-message from-bot");
@@ -734,8 +785,19 @@ async function loadTraces(prepend=false){
   $("#refreshTraces").disabled=$("#older").disabled=true;
   try{
     const before=prepend?Math.min(...[...feed.values()].map(t=>t.seq)):0;
-    const data=await bridge.apiPost("chat",prepend?{before}:{since:revision});
+    const data=await bridge.apiPost("chat",{room:selectedRoom,...(prepend?{before}:{since:revision})});
     if(id!==traceId)return;
+    if(!data.disabled&&(!data.rooms||selectedRoom&&data.room!==selectedRoom))throw new Error("会话不匹配");
+    const choices=data.rooms||[];
+    if(data.disabled||!selectedRoom||JSON.stringify(rooms)!==JSON.stringify(choices)){
+      rooms=choices;
+      selectedRoom=data.room||"";
+      if(selectedRoom&&!rooms.some(r=>r.id===selectedRoom)){
+        chooseRoom("");
+        return;
+      }
+      drawRooms();
+    }
     const previous=feed.get(selectedId)?.revision;
     let changed=!revision||data.turns.length||JSON.stringify(activeChat)!==JSON.stringify(data.active||[]);
     if(data.disabled){feed.clear();revision=0;older=false;closeDetail();changed=true;}
@@ -766,7 +828,7 @@ function openTurn(id){
 async function readDetail(key){
   const token=++readId,uid=selectedId;
   try{
-    const d=await bridge.apiPost("detail",{id:key});
+    const d=await bridge.apiPost("detail",{id:key,room:selectedRoom});
     if(token!==readId||selectedId!==uid)return;
     const turn=groupTurns(d.requests)[0];
     if(!turn||turn.id!==uid)throw new Error("请求与对话不匹配");

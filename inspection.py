@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
-from .trace_store import TraceStore, encode
+from .trace_store import TraceStore, encode, room_id
 from .input_view import describe, input_steps
 
 _CURRENT = ContextVar("tavern_request", default=None)
@@ -50,6 +50,12 @@ def clean(value, depth=0):
         value = PRIVATE_TEXT.sub(HIDDEN, value)
         return CREDENTIAL.sub(lambda m: m[1] + HIDDEN, BLOB.sub(HIDDEN, value))
     return value if value is None or type(value) in (int, float, bool) else HIDDEN
+
+
+def chat_identity(turn):
+    key = room_id(turn.bot_id, turn.group_id, turn.sender.get("id"), turn.scope)
+    name = turn.group_name if turn.group_id else turn.sender.get("name")
+    return key, clean(str(name or ""))[:100].strip()
 
 
 def attach_returns(calls, detail):
@@ -207,7 +213,8 @@ class Inspector:
             }
             step["scope_ref"] = turn.scope
             step["detail_id"] = secrets.token_hex(16)
-            self.store.save(step, data, initial=True)
+            room, name = chat_identity(turn)
+            self.store.save(step, data, initial=True, room=room, name=name)
         except Exception as exc:
             step.pop("detail_id", None)
             step["detail_error"] = True
@@ -244,8 +251,10 @@ class Inspector:
     def get(self, key):
         return self.store.get(key)
 
-    def detail(self, key):
-        steps = self.store.steps(key)
+    def detail(self, key, room=None):
+        steps = self.store.steps(key, room)
+        if not steps:
+            return None
         timeline = []
         starts = {s["step"] for s in input_steps(steps)}
         selected = None

@@ -8,6 +8,14 @@ import zlib
 from pathlib import Path
 
 from .input_view import describe, input_steps
+from .qq_context import valid_id
+
+
+def room_id(bot, group, sender, scope):
+    target = group or sender
+    if not valid_id(bot) or not valid_id(target):
+        return "legacy:" + scope
+    return f"{'group' if group else 'private'}:{bot}:{target}"
 
 
 def encode(value):
@@ -32,7 +40,8 @@ class TraceStore:
         CREATE TABLE IF NOT EXISTS conversations(
           seq INTEGER PRIMARY KEY, turn_id TEXT UNIQUE, at INTEGER, scope TEXT,
           question TEXT, sender TEXT, answer TEXT, transport TEXT, steps INTEGER,
-          tools INTEGER, latest TEXT, revision INTEGER, finished INTEGER DEFAULT 0
+          tools INTEGER, latest TEXT, revision INTEGER, finished INTEGER DEFAULT 0,
+          room TEXT
         );
         CREATE INDEX IF NOT EXISTS changes ON conversations(revision);
         CREATE INDEX IF NOT EXISTS scope_sequence ON conversations(scope,seq);
@@ -40,7 +49,70 @@ class TraceStore:
           detail_id TEXT PRIMARY KEY, turn_id TEXT, step INTEGER,
           meta BLOB, payload BLOB, UNIQUE(turn_id,step)
         );
+        CREATE TABLE IF NOT EXISTS room_names(room TEXT PRIMARY KEY, name TEXT);
         """)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if "room" not in {
+                r[1] for r in self.db.execute("PRAGMA table_info(conversations)")
+            }:
+                self.db.execute("ALTER TABLE conversations ADD COLUMN room TEXT")
+                # Preserve original snapshots. Older versions kept only a short
+                # scope on the turn, then added a full reference to step metadata.
+                rows = self.db.execute("""
+                    SELECT c.seq,c.scope,r.meta FROM conversations c
+                    LEFT JOIN requests r ON r.turn_id=c.turn_id AND r.step=1
+                """)
+                refs = {}
+                legacy = []
+                for seq, short, meta in rows:
+                    ref = json.loads(meta).get("scope_ref") if meta else None
+                    if ref:
+                        refs.setdefault(short, set()).add(ref)
+                    legacy.append((seq, short, ref))
+                for seq, short, ref in legacy:
+                    matches = refs.get(short, set())
+                    if not ref and len(matches) == 1:
+                        ref = next(iter(matches))
+                    self.db.execute(
+                        "UPDATE conversations SET room=? WHERE seq=?",
+                        ("legacy:" + (ref or short), seq),
+                    )
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS room_sequence ON conversations(room,seq)"
+            )
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS room_changes ON conversations(room,revision)"
+            )
+
+    def bind_room(self, scope, room, name=""):
+        """Link a verified AstrBot conversation to its QQ chat, never by nickname."""
+        with self.lock, self.db:
+            self._bind_room(scope, room, name)
+
+    def _bind_room(self, scope, room, name):
+        if room.startswith("legacy:"):
+            return
+        self.db.execute(
+            "UPDATE conversations SET room=? WHERE room=?",
+            (room, "legacy:" + scope),
+        )
+        if name:
+            self.db.execute(
+                "INSERT OR REPLACE INTO room_names VALUES(?,?)", (room, name)
+            )
+
+    def rooms(self):
+        with self.lock:
+            return [
+                dict(r)
+                for r in self.db.execute("""
+                SELECT c.room AS id, coalesce(n.name,'') AS name, c.turns
+                FROM (SELECT room, count(*) AS turns, max(seq) AS latest
+                      FROM conversations GROUP BY room) c
+                LEFT JOIN room_names n ON c.room=n.room ORDER BY c.latest DESC
+            """)
+            ]
 
     def bump(self, uid):
         self.db.execute(
@@ -48,22 +120,27 @@ class TraceStore:
             (uid,),
         )
 
-    def save(self, step, data, *, initial=False):
+    def save(self, step, data, *, initial=False, room=None, name=""):
         raw = zlib.compress(encode(data), 1)
         key, uid, idx = step["detail_id"], step["turn_id"], step["step"]
         meta = encode(step)
         with self.lock, self.db:
             if initial:
                 view = describe(data["request"])
+                scope = step.get("scope_ref") or step["scope"]
+                room = room or "legacy:" + scope
+                if idx == 1:
+                    self._bind_room(scope, room, name)
                 self.db.execute(
                     """INSERT OR IGNORE INTO conversations
-                (turn_id,at,scope,question,sender,steps,tools) VALUES(?,?,?,?,?,0,0)""",
+                (turn_id,at,scope,question,sender,steps,tools,room) VALUES(?,?,?,?,?,0,0,?)""",
                     (
                         uid,
                         step["at"],
                         step["scope"],
                         view.get("question", ""),
                         view.get("sender", ""),
+                        room,
                     ),
                 )
                 cur = self.db.execute(
@@ -113,17 +190,20 @@ class TraceStore:
             )
             self.bump(step["turn_id"])
 
-    def feed(self, before=0, since=0, limit=20):
+    def feed(self, before=0, since=0, limit=20, *, room=None):
         with self.lock:
+            if room is None:
+                rooms = self.rooms()
+                room = rooms[0]["id"] if rooms else ""
             if since:
                 rows = self.db.execute(
-                    "SELECT * FROM conversations WHERE revision>? ORDER BY revision LIMIT ?",
-                    (since, limit + 1),
+                    "SELECT * FROM conversations WHERE room=? AND revision>? ORDER BY revision LIMIT ?",
+                    (room, since, limit + 1),
                 ).fetchall()
             else:
                 rows = self.db.execute(
-                    "SELECT * FROM conversations WHERE seq<? ORDER BY seq DESC LIMIT ?",
-                    (before or 2**63 - 1, limit + 1),
+                    "SELECT * FROM conversations WHERE room=? AND seq<? ORDER BY seq DESC LIMIT ?",
+                    (room, before or 2**63 - 1, limit + 1),
                 ).fetchall()
             result = [dict(row) for row in rows[:limit]]
         # Derive the display from stored snapshots so old conversations benefit too.
@@ -137,6 +217,7 @@ class TraceStore:
                 elif view.get("steer"):
                     row["followups"].append(dict(view, at=step["at"]))
         return dict(
+            room=room,
             turns=result,
             more=len(rows) > limit,
             revision=max([since] + [r["revision"] for r in result]),
@@ -157,7 +238,7 @@ class TraceStore:
                 """
                 SELECT first.detail_id, prev.at, prev.seq, first.meta
                   FROM conversations cur
-                  JOIN conversations prev ON prev.scope=cur.scope AND prev.seq<cur.seq
+                  JOIN conversations prev ON prev.room=cur.room AND prev.scope=cur.scope AND prev.seq<cur.seq
                   LEFT JOIN requests first ON first.turn_id=prev.turn_id AND first.step=1
                  WHERE cur.turn_id=(SELECT turn_id FROM requests WHERE detail_id=?)
                  ORDER BY prev.seq DESC LIMIT 1""",
@@ -167,13 +248,16 @@ class TraceStore:
             return self.get(row[0]), row[1], row[2], json.loads(row[3]).get("scope_ref")
         return None, None, None, None
 
-    def steps(self, key):
+    def steps(self, key, room=None):
         with self.lock:
             return [
                 {**json.loads(r[0]), "available": True}
                 for r in self.db.execute(
-                    "SELECT meta FROM requests WHERE turn_id=(SELECT turn_id FROM requests WHERE detail_id=?) ORDER BY step",
-                    (key,),
+                    """SELECT meta FROM requests WHERE turn_id=(
+                        SELECT turn_id FROM requests JOIN conversations USING(turn_id)
+                        WHERE detail_id=? AND (? IS NULL OR room=?)
+                    ) ORDER BY step""",
+                    (key, room, room),
                 )
             ]
 

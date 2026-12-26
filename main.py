@@ -166,6 +166,10 @@ class Tavern(Star):
             request=req,
             bot_id=str(event.get_self_id() or ""),
             group_id=str(event.get_group_id() or ""),
+            group_name=getattr(
+                getattr(event.message_obj, "group", None), "group_name", ""
+            )
+            or "",
             qq=provenance(event.get_messages(), sender["id"]),
             examples=examples_from(req.contexts),
         )

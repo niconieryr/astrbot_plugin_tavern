@@ -9,7 +9,7 @@ from astrbot.api.web import error_response, json_response, request
 from .guides import MODULES, SLOTS, overrides
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
-from .inspection import clean
+from .inspection import chat_identity, clean
 from .input_view import describe
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
@@ -239,13 +239,15 @@ class Panel:
     async def detail(self):
         data = await request.json(default={})
         key = data.get("id") if isinstance(data, dict) else None
+        room = data.get("room") if isinstance(data, dict) else None
         if (
             self.closed
             or not self.plugin.config.get("inspect_body")
             or not isinstance(key, str)
+            or (room is not None and not isinstance(room, str))
         ):
             return error_response("未开启请求详情或插件已重载。", status_code=200)
-        detail = await asyncio.to_thread(self.plugin.bridge.inspector.detail, key)
+        detail = await asyncio.to_thread(self.plugin.bridge.inspector.detail, key, room)
         if self.closed or not self.plugin.config.get("inspect_body"):
             return error_response("已暂停记录。", status_code=200)
         if detail is None:
@@ -256,9 +258,13 @@ class Panel:
         data = await request.json(default={})
         if self.closed:
             return error_response("插件已重载，请刷新。", status_code=200)
-        if not isinstance(data, dict) or any(
-            type(data.get(k, 0)) is not int or not 0 <= data.get(k, 0) < 2**63
-            for k in ("before", "since")
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("room", ""), str)
+            or any(
+                type(data.get(k, 0)) is not int or not 0 <= data.get(k, 0) < 2**63
+                for k in ("before", "since")
+            )
         ):
             return error_response("分页参数无效。", status_code=200)
         bridge = self.plugin.bridge
@@ -266,13 +272,30 @@ class Panel:
             return json_response(
                 {"disabled": True, "turns": []}, headers={"Cache-Control": "no-store"}
             )
+        store = bridge.inspector.store
+        rooms = {r["id"]: r for r in await asyncio.to_thread(store.rooms)}
+        live = []
+        for t in list(bridge.active.values()):
+            if (
+                not t.config.get("inspect_body")
+                or t.cleared
+                or not (t.user or t.capture)
+            ):
+                continue
+            key, name = chat_identity(t)
+            info = rooms.setdefault(key, dict(id=key, name=name, turns=0))
+            info["active"] = True
+            live.append((key, t))
+        choices = sorted(rooms.values(), key=lambda r: not r.get("active"))
+        room = data.get("room") or (choices[0]["id"] if choices else "")
         result = await asyncio.to_thread(
-            bridge.inspector.store.feed, data.get("before", 0), data.get("since", 0)
+            store.feed, data.get("before", 0), data.get("since", 0), room=room
         )
         if self.closed or not self.plugin.config.get("inspect_body"):
             return json_response(
                 {"disabled": True, "turns": []}, headers={"Cache-Control": "no-store"}
             )
+        result["rooms"] = choices
         result["active"] = [
             {
                 "turn_id": t.turn_id,
@@ -282,8 +305,8 @@ class Panel:
                 "sender": clean(t.sender.get("name", "")),
                 **describe((t.capture or {}).get("body") or {}),
             }
-            for t in list(bridge.active.values())
-            if t.config.get("inspect_body") and not t.cleared and (t.user or t.capture)
+            for key, t in live
+            if key == room and not t.cleared
         ]
         return json_response(result, headers={"Cache-Control": "no-store"})
 

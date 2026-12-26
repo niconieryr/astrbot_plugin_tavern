@@ -362,6 +362,7 @@ class Turn:
     steers: int = 0
     group_state: dict = field(default_factory=dict)
     simulate: bool = False
+    group_name: str = ""
 
     def current_parts(self):
         if self.request is not None:

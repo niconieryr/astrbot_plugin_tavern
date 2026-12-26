@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -214,3 +215,118 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(store.feed()["turns"]), 1)
             self.assertEqual(store.feed()["turns"][0]["question"], "原文")
             self.assertEqual(store.get("one"), record["data"])
+
+    async def test_qq_rooms(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        panel = Panel(SimpleNamespace(bridge=b, config={"inspect_body": True}))
+
+        async def chat(**params):
+            with patch(
+                "astrbot_plugin_tavern.panel.request",
+                SimpleNamespace(json=AsyncMock(return_value=params)),
+            ):
+                return json.loads((await panel.chat()).body)
+
+        def create(group, sender, scope, bot="12", running=False):
+            t = turn()
+            t.group_id = group
+            t.group_name = "同名群"
+            t.bot_id = bot
+            t.sender["id"] = sender
+            t.scope = scope
+            req = self.prepare(b, t)
+            if not running:
+                b.complete(t, LLMResponse("assistant", completion_text=scope), req)
+                b.finish(t)
+            return t
+
+        self.assertEqual((await chat())["rooms"], [])
+        group = create("20", "21", "group-a")
+        a = await chat()
+        key = a["room"]
+        self.assertEqual(a["rooms"][0]["name"], "同名群")
+        private = create("", "20", "private")
+        create("30", "20", "another group")
+        create("20", "21", "another bot", "13")
+        create("", "21", "another private")
+        self.assertEqual((await chat(room=key, since=a["revision"]))["turns"], [])
+        create("20", "22", "group-b")
+        self.assertEqual(
+            [r["answer"] for r in (await chat(room=key))["turns"]],
+            ["group-b", "group-a"],
+        )
+        live = create("20", "23", "group-b", running=True)
+        other = create("", "24", "pending", running=True)
+        update = await chat(room=key, since=a["revision"])
+        self.assertEqual(len(update["rooms"]), 6)
+        self.assertEqual([r["turn_id"] for r in update["active"]], [live.turn_id])
+        self.assertEqual([r["answer"] for r in update["turns"]], ["group-b"])
+        early = await chat(room=key, before=update["turns"][0]["seq"])
+        self.assertEqual([r["turn_id"] for r in early["turns"]], [group.turn_id])
+        pending = await chat(room="private:12:24")
+        self.assertEqual(pending["turns"], [])
+        self.assertEqual(pending["active"][0]["turn_id"], other.turn_id)
+        self.assertIsNone(b.inspector.detail(private.steps[0]["detail_id"], key))
+        self.assertIsNotNone(b.inspector.detail(group.steps[0]["detail_id"], key))
+        self.assertFalse((await chat(room="invalid"))["turns"])
+        panel.plugin.config["inspect_body"] = False
+        self.assertNotIn("rooms", await chat(room=key))
+
+    def test_legacy_rooms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old.db"
+            db = sqlite3.connect(path)
+            db.executescript("""
+                CREATE TABLE conversations(
+                    seq INTEGER PRIMARY KEY, turn_id TEXT UNIQUE, at INTEGER, scope TEXT,
+                    question TEXT, sender TEXT, answer TEXT, transport TEXT, steps INTEGER,
+                    tools INTEGER, latest TEXT, revision INTEGER, finished INTEGER DEFAULT 0
+                );
+                CREATE TABLE requests(
+                    detail_id TEXT PRIMARY KEY, turn_id TEXT, step INTEGER,
+                    meta BLOB, payload BLOB, UNIQUE(turn_id,step)
+                );
+            """)
+            refs = ["aaa1", "aaa2", None, "bbb3", None]
+            for i, ref in enumerate(refs):
+                short = "aaa" if i < 3 else "bbb"
+                db.execute(
+                    "INSERT INTO conversations (turn_id,scope,revision) VALUES(?,?,?)",
+                    (str(i), short, i),
+                )
+                db.execute(
+                    "INSERT INTO requests VALUES(?,?,1,?,?)",
+                    (
+                        str(i),
+                        str(i),
+                        json.dumps(dict(scope_ref=ref)).encode(),
+                        b"unchanged",
+                    ),
+                )
+            db.commit()
+            db.close()
+            store = TraceStore(path)
+            self.assertEqual(len(store.rooms()), 4)
+            store.bind_room("bbb3", "private:12:30", "小雨")
+            store.bind_room("aaa1", "group:12:30", "乐队")
+            store.close()
+            store = TraceStore(path)
+            try:
+                self.assertEqual(
+                    {r["id"]: r["turns"] for r in store.rooms()},
+                    {
+                        "private:12:30": 2,
+                        "group:12:30": 1,
+                        "legacy:aaa2": 1,
+                        "legacy:aaa": 1,
+                    },
+                )
+                self.assertTrue(
+                    all(
+                        r[0] == b"unchanged"
+                        for r in store.db.execute("SELECT payload FROM requests")
+                    )
+                )
+            finally:
+                store.close()

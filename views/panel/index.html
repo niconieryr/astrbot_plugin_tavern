@@ -230,17 +230,23 @@
   </div>
 </section>
 <section id="inspector" hidden>
+  <article class="room-index">
+    <div class="row"><h2 data-icon="chat">会话</h2><span id="roomCount"></span></div>
+    <input id="roomSearch" type="search" placeholder="搜索名称或号码" aria-label="搜索会话名称或号码">
+    <div id="roomList" role="group" aria-label="会话列表"></div>
+  </article>
   <article class="chat-window">
     <div class="row chat-head">
-      <div><h2>对话记录 <span id="liveChat" role="status">正在同步</span></h2><p>点击安安的回复查看请求与缓存诊断，选择命中条查看变化位置</p></div>
+      <div class="chat-heading"><h2><span id="roomTitle">对话记录</span><span id="liveChat" role="status">正在同步</span></h2><p id="roomMeta"></p></div>
       <div class="actions"><label class="inline" title="暂停后保留所有旧记录，保存生效">记录详情<input type="checkbox" role="switch" data-key="inspect_body" id="inspectBody"></label><button id="refreshTraces" data-icon="refresh" title="立即刷新" aria-label="立即刷新"></button></div>
+      <select id="roomSelect" aria-label="切换会话" hidden></select>
     </div>
     <div id="chatScroll" tabindex="0" aria-label="对话记录">
       <button id="older" hidden>加载更早的对话</button>
       <div id="chatFeed"></div>
     </div>
     <button id="jump" hidden>回到最新 ↓</button>
-    <div class="chat-foot">网页搜索达到 5 次后提醒模型收尾 · 详情过滤敏感字段后长期保存在服务器，暂停记录不会删除历史。</div>
+    <div class="chat-foot">点击安安的回复查看请求、工具与缓存诊断。暂停记录会隐藏历史，已保存的详情仍保留在服务器。</div>
   </article>
 </section>
 </div>
