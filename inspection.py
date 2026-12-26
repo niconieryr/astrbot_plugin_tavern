@@ -196,6 +196,7 @@ class Inspector:
                 "command": bool(turn.artroom and turn.artroom.delivered.get("command")),
             }
             self.bind(turn.provider)
+            self.store.notify()
 
     def finish(self, turn, request, output, step):
         capture, turn.capture = turn.capture, None
@@ -343,6 +344,7 @@ class Inspector:
 
     def pause(self):
         self.generation += 1
+        self.store.notify()
 
     def close(self):
         self.pause()

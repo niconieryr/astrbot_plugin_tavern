@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from types import SimpleNamespace
@@ -5,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS
+from astrbot_plugin_tavern.trace_store import TraceStore
 
 
 class Config(dict):
@@ -13,6 +15,47 @@ class Config(dict):
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_waits_for_updates_and_unsubscribes(self):
+        store = TraceStore()
+        self.addCleanup(store.close)
+        self.panel.plugin.bridge = SimpleNamespace(
+            inspector=SimpleNamespace(store=store)
+        )
+        res = await self.panel.events()
+        self.assertEqual(res.media_type, "text/event-stream")
+        self.assertEqual(res.headers["X-Accel-Buffering"], "no")
+        events = res.body_iterator
+        self.assertEqual(await anext(events), "data: ready\n\n")
+        next_event = asyncio.create_task(anext(events))
+        await asyncio.sleep(0.1)
+        self.assertFalse(next_event.done())
+        await asyncio.to_thread(store.notify)
+        store.notify()
+        self.assertEqual(await asyncio.wait_for(next_event, 1), "data: changed\n\n")
+        self.panel.closed = True
+        store.notify()
+        with self.assertRaises(StopAsyncIteration):
+            await anext(events)
+        self.assertFalse(store._listeners)
+
+    async def test_stream_disconnect_and_idle_heartbeat(self):
+        store = TraceStore()
+        self.addCleanup(store.close)
+        self.panel.plugin.bridge = SimpleNamespace(
+            inspector=SimpleNamespace(store=store)
+        )
+        events = (await self.panel.events()).body_iterator
+        await anext(events)
+
+        async def timeout(waiter, timeout):
+            waiter.close()
+            raise TimeoutError
+
+        with patch("astrbot_plugin_tavern.panel.asyncio.wait_for", timeout):
+            self.assertEqual(await anext(events), ": keep-alive\n\n")
+        await events.aclose()
+        self.assertFalse(store._listeners)
+
     def setUp(self):
         self.config = Config(DEFAULTS)
         self.panel = Panel(SimpleNamespace(config=self.config))

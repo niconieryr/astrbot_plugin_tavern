@@ -1,10 +1,12 @@
 """Persistent inspection records, independent of the summary ledger."""
 
+import asyncio
 import json
 import os
 import sqlite3
 import threading
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 from .input_view import describe, input_steps, new_inputs
@@ -28,6 +30,7 @@ def encode(value):
 class TraceStore:
     def __init__(self, path=None):
         self.lock = threading.RLock()
+        self._listeners = {}
         self.plugin_data = Path(path).parent.parent if path else None
         if path:
             path = Path(path)
@@ -125,11 +128,33 @@ class TraceStore:
             """)
             ]
 
+    @contextmanager
+    def listen(self):
+        """Keep only one pending wake-up per open view, never message data."""
+        event = asyncio.Event()
+        with self.lock:
+            self._listeners[event] = asyncio.get_running_loop()
+        try:
+            yield event
+        finally:
+            with self.lock:
+                self._listeners.pop(event, None)
+
+    def notify(self):
+        # SQLite writes, including image delivery, can run on a worker thread.
+        with self.lock:
+            for event, loop in tuple(self._listeners.items()):
+                try:
+                    loop.call_soon_threadsafe(event.set)
+                except RuntimeError:
+                    self._listeners.pop(event, None)
+
     def bump(self, uid):
         self.db.execute(
             "UPDATE conversations SET revision=(SELECT coalesce(max(revision),0)+1 FROM conversations) WHERE turn_id=?",
             (uid,),
         )
+        self.notify()
 
     def has_picture(self, key):
         with self.lock:
@@ -270,6 +295,15 @@ class TraceStore:
             if room is None:
                 rooms = self.rooms()
                 room = rooms[0]["id"] if rooms else ""
+            # A backfill can make an old turn newer than the entire first page.
+            # Establish the room cursor before reading the page under the same
+            # writer lock. Incremental pages must still advance one batch at a time.
+            cursor = since
+            if not before and not since:
+                cursor = self.db.execute(
+                    "SELECT coalesce(max(revision),0) FROM conversations WHERE room=?",
+                    (room,),
+                ).fetchone()[0]
             if since:
                 rows = self.db.execute(
                     """SELECT *, (SELECT count(*) FROM conversations prev
@@ -363,7 +397,7 @@ class TraceStore:
             room=room,
             turns=result,
             more=len(rows) > limit,
-            revision=max([since] + [r["revision"] for r in result]),
+            revision=max([cursor] + [r["revision"] for r in result]),
         )
 
     def get(self, key):
@@ -424,4 +458,6 @@ class TraceStore:
 
     def close(self):
         with self.lock:
+            self.notify()
+            self._listeners.clear()
             self.db.close()

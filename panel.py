@@ -5,7 +5,7 @@ import base64
 import re
 
 from astrbot.api import logger
-from astrbot.api.web import error_response, json_response, request
+from astrbot.api.web import error_response, json_response, request, stream_response
 
 from .guides import MODULES, SLOTS, overrides
 from .clean import visible, history_extras
@@ -206,6 +206,7 @@ class Panel:
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
             ("detail", self.detail, "POST", "查看单次模型请求和输出"),
             ("chat", self.chat, "POST", "按对话读取透视记录"),
+            ("events", self.events, "GET", "订阅透视更新通知"),
             ("picture", self.picture, "POST", "查看本会话的图片预览"),
             ("save", self.save, "POST", "保存酒馆设置"),
             ("preview", self.simulate, "POST", "模拟上下文与清洗"),
@@ -283,6 +284,35 @@ class Panel:
         return json_response(
             {"jpeg": base64.b64encode(raw).decode("ascii")},
             headers={"Cache-Control": "no-store"},
+        )
+
+    async def events(self):
+        """Authenticated view notifications. All content stays in scoped APIs."""
+
+        async def changes():
+            with self.plugin.bridge.inspector.store.listen() as pending:
+                # Register before the initial snapshot to avoid losing an update.
+                yield "data: ready\n\n"
+                while not self.closed:
+                    try:
+                        await asyncio.wait_for(pending.wait(), timeout=20)
+                    except TimeoutError:
+                        yield ": keep-alive\n\n"
+                        continue
+                    if self.closed:
+                        break
+                    # A single reply can update its text, images and summary.
+                    await asyncio.sleep(0.06)
+                    pending.clear()
+                    if not self.closed:
+                        yield "data: changed\n\n"
+
+        return stream_response(
+            changes(),
+            headers={
+                "Cache-Control": "no-store, no-transform",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     async def chat(self):
@@ -394,4 +424,6 @@ class Panel:
             for turn in self.plugin.bridge.active.values():
                 turn.config["inspect_body"] = False
             self.plugin.bridge.inspector.pause()
+        elif not before.get("inspect_body") and values["inspect_body"]:
+            self.plugin.bridge.inspector.store.notify()
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})

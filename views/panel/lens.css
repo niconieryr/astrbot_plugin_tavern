@@ -1,21 +1,9 @@
 /* A full-height reading view. Keep the editor and the raw inspector available. */
-body.inspecting {
-  --bg:#f3f4fa; --ink:#26243d; --muted:#716f89; --line:#e5e4f0;
-  --paper:#fff; --side:#fcfbff; --window:#f8f8fe; --soft:#eeeff7;
-  --accent:#654ac2; --solid:#7758d6; --tint:#eae6ff; --shadow:#30215b0a;
-  --mine:#e4dfff; --mine-ink:#34245f; --rim:#d6d0fa; --wash:#ededfa; --ok:#148062;
-}
-:root[data-theme=dark] body.inspecting:not([data-look=light]), body.inspecting[data-look=dark] {
-  --bg:#101119; --ink:#f0eff8; --muted:#999bae; --line:#ffffff12;
-  --paper:#22232e; --side:#171820; --window:#12131b; --soft:#20212d;
-  --accent:#b7a6ff; --solid:#8f77ef; --tint:#332e50; --shadow:#03051013;
-  --mine:#403664; --mine-ink:#f5f1ff; --rim:#ffffff14; --wash:#201e32; --ok:#61dbba;
-}
-.inspecting .shell,.inspecting main,.inspecting #ready{display:block;width:100%;height:100dvh;margin:0;padding:0;overflow:hidden;border:0;border-radius:0}
-.inspecting aside,.inspecting main>header,.inspecting #roomSelect{display:none}
-.inspecting #notice:not([hidden]){position:absolute;top:56px;left:20%;width:60%;z-index:10}
+.inspecting #ready{padding:0;overflow:hidden;scrollbar-gutter:auto}
+#inspector:focus{outline:none}
+#notice:not([hidden]){position:absolute;top:6px;left:15%;width:70%;z-index:4}
 #inspector{--side-w:clamp(250px,20.6vw,322px);--peek-w:clamp(318px,25vw,382px);--ease:cubic-bezier(.22,.87,.35,1);
-  max-width:none;grid-template-columns:var(--side-w) minmax(0,1fr);grid-template-rows:66px minmax(0,1fr);gap:0;
+  max-width:none;grid-template-columns:var(--side-w) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:0;
   background:var(--window);font-family:"Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif}
 #inspector.show-peek{grid-template-columns:var(--side-w) minmax(0,1fr) var(--peek-w)}
 #inspector article{border:0;box-shadow:none;border-radius:0;background:var(--side);min-height:0}
@@ -24,7 +12,7 @@ body.inspecting {
 .lens-top,.lens-brand,.lens-links,.lens-controls,.lens-label,.lens-search,.account,.who,.chat-foot,.chat-foot span,.peek-model,.photo-actions,#chatFind{display:flex;align-items:center}
 .lens-top{grid-column:1/-1;background:var(--side);border-bottom:1px solid var(--line);gap:clamp(18px,4vw,70px);padding:0 24px;z-index:2}
 .lens-brand{font-size:18px;font-weight:700;letter-spacing:.05em;gap:10px;white-space:nowrap}
-#inspector .lens-brand svg{height:34px;width:34px;color:var(--solid)}
+.lens-brand svg{height:34px;width:34px;color:var(--solid)}
 .lens-links{gap:5px}
 .lens-top button,.chat-foot button,#inspector .lens-icon,.bubble-action,.peek-step{background:transparent;border:0;color:var(--muted);font-size:13px;padding:7px 13px;font-weight:500;gap:8px}
 .lens-links button{border-radius:20px;isolation:isolate;position:relative;overflow:hidden;padding:8px 17px}
@@ -34,14 +22,10 @@ body.inspecting {
 .lens-links button[aria-current]:before{display:none}
 .lens-controls{margin-left:auto;gap:18px}
 .lens-controls .inline{white-space:nowrap;font-size:13px}
-#inspector [role=switch]{width:33px;height:19px;background:var(--muted);border:0}
-#inspector [role=switch]:checked{background:var(--solid)}
-#inspector [role=switch]:before{width:13px;height:13px;top:3px;left:3px}
-#inspector [role=switch]:checked:before{transform:translateX(14px)}
-#inspector #lensSave{color:white;background:var(--solid)}
-#inspector .lens-icon,#lensTheme,#lensMenu{padding:0;border-radius:9px;width:32px;min-height:32px}
+
+#inspector .lens-icon,#lensTheme,#menu,#reload{padding:0;border-radius:9px;width:32px;min-height:32px}
 #inspector .lens-icon:hover,#lensTheme:hover,#inspector .lens-icon[aria-pressed=true]{background:var(--tint);color:var(--accent)}
-#lensMenu,#roomBack{display:none}
+#menu,#roomBack{display:none}
 #inspector .room-index{border-right:1px solid var(--line);padding:0 13px;gap:14px;position:relative}
 .room-index>.row{margin:18px 1px -3px 4px}
 .room-index h2{font-size:17px}
@@ -84,10 +68,11 @@ body.inspecting {
 #roomType:empty{display:none}
 #liveChat{margin-right:9px;font-weight:400;color:var(--muted)}
 #liveChat:before{background:var(--ok);width:6px;height:6px;box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 9%,transparent);margin-right:4px}
+#liveChat:not(.connected):before{background:currentColor;box-shadow:none}
 #chatFind{padding:8px 18px;gap:10px;background:var(--side);font-size:12px}
 #chatFind input{font-size:13px;padding:4px 10px;flex:1}
-#chatScroll{background:transparent;padding:0 clamp(20px,2.25vw,55px) 18px;scrollbar-gutter:stable both-edges}
-#chatFeed{max-width:936px;margin:auto}
+#chatScroll{background:transparent;padding:0 clamp(18px,1.65vw,36px) 18px;scrollbar-gutter:stable both-edges}
+#chatFeed{width:100%}
 .day{margin:21px 0 18px;display:flex;align-items:center;justify-content:center;gap:14px;font-size:12px}
 .day:before,.day:after{content:"";width:40px;height:1px;background:var(--line)}
 .chat-pair{gap:20px;margin-bottom:24px}
@@ -179,11 +164,7 @@ body.inspecting {
 @keyframes peek-in{from{opacity:0;transform:translateX(10px)}}
 @keyframes lift{from{opacity:0;transform:translateY(7px)}}
 @keyframes bar-in{from{transform:scaleX(0)}}
-.room-item,.chat-pair:last-child,#peekContent>.peek-section,#photoDialog[open]{animation:lift .28s var(--ease,ease) both}
-.room-item:nth-child(2){animation-delay:.025s}
-.room-item:nth-child(3){animation-delay:.05s}
-.room-item:nth-child(4){animation-delay:.075s}
-.room-item:nth-child(n+5){animation-delay:.10s}
+#photoDialog[open]{animation:lift .24s ease both}
 @media(max-height:880px){
   .chat-pair{gap:13px}
   #chatFeed .continuation{margin-top:-9px}
@@ -208,28 +189,27 @@ body.inspecting {
 }
 @media(max-width:1129px){
   #inspector.show-peek{grid-template-columns:var(--side-w) minmax(0,1fr)}
-  #inspector #peek{position:fixed;right:0;top:66px;bottom:0;width:min(372px,100vw);box-shadow:-15px 0 60px #0003;z-index:3}
+  #inspector #peek{position:fixed;right:0;top:var(--head);bottom:0;width:min(372px,100vw);box-shadow:-15px 0 60px #0003;z-index:3}
   .lens-top{gap:15px;padding:0 14px}
   .lens-links button{padding:7px 10px}
 }
 @media(max-width:980px){
   #inspector .room-index{display:flex}
   #inspector .chat-head p,#inspector #roomTitle{display:block}
-  #inspector .lens-links button:not([aria-current]){display:none}
-  #lensMenu{display:flex}
+  .lens-links{display:none}
+  #menu{display:flex}
   #inspector{--side-w:224px}
   .lens-controls{gap:10px}
 }
 @media(max-width:768px){
-  #inspector,#inspector.show-peek{grid-template-columns:minmax(0,1fr);grid-template-rows:55px minmax(0,1fr)}
+  #inspector,#inspector.show-peek{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
   #inspector .room-index{display:none}
   #inspector.show-rooms .room-index{display:flex}
   #inspector.show-rooms .chat-window{display:none}
   #roomBack{display:flex}
-  #inspector #peek{top:55px}
   .lens-top{gap:8px;padding:0 12px}
   .lens-brand{font-size:16px;gap:7px}
-  #inspector .lens-brand svg{width:29px;height:29px}
+  .lens-brand svg{width:29px;height:29px}
   .lens-links{display:none}
   #inspector .chat-head{padding:9px 12px;min-height:61px;gap:4px}
   .chat-head h2{font-size:15px;gap:6px}
@@ -249,11 +229,11 @@ body.inspecting {
 }
 @media(max-width:440px){
   .lens-controls .inline{font-size:12px;gap:5px}
-  #lensSave:not([hidden])+.inline{font-size:0}
+  .lens-controls:has(#save:enabled) .inline{font-size:0}
   .chat-foot span{font-size:11px}
   .chat-foot button{font-size:11px}
   .chat-foot span svg{display:none}
 }
 @media(prefers-reduced-motion:reduce){
-  #inspector *,#inspector *:before,#photoDialog{animation:none!important;transition:none!important}
+  *,*:before,#photoDialog{animation:none!important;transition:none!important}
 }

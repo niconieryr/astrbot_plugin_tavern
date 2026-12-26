@@ -181,6 +181,10 @@ class Bridge:
         if turn.detach:
             turn.detach()
         self.active.pop(id(turn), None)
+        if turn.config.get("inspect_body") and (
+            not turn.steps or not turn.steps[-1].get("detail_id")
+        ):
+            self.inspector.store.notify()
         if turn.steps:
             try:
                 self.inspector.store.finish(turn.steps[-1])

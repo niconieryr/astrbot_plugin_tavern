@@ -54,6 +54,34 @@ def reply(names):
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
+    def test_backfill_does_not_stream_old_pages_into_live_chat(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        store = b.inspector.store
+        ids = []
+        for i in range(7):
+            t = turn()
+            b.complete(t, final(f"回复{i}"), self.prepare(b, t))
+            b.finish(t)
+            ids.append(t.turn_id)
+        with store.lock, store.db:
+            for uid in ids[:4]:
+                store.bump(uid)
+        page = store.feed(limit=2)
+        self.assertEqual([r["turn_id"] for r in page["turns"]], ids[:-3:-1])
+        self.assertFalse(store.feed(since=page["revision"])["turns"])
+        earlier = store.feed(before=page["turns"][-1]["seq"], limit=2)
+        self.assertEqual([r["turn_id"] for r in earlier["turns"]], [ids[4], ids[3]])
+        with store.lock, store.db:
+            for uid in ids[-3:]:
+                store.bump(uid)
+        delta = store.feed(since=page["revision"], limit=2)
+        self.assertTrue(delta["more"])
+        rest = store.feed(since=delta["revision"], limit=2)
+        self.assertEqual(
+            [r["turn_id"] for r in delta["turns"] + rest["turns"]], ids[-3:]
+        )
+
     def prepare(self, b, t):
         b.active[id(t)] = t
         tools = ToolSet(

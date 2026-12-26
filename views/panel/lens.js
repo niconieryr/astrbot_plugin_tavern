@@ -1,5 +1,4 @@
 "use strict";
-// Chat inspection has its own navigation. Leaving the view restores the editor.
 let roomKind="",peekId="",peekRevision=0,peekToken=0,filterText="";
 const lens=$("#inspector"), photoDialog=$("#photoDialog"),wide=matchMedia("(min-width: 1130px)");
 const thumbs=new Map(),pendingPics=new Map();
@@ -30,9 +29,12 @@ function roomHead(room,bots){
   $("#roomTitle").title=info?.label||"";
   $("#roomType").textContent=info?.type||"";
   $("#roomMeta").textContent=info?[info.number===info.title?"":info.number,room.turns+" 轮对话"].filter(Boolean).join("   ·   "):"";
+  const account=$(".account"),id=room?botId():"";
+  if(account.dataset.bot===id)return;
+  account.dataset.bot=id;
   const user=el("div");
-  user.append(el("b","夏目安安"),el("small",botId()?"QQ  "+botId():"安安酒馆"));
-  $(".account").replaceChildren(avatar(botId(),"夏目安安","bot"),user,icon("sparkle"));
+  user.append(el("b","夏目安安"),el("small",id?"QQ  "+id:"安安酒馆"));
+  account.replaceChildren(avatar(id,"夏目安安","bot"),user,icon("sparkle"));
 }
 function displayQuestion(row){
   const text=(row.question||"").replace(/\[Image (\d+)( in quoted message)?: original path [^\]\n]+\]/g,
@@ -53,10 +55,10 @@ $("#roomList").onkeydown=e=>{
     if(next){e.preventDefault();next.focus();}
   }
 };
-$("#lensMenu").onclick=()=>tab("guides");
-$("#lensHome").onclick=()=>{hideRooms();scrollLatest();};
-all("[data-go]").forEach(b=>b.onclick=()=>tab(b.dataset.go));
-$("#lensSave").onclick=()=>sync(true);
+all("[data-go]").forEach(b=>b.onclick=()=>{
+  if(b.dataset.go==="inspector"&&!lens.hidden){hideRooms();scrollLatest();}
+  else tab(b.dataset.go);
+});
 $("#lensTheme").onclick=()=>{
   const dark=getComputedStyle(document.body).colorScheme==="dark";
   $(dark?"button[data-look=light]":"button[data-look=dark]").click();
@@ -66,8 +68,6 @@ function showTheme(){
 }
 new MutationObserver(showTheme).observe(document.body,{attributes:true,attributeFilter:["data-look","class"]});
 showTheme();
-const logo=document.querySelector(".brand svg").cloneNode(true);
-$(".lens-brand").prepend(logo);
 
 const photoTitle=p=>({quote:"引用图片",history:"历史来图",history_quote:"历史引用",sent:"安安发送",
   artwork:"画室作品",input:"用户来图",context:"上下文图片"})[p.kind]||"上下文图片";
@@ -275,14 +275,14 @@ wide.onchange=()=>{
   if(wide.matches&&!lens.hidden)updateLens([...feed.values()].sort((a,b)=>a.seq-b.seq),false);
 };
 togglePeek(wide.matches);
-function updateLens(items,disabled){
+function updateLens(items,disabled,follow=nearBottom()){
   filterChat(filterText);discardOldPhotos();
   if(disabled){resetLens();return;}
   const last=items.filter(t=>t.latest).at(-1);
   if(!last){$("#peekContent").replaceChildren(el("p","等待下一轮对话…","empty"));return;}
   for(const n of all(".chat-pair"))n.classList.toggle("inspected",n.dataset.turn===peekId);
   const current=feed.get(peekId);
-  const turn=current&&!nearBottom()?current:last;
+  const turn=current&&!follow?current:last;
   if(peekVisible()&&(turn.turn_id!==peekId||turn.revision!==peekRevision))selectPeek(turn);
 }
 async function selectPeek(turn){
@@ -292,7 +292,8 @@ async function selectPeek(turn){
   peekId=turn.turn_id;
   peekRevision=turn.revision;
   for(const n of all(".chat-pair"))n.classList.toggle("inspected",n.dataset.turn===peekId);
-  host.replaceChildren(el("p","正在读取…","empty"));
+  if(host.dataset.turn!==turn.turn_id)host.replaceChildren(el("p","正在读取…","empty"));
+  host.dataset.turn=turn.turn_id;
   try{
     const data=await bridge.apiPost("detail",{id:turn.latest,room:selectedRoom});
     if(token!==peekToken)return;
@@ -301,7 +302,8 @@ async function selectPeek(turn){
 }
 function renderPeek(turn,data){
   const host=$("#peekContent"),steps=data.requests;
-  host.replaceChildren();host.scrollTop=0;
+  const position=host.scrollTop;
+  host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
   model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
   heading.append(lensLabel("sparkle",""),model);
@@ -349,4 +351,5 @@ function renderPeek(turn,data){
   const more=el("button","完整请求与输出","peek-more");
   more.append(icon("next"));more.onclick=()=>openTurn(turn.turn_id);
   host.append(more);
+  host.scrollTop=position;
 }

@@ -97,6 +97,7 @@ class Tavern(Star):
                     if notes[k]["scope"] == scope:
                         notes.pop(k, None)
                 self.stats.pop(key, None)
+                self.bridge.inspector.store.notify()
             yield event.plain_result("已清除当前会话的酒馆摘要和快照，原聊天记录保留。")
             return
         if option == "跟随":
