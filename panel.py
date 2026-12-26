@@ -7,7 +7,8 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 
 from .guides import MODULES, SLOTS, overrides
-from .clean import visible
+from .clean import visible, history_extras
+from .qq_context import GROUP_FIELDS, group_rows, valid_id
 from .inspection import clean
 from .input_view import describe
 from .context_policy import LIMITS
@@ -39,6 +40,8 @@ def validate(values):
         if values[key].count("{{history}}") > 1:
             raise ValueError(f"方案 {key[-1].upper()} 只能放置一个历史分界。")
     overrides(values["b_edits"])
+    for key in GROUP_FIELDS:
+        list(group_rows(key, values[key]))
     seen = set()
     for i, line in enumerate(values["routes"].splitlines(), 1):
         if not line.strip():
@@ -79,8 +82,20 @@ def preview(body):
         {"role": "assistant" if i % 2 else "user", "content": line}
         for i, line in enumerate(lines)
     ]
+    group_id = body.get("group_id", "")
+    sender_id = body.get("sender_id", "") or "123"
+    if (group_id != "" and not valid_id(group_id)) or not valid_id(sender_id):
+        raise ValueError("模拟群号和 QQ 号需为 1 到 20 位正整数。")
     turn = Turn(
-        config, mode, "preview", {"name": "小雨", "chat": "模拟群聊"}, [], None, None
+        config,
+        mode,
+        "preview",
+        {"name": "小雨", "id": sender_id, "chat": "模拟群聊"},
+        [],
+        None,
+        None,
+        group_id=group_id,
+        simulate=True,
     )
     memory = body.get("memory", "")
     if not isinstance(memory, str) or len(memory) > 4000:
@@ -99,7 +114,12 @@ def preview(body):
         history = demo_history(history, preset, turn)
     messages = preset.project(turn, history, True)
     tool = reply_tool(turn) if turn.structured else None
-    text, summary = visible(output)
+    extras = {}
+    tools = []
+    text, summary = visible(output, extras=extras, tool_notes=tools)
+    replay = {"game_content": text, **history_extras(config, summary, extras)}
+    if tools and body.get("demo") is True:
+        replay["tool_summary"] = "\n".join(dict.fromkeys(tools))
     return {
         "messages": clean(messages),
         "context_schema": CONTEXT.parameters if turn.stats["context_tools"] else None,
@@ -111,7 +131,8 @@ def preview(body):
         if turn.structured
         else "纯文本",
         "stats": turn.stats,
-        "active": list(turn.snapshot),
+        "active": [*turn.snapshot, *turn.group_state],
+        "replay": clean(replay),
         "text": text,
         "summary": summary,
         "structured": turn.structured,

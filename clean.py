@@ -63,7 +63,45 @@ def decode_args(value):
     return obj if isinstance(obj, dict) else {}
 
 
-def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
+def collect_extras(target, fields):
+    """Only explicit, plain annotations can survive outside the QQ reply."""
+    if target is None:
+        return
+    for key in ("comment", "options"):
+        value = fields.get(key)
+        if (
+            key == "options"
+            and isinstance(value, list)
+            and all(isinstance(x, str) for x in value)
+        ):
+            value = "\n".join(value)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if (
+            value
+            and len(value) <= 2000
+            and not value.startswith(("{", "[", "```"))
+            and "<" not in value
+            and visible(value)[0] == value
+        ):
+            target.setdefault(key, value)
+
+
+def history_extras(config, summary, extras):
+    """Select non-spoken fields for model replay, independently of display."""
+    level = config.get("history_clean", "标准")
+    result = {}
+    if level == "轻度" and summary and config.get("summaries") != "关闭":
+        result["summary"] = summary[:200]
+    if level == "轻度" and extras.get("options"):
+        result["options"] = extras["options"]
+    if level in ("标准", "轻度") and extras.get("comment"):
+        result["comment"] = extras["comment"]
+    return result
+
+
+def visible(text: str, depth=0, *, tool_notes=None, extras=None) -> tuple[str, str]:
     if depth > 4:
         return "", ""
     raw = text.strip().encode("utf-8", "replace").decode()
@@ -80,7 +118,8 @@ def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
             or _ENVELOPE.match(candidate)
         ):
             body = next((item[k] for k in _FIELDS if isinstance(item.get(k), str)), "")
-            out, short = visible(body, depth + 1)
+            collect_extras(extras, item)
+            out, short = visible(body, depth + 1, extras=extras)
             note = item.get("summary")
             if tool_notes is not None and isinstance(item.get("tool_summary"), str):
                 tool_notes.append(visible(item["tool_summary"], depth + 1)[0])
@@ -107,7 +146,7 @@ def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
             if stack and stack[-1] == tag:
                 if (
                     len(stack) == 1
-                    and tag in ("summary", "tool_summary")
+                    and tag in ("summary", "tool_summary", "comment", "options")
                     and start_summary == end
                     and "<" not in raw[end : m.start()]
                 ):
@@ -116,9 +155,11 @@ def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
                         summary = value[:200]
                     if tag == "tool_summary" and tool_notes is not None:
                         tool_notes.append(value)
+                    if tag in ("comment", "options"):
+                        collect_extras(extras, {tag: value})
                 stack.pop()
         elif not m[0].endswith("/>"):
-            if not stack and tag in ("summary", "tool_summary"):
+            if not stack and tag in ("summary", "tool_summary", "comment", "options"):
                 start_summary = m.end()
             stack.append(tag)
         end = m.end()
@@ -141,6 +182,6 @@ def visible(text: str, depth=0, *, tool_notes=None) -> tuple[str, str]:
             out.append(line)
     body = "\n".join(out).strip()
     if body != raw and _ENVELOPE.match(body):
-        body, note = visible(body, depth + 1)
+        body, note = visible(body, depth + 1, extras=extras)
         summary = summary or note
     return body, summary

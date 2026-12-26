@@ -128,6 +128,18 @@ input[type=checkbox]:checked:before{transform:translateX(18px)}
 details{min-width:0}
 summary{cursor:pointer;color:var(--ink)}
 .raw textarea{margin-top:12px}
+.group-item{display:flex;gap:10px;align-items:end;border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.group-item label,.demo-ids label{min-width:0;color:var(--muted);font-size:13px}
+.group-item label{flex:1}
+.group-item label:last-of-type{flex:2.5}
+.group-item input,.demo-ids input{display:block;width:100%;min-width:0;margin-top:5px;padding:8px 10px;color:var(--ink);font-size:14px}
+#groups article,#budget article+article{margin-top:14px}
+#previewClean{margin-top:10px;color:var(--accent)}
+@media(max-width:1000px){
+  .group-item{display:grid;grid-template-columns:1fr 1fr auto}
+  .group-item label:last-of-type{grid-column:1/-1}
+  .group-item button{grid-column:3;grid-row:1}
+}
 .preview-grid{grid-template-columns:minmax(260px,2fr) minmax(0,3fr);align-items:start;margin-top:0}
 .block{display:block;font-size:13px;font-weight:600;margin:14px 0 6px}
 #testMode{width:100%}

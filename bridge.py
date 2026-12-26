@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
 from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.provider import LLMResponse
 
-from .clean import visible, decode_args
+from .clean import visible, decode_args, collect_extras
 from .metrics import metrics, record
 from .inspection import Inspector, clean
 from .preset import Preset
@@ -244,6 +244,7 @@ class Bridge:
         if reply.role == "err":
             return
         raw = reply.completion_text or ""
+        extras = {}
         summary = chapter = tool_summary = ""
         names = reply.tools_call_name
         output = None
@@ -284,7 +285,8 @@ class Bridge:
                         ),
                         "",
                     )
-                    text, short = visible(value)
+                    collect_extras(extras, answer)
+                    text, short = visible(value, extras=extras)
                     if text and text not in bodies:
                         bodies.append(text)
                     if isinstance(answer.get("summary"), str):
@@ -304,7 +306,7 @@ class Bridge:
                 raw = ""
             keep_calls(reply, keep)
         tool_notes = []
-        body, short = visible(raw, tool_notes=tool_notes)
+        body, short = visible(raw, tool_notes=tool_notes, extras=extras)
         if not reply.tools_call_name:
             if turn.tool_names and not tool_summary and transport == "纯文本":
                 tool_summary = clean("\n".join(dict.fromkeys(filter(None, tool_notes))))
@@ -320,6 +322,7 @@ class Bridge:
                 summary or short,
                 chapter,
                 tool_summary=tool_summary,
+                extras=clean(extras) if extras else {},
             )
         else:
             transport = "工具调用"

@@ -124,8 +124,12 @@ class ToolSummaryTests(unittest.TestCase):
             [dict(type="text", text="再查一次"), dict(type="text", text=marker)]
         )
         t = make(history_budget=1, summaries="关闭")
+        t.qq = {"mentions": ["78"]}
         msgs = [user("搜一下"), *tools(), steer, *tools()]
         out = self.p.project(t, msgs, True)
+        self.assertIn("mentions", json.loads(out[4]["content"]))
+        self.assertNotIn("mentions", json.loads(out[-4]["content"]))
+        self.assertNotIn("sender", json.loads(out[-4]["content"]))
         self.assertEqual(t.tool_names, ["search", "recall"] * 2)
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
@@ -139,6 +143,7 @@ class ToolSummaryTests(unittest.TestCase):
             make(), [*msgs, assistant("见面吧"), user("下一题")], True
         )
         self.assertNotIn("原始返回", dumps(later))
+        self.assertIn("mentions", json.loads(later[4]["content"])["prior_inputs"][0])
         self.assertNotIn("tool_history", dumps(later))
 
     def test_media_plain_reply(self):

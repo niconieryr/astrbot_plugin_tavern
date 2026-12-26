@@ -415,7 +415,54 @@ function parseLine(line,topic){
   if(!m)return null;
   return [m[1],m[2],m[3]==="关闭"?"关闭":/^(a|友)/i.test(m[3])?"A":"B"];
 }
+const groupFields={
+  group_backgrounds:["群号","背景"],
+  member_profiles:["群号","QQ 号","群内公开资料"],
+  group_states:["群号","状态名","关键词","当前状态"]
+};
+function groupRows(key,focus){
+  const labels=groupFields[key], lines=draft[key].split(/\r?\n/), list=$("#"+key+"-list");
+  list.replaceChildren();
+  lines.forEach((line,i)=>{
+    if(!line.trim()||line.trim().startsWith("#"))return;
+    const parts=line.split("|"), last=labels.length-1;
+    const row=el("div","","group-item");
+    const fields=labels.map((label,j)=>{
+      const value=j===last?parts.slice(j).join("|"):(parts[j]||"");
+      const wrap=el("label",label), input=field(label,value);
+      const number=label.endsWith("号");
+      if(number){input.inputMode="numeric";input.maxLength=20;}
+      input.oninput=()=>{
+        if(number)input.value=input.value.replace(/\D/g,"");
+        else if(j!==last)input.value=input.value.replaceAll("|","｜");
+        lines[i]=fields.map(f=>f.value).join("|");
+        $("#"+key).value=draft[key]=lines.join("\n");
+        changed();
+      };
+      wrap.append(input);row.append(wrap);
+      return input;
+    });
+    row.append(removeButton("删除这条资料",()=>{
+      lines.splice(i,1);
+      $("#"+key).value=draft[key]=lines.join("\n");
+      groupRows(key);changed();
+    }));
+    list.append(row);
+  });
+  if(focus)list.lastElementChild?.querySelector("input")?.focus();
+}
+all("[data-add]").forEach(button=>button.onclick=()=>{
+  const key=button.dataset.add;
+  appendRow(key,key==="group_states"?"||*|":"|".repeat(groupFields[key].length-1));
+});
+$("#previewGroup").onclick=()=>{
+  const first=all(".group-item label:first-child input").find(el=>/^[1-9]\d*$/.test(el.value));
+  if(first&&!$("#testGroup").value)$("#testGroup").value=first.value;
+  tab("preview");simulate();
+};
+$("#previewClean").onclick=()=>{tab("preview");simulate();};
 function rows(key,focus=false){
+  if(groupFields[key])return groupRows(key,focus);
   const topic=key==="entries", container=$("#"+key+"-list");
   const lines=draft[key].split(/\r?\n/);
   container.replaceChildren();
@@ -488,7 +535,7 @@ all("[data-key]").forEach(node=>{
     if(k==="mode")updateMode();
     if(["structured","summaries","archive","chapters"].includes(k))showB();
     if(k==="archive")archiveHelp();
-    if(["entries","routes"].includes(k))rows(k);
+    if(["entries","routes"].includes(k)||groupFields[k])rows(k);
     changed();
   };
 });
@@ -529,12 +576,15 @@ async function simulate(){
   const out=$("#results");
   out.replaceChildren(el("p","正在组装…"));
   try{
-    const r=await bridge.apiPost("preview",{mode,values:draft,messages,output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked,demo:$("#demoHistory").checked});
+    const r=await bridge.apiPost("preview",{mode,values:draft,messages,group_id:$("#testGroup").value.trim(),sender_id:$("#testSender").value.trim(),output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked,demo:$("#demoHistory").checked});
     if(id!==previewId)return;
     out.replaceChildren(el("h3",mode+" · 组装结果"));
     const chips=el("div","","chips");
     for(const s of ["原文 "+r.stats.recent+" 轮","归档 "+r.stats.archived+" 轮","注入 "+r.stats.active+" 条",r.structured?"结构化回复":"普通回复"])chips.append(el("span",s));
     out.append(chips,el("p",r.active.length?"命中条目 · "+r.active.join("、"):"本轮未命中话题条目。"));
+    if($("#testGroup").value)out.append(el("p","群背景 "+(r.stats.group_background?"已注入":"未填写")+" · 群友 "+r.stats.member_profiles+" 人 · 生效状态 "+r.stats.group_states+" 条"));
+    detail("QQ 显示",r.text||"（空）",true);
+    detail("模型历史回放 · "+r.stats.history_clean,JSON.stringify(r.replay,null,2),true);
     if(r.stats.b_skipped){
       const omitted=server.modules.filter(m=>r.stats.b_skipped[m.id]);
       out.append(el("p","猫神引导 · 实际组装 "+(server.modules.length-omitted.length)+" / "+server.modules.length+" 段"));
@@ -542,7 +592,6 @@ async function simulate(){
     }
     out.append(budgetReport(r.stats),chart(r.sizes));
     out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
-    detail("清洗后的正文",r.text||"（空）",true);
     if(r.context_schema)detail("上下文工具 · context",JSON.stringify(r.context_schema,null,2));
     if(r.schema)detail("回复工具 · "+r.choice,JSON.stringify(r.schema,null,2));
     if(r.summary)detail("提取的小总结",r.summary);
@@ -743,6 +792,7 @@ const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body){
   const rows=[];
   const labels={guide_rules:"B · 规则对白",current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
+  Object.assign(labels,{group_background:"群聊背景",member_profiles:"群友资料",d0_injections:"群状态变化",deactivated_d0:"失效群状态",live_group_state:"当前群状态",mentions:"提及账号",quoted_mentions:"引用中的提及",quoted_sender_ids:"引用作者账号",image_sources:"图片归属"});
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
     const text=p?.text??p;
@@ -828,6 +878,8 @@ function segments(body){
       field("",args?.game_content??args,"安安的回复");
       card.preview=asText(args?.game_content??args);
       if(args?.summary)field("小总结",args.summary);
+      if(args?.options)field("选项 · 未发送",args.options);
+      if(args?.comment)field("评论 · 未发送",args.comment);
       if(args?.tool_summary)field("历史工具摘要",args.tool_summary);
       if(args?.chapter)field("阶段总结",args.chapter);
     }
@@ -1127,7 +1179,8 @@ function showTrace(turn){
       row.append(el("span",label),el("strong",value));right.append(row);
     }
   }
-  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"账本回复回放",frozen:"复用历史快照",active:"话题命中",memory_items:"自动记忆条目",recalled:"本轮主动查回",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
+  if(r.stats.history_clean)right.append(el("p","历史清洗 · "+r.stats.history_clean+"　群友资料 "+r.stats.member_profiles+" 条　动态状态 "+r.stats.group_states+" 条"));
+  for(const [k,title] of Object.entries({recent:"保留原文",archived:"归档轮次",chapters:"阶段总结",matched:"历史快照匹配",replayed:"账本回复回放",frozen:"复用历史快照",active:"话题及状态命中",memory_items:"自动记忆条目",recalled:"本轮主动查回",duplicates:"重复注入移除",aligned:"历史插入识别",cleaned:"历史正文清洗"})){
     const row=el("div","","row");
     row.append(el("span",title),el("strong",String(r.stats[k]??0)));right.append(row);
   }
@@ -1153,6 +1206,7 @@ function render(snapshot,initial){
   });
   $("#toolOptions").hidden=!draft.structured;
   updateMode();archiveHelp();budgetSettings();rows("entries");rows("routes");
+  for(const key of Object.keys(groupFields))groupRows(key);
   editGuide(initial&&draft.mode.startsWith("B")?"B":initial?"A":guide);
   $("#ready").hidden=false;
 }

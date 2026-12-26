@@ -14,6 +14,7 @@ from .context_policy import examples_from
 from .panel import Panel
 from .ledger import Ledger
 from .guides import overrides
+from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
@@ -133,6 +134,12 @@ class Tavern(Star):
         key = session(event)
         cid = getattr(req.conversation, "cid", None)
         config = dict(self.config)
+        for key_name, (title, _) in GROUP_FIELDS.items():
+            try:
+                list(group_rows(key_name, config.get(key_name, "")))
+            except ValueError as exc:
+                logger.warning("本轮暂停%s注入，%s", title, exc)
+                config[key_name] = ""
         try:
             entries(config.get("entries", ""))
         except ValueError:
@@ -158,6 +165,8 @@ class Tavern(Star):
             provider,
             request=req,
             bot_id=str(event.get_self_id() or ""),
+            group_id=str(event.get_group_id() or ""),
+            qq=provenance(event.get_messages(), sender["id"]),
             examples=examples_from(req.contexts),
         )
         original = getattr(req.conversation, "history", None)

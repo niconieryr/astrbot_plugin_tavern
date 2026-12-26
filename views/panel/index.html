@@ -25,6 +25,7 @@
       <div class="caption">编排</div>
       <button data-tab="guides" data-icon="book" aria-current="page">引导方案</button>
       <button data-tab="topics" data-icon="layers">话题注入</button>
+      <button data-tab="groups" data-icon="book">群聊资料</button>
       <button data-tab="sessions" data-icon="chat">会话设置</button>
       <button data-tab="engine" data-icon="tune">上下文与回复</button>
       <button data-tab="budget" data-icon="layers">清洗与预算</button>
@@ -116,6 +117,28 @@
     <article class="padded"><h3>末尾提醒</h3><p>读完历史后，附在当前消息末尾。</p><textarea data-key="extra" aria-label="末尾提醒" placeholder="例如，分清群友和被引用的人。"></textarea></article>
   </div>
 </section>
+<section id="groups" hidden>
+  <div class="row heading"><h2>群聊资料</h2><button id="previewGroup" data-icon="play">组装预览</button></div>
+  <p>仅在群号匹配时注入，私聊不使用。资料在该群的对话中共享，请只填写群内可以公开的信息。</p>
+  <article class="padded">
+    <div class="row"><h3>群聊背景</h3><button data-add="group_backgrounds" data-icon="plus">添加背景</button></div>
+    <p>每群一条，随初始设定一起发送。</p>
+    <div id="group_backgrounds-list"></div>
+    <details class="raw"><summary>批量编辑</summary><textarea data-key="group_backgrounds" id="group_backgrounds" aria-label="群聊背景原文" placeholder="10001|校乐队的排练群。"></textarea></details>
+  </article>
+  <article class="padded">
+    <div class="row"><h3>群友资料</h3><button data-add="member_profiles" data-icon="plus">添加群友</button></div>
+    <p>按 QQ 号区分同名群友。本群填写的所有资料都会进入初始设定。</p>
+    <div id="member_profiles-list"></div>
+    <details class="raw"><summary>批量编辑</summary><textarea data-key="member_profiles" id="member_profiles" aria-label="群友资料原文" placeholder="10001|123|小雨，负责吉他。"></textarea></details>
+  </article>
+  <article class="padded">
+    <div class="row"><h3>动态状态</h3><button data-add="group_states" data-icon="plus">添加状态</button></div>
+    <p>沿用「话题注入」的回看轮数。关键词用逗号分隔，填 * 持续生效。命中、修改和失效时记录变化，旧轮保留当时的状态。</p>
+    <div id="group_states-list"></div>
+    <details class="raw"><summary>批量编辑</summary><textarea data-key="group_states" id="group_states" aria-label="动态状态原文" placeholder="10001|排练室|排练,吉他|本周改到二楼。"></textarea></details>
+  </article>
+</section>
 <section id="sessions" hidden>
   <div class="row heading"><h2>群聊与私聊</h2><button id="addRoute" data-icon="plus">指定会话</button></div>
   <article class="padded">
@@ -155,12 +178,18 @@
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
       <div class="row divided"><label for="replay">复用历史输入快照</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>
-      <p>保留消息首次入账时的时间和群名。已完成的回复统一回放正文及工具摘要，保留当轮真实调用的签名。</p>
+      <p>保留消息首次入账时的时间和群名。模型回放内容可在「清洗与预算」调整。</p>
     </div>
   </article></div>
 </section>
 <section id="budget" hidden>
-  <div class="row heading"><h2>分段预算</h2><button id="testBudget" class="primary" data-icon="play">试算草稿</button></div>
+  <div class="row heading"><h2>清洗与预算</h2><button id="testBudget" class="primary" data-icon="play">试算草稿</button></div>
+  <article class="padded">
+    <div class="row"><label for="historyClean"><strong>模型历史清洗</strong></label><select data-key="history_clean" id="historyClean"><option>轻度</option><option>标准</option><option>深度</option></select></div>
+    <p>QQ 只显示正文。各档保留近期发言人、引用、@、图片归属和预算内的工具摘要，均移除内部推理。只回放模型实际给出的附注。</p>
+    <div class="policy-list"><p><b>轻度</b>保留小总结、选项和评论</p><p><b>标准</b>附注只保留评论</p><p><b>深度</b>移除全部附注</p></div>
+    <button id="previewClean" class="link" data-icon="play">对比 QQ 显示与历史回放</button>
+  </article>
   <article class="padded">
     <div class="row budget-actions"><h3>每次请求的文本额度</h3><button id="resetBudget" class="link" data-icon="undo">恢复默认额度</button></div>
     <p>按 UTF-8 每 3 字节约 1 token 估算，填 0 不限该段。当前消息、本轮工具返回、人设、规则和阶段归档单独保留。</p>
@@ -188,11 +217,14 @@
       <h3>模拟群聊</h3><p>用当前草稿组装，不读取聊天记录，不调用模型。</p>
       <div class="row"><label for="demoHistory">加入示例、引用和历史工具测试数据</label><input id="demoHistory" type="checkbox" role="switch"></div>
       <label class="block" for="testMode">使用方案</label><select id="testMode"><option value="A">A 友人引导</option><option value="B">B 猫神引导</option></select>
+      <div class="columns demo-ids"><label>模拟群号<input inputmode="numeric" maxlength="20" id="testGroup" placeholder="留空跳过群资料"></label><label>小雨的 QQ 号<input inputmode="numeric" maxlength="20" id="testSender" placeholder="123"></label></div>
       <div id="turns"></div><button class="link" id="addTurn" data-icon="plus">添加一轮历史</button>
       <label class="block" for="latest">小雨的最新消息</label><textarea id="latest" maxlength="2000">我刚刷完一个两小时的视频，怎么都凌晨一点了……</textarea>
       <details class="raw"><summary>模拟 LivingMemory 注入</summary><textarea id="memory" maxlength="4000" aria-label="模拟记忆" placeholder="例如，小雨说过明早有课。"></textarea><div class="row"><label for="repeat">重复注入一次，测试去重</label><input type="checkbox" id="repeat" role="switch"></div></details>
       <label class="block" for="sample">模拟模型输出</label><textarea id="sample" maxlength="4000">&lt;game&gt;你还真是卡着十一点点开视频的啊。&lt;/game&gt;
-&lt;summary&gt;小雨熬夜看视频。&lt;/summary&gt;</textarea>
+&lt;summary&gt;小雨熬夜看视频。&lt;/summary&gt;
+&lt;options&gt;继续聊 / 道晚安&lt;/options&gt;
+&lt;comment&gt;深夜闲聊&lt;/comment&gt;</textarea>
     </article>
     <article class="padded" id="results"><h3>组装结果</h3><p>点击「运行预览」查看生效的条目、请求和清洗结果。</p></article>
   </div>

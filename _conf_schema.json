@@ -46,6 +46,24 @@
     "default": "",
     "hint": "可补充两种方案共用的世界设定，继续使用 AstrBot 当前人设。"
   },
+  "group_backgrounds": {
+    "type": "text",
+    "description": "群聊背景",
+    "default": "",
+    "hint": "每行填写 群号|背景。仅用于指定群的初始设定。"
+  },
+  "member_profiles": {
+    "type": "text",
+    "description": "群友资料",
+    "default": "",
+    "hint": "每行填写 群号|QQ号|公开资料。指定群内共享，按账号辨认群友。"
+  },
+  "group_states": {
+    "type": "text",
+    "description": "群聊动态状态",
+    "default": "",
+    "hint": "每行填写 群号|状态名|关键词|当前状态。关键词用逗号分隔，* 表示持续生效。"
+  },
   "entries": {
     "type": "text",
     "description": "按话题注入的背景、规则和临时提醒",
@@ -56,6 +74,13 @@
     "type": "int",
     "description": "关键词回看轮数（含当前轮，1 至 12）",
     "default": 2
+  },
+  "history_clean": {
+    "type": "string",
+    "description": "模型历史清洗",
+    "options": ["轻度", "标准", "深度"],
+    "default": "标准",
+    "hint": "轻度保留小总结、选项、评论，标准仅保留评论，深度全部去掉。各档均保留正文和预算内的工具摘要，不改变 QQ 显示。"
   },
   "history_budget": {
     "type": "int",
@@ -127,7 +152,7 @@
     "type": "bool",
     "description": "复用历史输入快照",
     "default": true,
-    "hint": "校验历史后复用首次记录的时间与群名。历史回复始终统一回放正文与工具摘要。"
+    "hint": "校验历史后复用首次记录的时间与群名。正文和预算内工具摘要始终保留，附注按历史清洗档位回放。"
   },
   "ledger": {
     "type": "bool",
