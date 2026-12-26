@@ -34,6 +34,15 @@ def turn():
     )
 
 
+def final(text):
+    return LLMResponse(
+        "tool",
+        tools_call_name=[NAME],
+        tools_call_ids=["final"],
+        tools_call_args=[{"game_content": text}],
+    )
+
+
 def reply(names):
     return LLMResponse(
         "tool",
@@ -123,7 +132,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 t = turn()
                 b.complete(
                     t,
-                    LLMResponse("assistant", completion_text=f"回复{i}"),
+                    final(f"回复{i}"),
                     self.prepare(b, t),
                 )
                 t.steps[-1]["storage"] = "已写入"
@@ -150,7 +159,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(changed["turns"]), 1)
                 b.complete(
                     t,
-                    LLMResponse("assistant", completion_text="完成"),
+                    final("完成"),
                     self.prepare(b, t),
                 )
                 self.assertEqual(
@@ -237,7 +246,7 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             t.scope = scope
             req = self.prepare(b, t)
             if not running:
-                b.complete(t, LLMResponse("assistant", completion_text=scope), req)
+                b.complete(t, final(scope), req)
                 b.finish(t)
             return t
 

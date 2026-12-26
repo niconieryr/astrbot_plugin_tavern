@@ -350,6 +350,8 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 #detailView .info{color:var(--accent);font-weight:600;overflow-wrap:anywhere}
 .question{padding:12px 15px;background:var(--paper);border-radius:12px;overflow-wrap:anywhere}
 .question strong{color:var(--accent);font-size:13px}
+.question .question{margin:10px 0 0;padding:10px 0 0;border-top:1px solid var(--line);border-radius:0}
+.guard-note{font-size:12px;line-height:1.5;color:var(--accent);padding:3px 6px;overflow-wrap:anywhere}
 .question .quoted-message{margin:7px 0;background:var(--tint)}
 .question .user-copy{padding-top:4px;font-size:15px;max-height:24vh;overflow:auto}
 .flow-step{margin:0 0 0 14px;padding:0 0 20px 24px;position:relative;border-left:2px solid var(--line)}

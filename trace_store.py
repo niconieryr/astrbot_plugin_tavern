@@ -7,7 +7,7 @@ import threading
 import zlib
 from pathlib import Path
 
-from .input_view import describe, input_steps
+from .input_view import describe, input_steps, new_inputs
 from .message_time import timing_fields, user_time
 from .qq_context import valid_id
 
@@ -223,6 +223,9 @@ class TraceStore:
             for step in steps:
                 if not step.get("speech"):
                     continue
+                if step["speech"] == "native":
+                    row["legacy_speech"] = True
+                    continue
                 snap = (
                     latest
                     if step["detail_id"] == row["latest"]
@@ -248,19 +251,26 @@ class TraceStore:
                     value = output.get(key)
                     if isinstance(value, str) and value.strip():
                         row[key] = value.strip()
+            seen = 0
+            row["blocked_chars"] = sum(s.get("blocked_chars", 0) for s in steps)
             for index, step in enumerate(input_steps(steps)):
                 data = (
                     latest
                     if step["detail_id"] == row["latest"]
                     else self.get(step["detail_id"])
                 )
-                view = data.get("followup") or describe(data["request"])
-                if index == 0:
-                    row.update(view)
-                elif view.get("steer"):
-                    row["followups"].append(
-                        dict(view, at=step["at"], step=step["step"])
-                    )
+                for k, view in enumerate(new_inputs(data, seen)):
+                    if index == 0 and not k:
+                        row.update(view)
+                    elif view.get("steer"):
+                        row["followups"].append(
+                            dict(
+                                view,
+                                at=user_time(view) or step["at"],
+                                step=step["step"],
+                            )
+                        )
+                seen = max(seen, len(data.get("inputs", [])), 1)
         return dict(
             room=room,
             turns=result,

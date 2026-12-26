@@ -11,6 +11,7 @@ FIELDS = {
     "time": "时间",
     "group": "群信息",
     "prior_inputs": "连续发言",
+    "messages": "逐条发言",
     "quoted_messages": "引用",
     "game_content": "历史回复",
     "tool_summary": "工具摘要",

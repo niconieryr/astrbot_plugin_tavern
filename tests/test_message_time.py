@@ -139,7 +139,16 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
         current = json.loads(req["contexts"][-1]["content"])
         self.assertNotIn("time", current)
         self.assertIn("current_time", current)
-        b.complete(t, LLMResponse("assistant", completion_text="好"), req)
+        b.complete(
+            t,
+            LLMResponse(
+                "tool",
+                tools_call_name=["soliumbra_reply"],
+                tools_call_ids=["a"],
+                tools_call_args=[{"game_content": "好"}],
+            ),
+            req,
+        )
         b.finish(t)
         row = b.inspector.store.feed()["turns"][0]
         self.assertNotIn("sent_at", row)
@@ -171,7 +180,12 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(active["at"], SENT)
                     self.assertEqual(active["processing_at"], START)
                 reply = (
-                    LLMResponse("assistant", completion_text="好了")
+                    LLMResponse(
+                        "tool",
+                        tools_call_name=["soliumbra_reply"],
+                        tools_call_ids=["a"],
+                        tools_call_args=[{"game_content": "好了"}],
+                    )
                     if n
                     else LLMResponse(
                         "tool",

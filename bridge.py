@@ -10,14 +10,19 @@ from weakref import WeakValueDictionary
 from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.provider import LLMResponse
 
-from .clean import visible, decode_args, collect_extras
+from .clean import visible, collect_extras
 from .metrics import metrics, record
+from .followups import restore_flags
 from .inspection import Inspector, clean
 from .preset import Preset
-from .speech import SAY, SayTool, install
+from .speech import SAY, SayTool, install, arguments
 
 NAME = "soliumbra_reply"
 SEARCH_LIMIT = 5
+REPAIR = (
+    "上次未提交有效正文。不要重复已执行的操作。现在只调用 soliumbra_reply，"
+    "在 game_content 中写给对方的公开回复。禁止附带普通文本或分析。"
+)
 
 CONTEXT = FunctionTool(
     name="context",
@@ -171,6 +176,8 @@ class Bridge:
         return True
 
     def finish(self, turn):
+        if turn.detach:
+            turn.detach()
         self.active.pop(id(turn), None)
         if turn.steps:
             try:
@@ -203,6 +210,7 @@ class Bridge:
             turn.artroom.targets = {}
         try:
             messages = [dump_message(m) for m in kwargs["contexts"]]
+            restore_flags(messages, turn)
             turn.model = (
                 str(kwargs.get("model") or provider.provider_config.get("model", ""))
                 + ":"
@@ -220,7 +228,9 @@ class Bridge:
                 context_tools=not tools or not tools.get_tool("context"),
             )
             if projected is None:
-                return None, kwargs
+                raise ValueError("missing chat input")
+            if turn.strict and not turn.structured:
+                raise ValueError("reply tool unavailable")
             request = {**kwargs, "contexts": projected}
             if tools and any(web_search(t.name) for t in tools.tools):
                 # Advisory only. Never remove declarations or edit real calls.
@@ -251,13 +261,30 @@ class Bridge:
         except Exception as exc:
             if turn.artroom:
                 turn.artroom.targets = {}
+            if turn.config.get("structured", True):
+                logger.warning(
+                    "酒馆组装异常，暂停本次模型输出 (%s)", type(exc).__name__
+                )
+                return turn, None
             logger.warning("安安酒馆组装失败，本次沿用原请求 (%s)", type(exc).__name__)
             return None, kwargs
 
-    def complete(self, turn, reply, request=None):
+    def complete(self, turn, reply, request=None, *, can_retry=False):
         if reply.role == "err":
+            if turn.strict:
+                reply.reasoning_content = ""
+                reply.result_chain = None
+                reply.completion_text = ""
             return
         raw = reply.completion_text or ""
+        # Clear the provider's message chain too. AstrBot gives it priority
+        # over completion_text when emitting and persisting an assistant turn.
+        guarded = turn.strict or bool(reply.tools_call_name)
+        blocked = len(raw) if guarded and raw.strip() else 0
+        if guarded:
+            reply.result_chain = None
+            reply.completion_text = raw = ""
+        reply.reasoning_content = ""
         extras = {}
         summary = chapter = tool_summary = ""
         artwork = turn.artroom.delivered if turn.artroom else {}
@@ -291,7 +318,7 @@ class Bridge:
                 keep = []
                 speaking = False
             answers = [
-                decode_args(args)
+                arguments(args)
                 for n, args in zip(names, reply.tools_call_args)
                 if n == NAME
             ]
@@ -299,14 +326,9 @@ class Bridge:
                 reply.role = "assistant"
                 bodies = []
                 for answer in answers:
-                    value = next(
-                        (
-                            answer[k]
-                            for k in ("game_content", "game", "story_body")
-                            if isinstance(answer.get(k), str)
-                        ),
-                        "",
-                    )
+                    value = answer.get("game_content")
+                    if not isinstance(value, str):
+                        continue
                     collect_extras(extras, answer)
                     text, short = visible(value, extras=extras)
                     if text and text not in bodies:
@@ -322,7 +344,7 @@ class Bridge:
                             )
                     if turn.chapter_key and isinstance(answer.get("chapter"), str):
                         chapter = visible(answer["chapter"])[0]
-                raw = "\n".join(bodies) or raw
+                raw = "\n".join(bodies)
                 transport = "结构化回复"
             else:
                 raw = ""
@@ -331,7 +353,13 @@ class Bridge:
             raw = turn.say.select(reply)
         tool_notes = []
         body, short = visible(raw, tool_notes=tool_notes, extras=extras)
-        if not reply.tools_call_name:
+        invalid = turn.strict and not reply.tools_call_name and not body
+        if invalid:
+            transport = "格式重试" if can_retry else "已拦截"
+            reply.role = "assistant"
+            summary = short = chapter = ""
+            extras.clear()
+        elif not reply.tools_call_name:
             if has_results and not tool_summary and transport == "纯文本":
                 tool_summary = clean("\n".join(dict.fromkeys(filter(None, tool_notes))))
             if artwork and not tool_summary.strip():
@@ -354,8 +382,12 @@ class Bridge:
         else:
             transport = "工具调用"
         record(turn, reply, transport, [n for n in names if n != SAY or not turn.say])
-        if transport == "工具调用" and body:
-            turn.steps[-1]["speech"] = SAY if speaking else "native"
+        if transport == "工具调用" and body and speaking:
+            turn.steps[-1]["speech"] = SAY
+        if blocked or invalid:
+            turn.steps[-1]["blocked_chars"] = blocked
+            if output is not None:
+                output["blocked_chars"] = blocked
         turn.steps[-1]["search_reminder"] = turn.stats.get("search_reminder", False)
         if not reply.tools_call_name:
             step = turn.steps[-1]
@@ -383,7 +415,15 @@ class Bridge:
         self.traces.appendleft(turn.steps[-1])
         if body != reply.completion_text:
             reply.completion_text = body
-        reply.reasoning_content = ""
+        return invalid and can_retry
+
+    def repair(self, turn, request):
+        # One corrective model request, never resend a tool batch or an
+        # untrusted answer. Preserve the function declarations and signatures.
+        contexts = list(request["contexts"])
+        contexts[0] = {**contexts[0], "content": contexts[0]["content"] + "\n" + REPAIR}
+        self.inspector.begin(turn)
+        return {**request, "contexts": contexts, "tool_choice": "required"}
 
     def retry_text(self, turn, exc):
         if (
@@ -428,6 +468,8 @@ class Bridge:
             turn, request = (
                 self.prepare(provider, kwargs) if not args else (None, kwargs)
             )
+            if request is None:
+                return LLMResponse("assistant", completion_text="")
             try:
                 with self.inspector.tracking(turn):
                     answer = await ask(*args, **request)
@@ -436,9 +478,15 @@ class Bridge:
                 if not self.retry_text(turn, exc):
                     raise
                 turn, request = self.prepare(provider, kwargs)
+                if request is None:
+                    return LLMResponse("assistant", completion_text="")
                 with self.inspector.tracking(turn):
                     answer = await ask(*args, **request)
-            if turn:
+            if turn and self.complete(turn, answer, request, can_retry=True):
+                request = self.repair(turn, request)
+                with self.inspector.tracking(turn):
+                    answer = await ask(*args, **request)
+                check_context(turn, answer)
                 self.complete(turn, answer, request)
             return answer
 
@@ -447,10 +495,17 @@ class Bridge:
             turn, request = (
                 self.prepare(provider, kwargs) if not args else (None, kwargs)
             )
+            if request is None:
+                yield LLMResponse("assistant", completion_text="")
+                return
 
-            async def responses():
-                nonlocal request
-                produced = False
+            if not turn:
+                async with aclosing(stream(*args, **request)) as src:
+                    async for item in src:
+                        yield item
+                return
+            retry = True
+            while True:
                 try:
                     async with aclosing(stream(*args, **request)) as src:
                         while True:
@@ -459,41 +514,30 @@ class Bridge:
                             if item is None:
                                 return
                             if not item.is_chunk:
-                                if not produced:
-                                    check_context(turn, item)
-                                produced = True
-                            yield item
+                                check_context(turn, item)
+                                break
                 except Exception as exc:
-                    if produced or not self.retry_text(turn, exc):
+                    if not retry or not self.retry_text(turn, exc):
                         raise
                     _, request = self.prepare(provider, kwargs)
-                    async with aclosing(stream(*args, **request)) as src:
-                        while True:
-                            with self.inspector.tracking(turn):
-                                item = await anext(src, None)
-                            if item is None:
-                                return
-                            yield item
-
-            async with aclosing(responses()) as source:
-                async for item in source:
-                    if turn:
-                        # Gemini sends the complete text in the final item. Do not
-                        # leak a partial hidden tag, even when split across chunks.
-                        if item.is_chunk:
-                            continue
-                        self.complete(turn, item, request)
-                        if (
-                            item.completion_text
-                            and not item.tools_call_name
-                            and item.role != "err"
-                        ):
-                            yield LLMResponse(
-                                "assistant",
-                                completion_text=item.completion_text,
-                                is_chunk=True,
-                            )
-                    yield item
+                    if request is None:
+                        yield LLMResponse("assistant", completion_text="")
+                        return
+                    continue
+                if self.complete(turn, item, request, can_retry=retry):
+                    retry = False
+                    request = self.repair(turn, request)
+                    continue
+                if (
+                    item.completion_text
+                    and not item.tools_call_name
+                    and item.role != "err"
+                ):
+                    yield LLMResponse(
+                        "assistant", completion_text=item.completion_text, is_chunk=True
+                    )
+                yield item
+                return
 
         pairs = []
         for key, fn in (("text_chat", chat), ("text_chat_stream", streaming)):
@@ -503,6 +547,9 @@ class Bridge:
         return True
 
     def close(self):
+        for turn in list(self.active.values()):
+            if turn.detach:
+                turn.detach()
         self.inspector.close()
         self.traces.clear()
         self.active.clear()

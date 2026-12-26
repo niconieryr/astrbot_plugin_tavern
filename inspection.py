@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
 from .trace_store import TraceStore, encode, room_id
-from .input_view import continuations, describe, input_steps
+from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
 
 _CURRENT = ContextVar("tavern_request", default=None)
@@ -223,7 +223,10 @@ class Inspector:
                 "output": clean(output),
             }
             extra = list(continuations(request.get("contexts", [])))
-            if extra:
+            if len(turn.inputs) > 1:
+                data["inputs"] = clean(live_inputs(turn))
+                step["followup_count"] = len(data["inputs"]) - 1
+            elif extra:
                 step["followup_count"] = len(extra)
                 data["followup"] = clean(extra[-1])
             step["scope_ref"] = turn.scope
@@ -272,6 +275,7 @@ class Inspector:
             return None
         timeline = []
         starts = {s["step"] for s in input_steps(steps)}
+        seen = 0
         selected = None
         previous, at, seq, ref = self.store.previous_start(key)
         for step in steps:
@@ -297,11 +301,12 @@ class Inspector:
             if step["step"] in starts:
                 if step["step"] == 1:
                     info.update(timing_fields(step))
-                info.update(
-                    data.get("followup")
-                    or describe(data["request"])
-                    or {"question": "", "sender": ""}
-                )
+                questions = new_inputs(data, seen)
+                if questions:
+                    info.update(questions[0])
+                    if len(questions) > 1:
+                        info["more_inputs"] = questions[1:]
+                seen = max(seen, len(data.get("inputs", [])), 1)
             timeline.append(info)
             if step["detail_id"] == key:
                 selected = data

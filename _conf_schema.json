@@ -123,7 +123,7 @@
     "type": "bool",
     "description": "允许 Gemini 通过 soliumbra_reply 提交正文和小总结",
     "default": true,
-    "hint": "只在本次请求提供。媒体解析沿用原生回复，普通文字也可直接返回。"
+    "hint": "只发送 soliumbra_say.text 和 soliumbra_reply.game_content。无有效正文时纠正一次，仍无正文则停止发送。关闭后允许纯文本最终回复。"
   },
   "intermediate_reply": {
     "type": "bool",

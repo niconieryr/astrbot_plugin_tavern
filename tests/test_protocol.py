@@ -68,11 +68,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(dumps(result).count("结束语"), 1)
         self.assertEqual(result[-4]["name"], "soliumbra_reply")
         payload = json.loads(result[-4]["content"])
-        self.assertEqual(payload["user_input"], "甲\n\n🐾\n\n乙\n\n丙")
-        self.assertEqual(payload["prior_inputs"][0]["sender"]["name"], "阿星")
         self.assertEqual(
-            payload["prior_inputs"][0]["quoted_messages"][0]["text"], "你好"
+            [v["user_input"] for v in payload["messages"]], ["甲\n\n🐾", "乙", "丙"]
         )
+        self.assertEqual(payload["messages"][0]["sender"]["name"], "阿星")
+        self.assertEqual(payload["messages"][0]["quoted_messages"][0]["text"], "你好")
         view = describe({"contexts": result})
         self.assertEqual(
             (view["question"], view["sender"], view["quotes"]), ("丙", "小雨", [])
@@ -84,11 +84,13 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(json.loads(again[-4]["content"])["user_input"], "下回")
         first = p.project(turn(), [prior, user("乙"), answer("好的"), user("丙")], True)
         self.assertEqual(
-            json.loads(first[4]["content"])["user_input"], "甲\n\n🐾\n\n乙"
+            [r["user_input"] for r in json.loads(first[4]["content"])["messages"]],
+            ["甲\n\n🐾", "乙"],
         )
         only = p.project(turn(), [prior, user("乙")], True)
         self.assertEqual(
-            json.loads(only[-1]["content"])["user_input"], "甲\n\n🐾\n\n乙"
+            [r["user_input"] for r in json.loads(only[-1]["content"])["messages"]],
+            ["甲\n\n🐾", "乙"],
         )
         self.assertEqual(describe({"contexts": only})["question"], "乙")
 

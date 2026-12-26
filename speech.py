@@ -1,8 +1,26 @@
 """A request-local speech channel carried by AstrBot's normal message stream."""
 
+import json
+
 from astrbot.api import FunctionTool, ToolSet
 
-from .clean import decode_args, visible
+from .clean import visible
+
+
+def arguments(value):
+    """Only accept an actual call's complete top-level argument object."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def spoken_text(value):
+    raw = arguments(value).get("text")
+    return visible(raw)[0].strip() if isinstance(raw, str) else ""
+
 
 SAY = "soliumbra_say"
 SAY_SCHEMA = {
@@ -38,8 +56,7 @@ class SayTool(FunctionTool):
         for i, name in enumerate(reply.tools_call_name):
             if name != SAY:
                 continue
-            raw = decode_args(reply.tools_call_args[i]).get("text")
-            text = visible(raw)[0].strip() if isinstance(raw, str) else ""
+            text = spoken_text(reply.tools_call_args[i])
             if body or text == self.last:
                 text = ""
             reply.tools_call_args[i] = {"text": text}
@@ -70,9 +87,6 @@ def install(turn):
 
 def drop_echo(msg):
     """The live Gemini call already contains the same public text as the host."""
-    calls = msg.get("tool_calls") or []
-    if not any(c.get("function", {}).get("name") == SAY for c in calls):
-        return
     content = msg.get("content")
     if isinstance(content, list):
         msg["content"] = [p for p in content if p.get("type") != "text"]

@@ -70,8 +70,76 @@ def envelope(part):
             part = json.loads(part)
         except (ValueError, RecursionError):
             return
-    if isinstance(part, dict) and isinstance(part.get("user_input"), str):
-        return part
+    if isinstance(part, dict):
+        if isinstance(part.get("user_input"), str):
+            return part
+        rows = part.get("messages")
+        if (
+            isinstance(rows, list)
+            and rows
+            and all(
+                isinstance(r, dict) and isinstance(r.get("user_input"), str)
+                for r in rows
+            )
+        ):
+            return rows[-1]
+
+
+def live_inputs(turn):
+    """Only absolute positions in this turn, independent of provider merging."""
+    views = []
+    for index, (value, timing) in enumerate(turn.inputs):
+        view = present(value, [])
+        sender = value.get("sender") or {}
+        view.update(
+            timing,
+            steer=bool(index),
+            sender_id=sender.get("id", ""),
+            media=len(value.get("image_sources", [])),
+        )
+        views.append(view)
+    return views
+
+
+def new_inputs(data, seen=0):
+    if "inputs" in data:
+        return data["inputs"][seen:]
+    if not seen:
+        previous = legacy_batch(data["request"])
+        if previous:
+            return previous
+    view = data.get("followup") or describe(data["request"])
+    return [view] if view else []
+
+
+def legacy_batch(body):
+    """Recover only explicit boundaries from a pre-1.20 merged first request."""
+    for msg in reversed(body.get("contents") or body.get("contexts") or []):
+        if msg.get("role") not in ("tool", "user"):
+            continue
+        for part in reversed(parts_of(msg)):
+            value = envelope(part)
+            if not value:
+                continue
+            if not value.get("prior_inputs") or not any(
+                str(n).startswith(STEER) for n in value.get("notices", [])
+            ):
+                return []
+            text = value["user_input"]
+            items = []
+            for meta in value["prior_inputs"]:
+                n = meta.get("chars") if isinstance(meta, dict) else None
+                if type(n) is not int or n < 0 or text[n : n + 2] != "\n\n":
+                    return []
+                head, text = text[:n], text[n + 2 :]
+                # Early versions could include temporary RAG in this slice.
+                head = head.partition("\n<RAG-Faiss-Memory>")[0]
+                entry = present({**meta, "user_input": head}, [])
+                entry["steer"] = bool(items)
+                entry["sender"] = entry["sender"] or "发言人未确认"
+                items.append(entry)
+            return [*items, present(value, [])]
+    return []
 
 
 def present(value, extras):

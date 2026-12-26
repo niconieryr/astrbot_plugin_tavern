@@ -116,6 +116,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_persistence(self):
         t = turn(self.p)
+        t.config["structured"] = False
         self.b.start(t)
         chunks = [
             m
@@ -181,6 +182,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_filtered_notes(self):
         t = turn(self.p)
+        t.config["structured"] = False
         t.config["summaries"] = "关闭"
         self.b.inspector.begin(t)
         response = LLMResponse(

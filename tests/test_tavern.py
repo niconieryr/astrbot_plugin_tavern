@@ -163,7 +163,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(r[-2:], [tool, result])
         self.assertEqual(r[1]["content"][1:-1], parts[1:])
         self.assertEqual(dumps(r).count("模拟记忆"), 1)
-        self.assertFalse(x.structured)
+        self.assertTrue(x.structured)
 
 
 class Fake:
@@ -282,7 +282,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream(self):
         b = Bridge()
         p = Fake()
-        t = turn("B", p)
+        t = turn("B", p, structured=False)
         b.start(t)
         chunks = [
             i

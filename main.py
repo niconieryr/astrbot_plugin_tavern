@@ -17,6 +17,7 @@ from .pictures import SESSION
 from .ledger import Ledger
 from .message_time import event_timing, message_clock
 from .guides import overrides
+from .followups import observe
 from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
@@ -205,6 +206,17 @@ class Tavern(Star):
                     "酒馆摘要读取失败，沿用可见历史 (%s)", type(exc).__name__
                 )
         event.set_extra(TURN, turn)
+
+    @filter.on_agent_begin()
+    async def begin(self, event: AstrMessageEvent, run_context):
+        turn = event.get_extra(TURN)
+        if turn:
+            observe(
+                turn,
+                event,
+                run_context,
+                self.context.get_config(event.unified_msg_origin),
+            )
 
     @filter.on_llm_tool_respond()
     async def tool_response(

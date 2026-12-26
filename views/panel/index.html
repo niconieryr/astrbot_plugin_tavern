@@ -169,7 +169,7 @@
   </article>
   <article class="padded"><h2 data-icon="chat">回复工具</h2>
     <div class="row"><label for="structured">结构化回复</label><input id="structured" type="checkbox" role="switch" data-key="structured"></div>
-    <p>关闭后用纯文本答复。原生媒体解析仍走媒体插件的回复流程。</p>
+    <p>开启后严格限定 QQ 发言渠道。只发送中途发言工具的 text 和最终回复工具的 game_content。缺少有效正文时重试一次。关闭后允许纯文本最终回复。</p>
     <div id="toolOptions">
       <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>

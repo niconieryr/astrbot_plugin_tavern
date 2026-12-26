@@ -10,7 +10,7 @@ from .guides import MODULES, SLOTS, overrides
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
 from .inspection import chat_identity, clean
-from .input_view import describe
+from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
 from .speech import SAY_SCHEMA, SayTool
@@ -310,7 +310,14 @@ class Panel:
                 "step": len(t.steps) + 1,
                 "question": clean(t.user) if t.user != "<attachment>" else "",
                 "sender": clean(t.sender.get("name", "")),
-                **describe((t.capture or {}).get("body") or {}),
+                **(
+                    clean(live_inputs(t)[0])
+                    if len(t.inputs) > 1
+                    else describe((t.capture or {}).get("body") or {})
+                ),
+                "followups": clean(
+                    [dict(v, step=len(t.steps) + 1) for v in live_inputs(t)[1:]]
+                ),
             }
             for key, t in live
             if key == room and not t.cleared

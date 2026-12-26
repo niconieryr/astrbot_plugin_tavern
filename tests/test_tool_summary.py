@@ -118,7 +118,7 @@ class ToolSummaryTests(unittest.TestCase):
                 self.assertEqual(current, previous + batch)
                 previous = current
 
-    def test_native_speech_stays_with_reply_not_tool_budget(self):
+    def test_unmarked_tool_text_never_replayed(self):
         t = make(force_reply=True)
         history = [user("查场地")]
         live = self.p.project(t, history, True)
@@ -133,7 +133,10 @@ class ToolSummaryTests(unittest.TestCase):
         more = tools()
         more[0]["content"] = "再看下时间。<comment>后台留言</comment>"
         history.extend(batch + more)
-        self.assertEqual(self.p.project(t, history, True), live + batch + more)
+        projected = self.p.project(t, history, True)
+        self.assertEqual(projected[: len(live)], live)
+        self.assertNotIn("我先查查", dumps(projected))
+        self.assertNotIn("再看下时间", dumps(projected))
         self.b.complete(t, final(summary="约定", tool_summary="查过时间和场地"))
         history.extend([assistant("见面吧"), user("明天呢")])
         original = dumps(history)
@@ -145,20 +148,16 @@ class ToolSummaryTests(unittest.TestCase):
                 replay = self.p.project(nxt, history, True)
                 if structured:
                     reply = json.loads(
-                        replay[7]["tool_calls"][0]["function"]["arguments"]
+                        replay[5]["tool_calls"][0]["function"]["arguments"]
                     )
                 else:
-                    reply = json.loads(replay[4]["content"])["soliumbra_reply"]
-                start = 5 if structured else 2
-                self.assertEqual(
-                    replay[start : start + 2],
-                    [assistant("我先查查。"), assistant("再看下时间。")],
-                )
+                    reply = json.loads(replay[2]["content"])["soliumbra_reply"]
                 self.assertEqual(reply["game_content"], "见面吧")
                 self.assertEqual("tool_summary" in reply, budget == 0)
                 self.assertEqual(nxt.stats["matched"], 1)
                 wire = dumps(replay)
-                self.assertEqual(wire.count("我先查查。"), 1)
+                self.assertNotIn("我先查查。", wire)
+                self.assertNotIn("再看下时间。", wire)
                 for s in (
                     "隐藏推理",
                     "隐藏过程",
@@ -175,8 +174,7 @@ class ToolSummaryTests(unittest.TestCase):
         history = [user("查一下"), *tools(), user("之后呢")]
         history[1]["content"] = "我去确认一下。"
         replay = self.p.project(make(), history, True)
-        reply = json.loads(replay[5]["tool_calls"][0]["function"]["arguments"])
-        self.assertEqual(reply, {"game_content": "我去确认一下。"})
+        self.assertNotIn("我去确认一下。", dumps(replay))
         self.assertNotIn("原始返回", dumps(replay))
         history[1]["content"] *= 100
         self.assertNotIn(
@@ -203,9 +201,10 @@ class ToolSummaryTests(unittest.TestCase):
         t.qq = {"mentions": ["78"]}
         msgs = [user("搜一下"), *tools(), steer, *tools()]
         out = self.p.project(t, msgs, True)
-        self.assertIn("mentions", json.loads(out[4]["content"]))
-        self.assertNotIn("mentions", json.loads(out[-4]["content"]))
-        self.assertNotIn("sender", json.loads(out[-4]["content"]))
+        self.assertIn("mentions", json.loads(out[-8]["content"]))
+        follow = json.loads(out[-4]["content"][0]["text"])["messages"][0]
+        self.assertNotIn("mentions", follow)
+        self.assertNotIn("sender", follow)
         self.assertEqual(t.tool_names, ["search", "recall"] * 2)
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
@@ -219,11 +218,11 @@ class ToolSummaryTests(unittest.TestCase):
             make(), [*msgs, assistant("见面吧"), user("下一题")], True
         )
         self.assertNotIn("原始返回", dumps(later))
-        self.assertIn("mentions", json.loads(later[4]["content"])["prior_inputs"][0])
+        self.assertIn("mentions", json.loads(later[4]["content"])["messages"][0])
         self.assertNotIn("tool_history", dumps(later))
 
     def test_media_plain_reply(self):
-        t = make()
+        t = make(structured=False)
         marker = "[nm:" + "1" * 32 + "] video"
         messages = self.p.project(
             t,

@@ -752,6 +752,10 @@ function timingStrip(row){
   if(processingDelay(row))strip.append(el("span",processingDelay(row),"wait-time"));
   return strip;
 }
+function authorLabel(row){
+  const name=row.sender|| (row.steer?"发言人未确认":"用户");
+  return (row.steer?"补充发言 · ":"")+name+(row.sender_id?" #"+row.sender_id:"");
+}
 function inputContent(host,row){
   for(const quote of row.quotes||[]){
     const card=el("blockquote","","quoted-message");
@@ -787,7 +791,7 @@ function bubble(turn,running){
       continue;
     }
     const user=el("div","","chat-message from-user");
-    const who=row.steer?"补充发言 · 发言人未确认":row.sender||"用户";
+    const who=authorLabel(row);
     const content=el("div","","bubble user-card");
     inputContent(content,row);
     user.append(el("span",[who,messageStamp(row),processingDelay(row)].filter(Boolean).join(" · "),"who"),content);
@@ -805,6 +809,8 @@ function bubble(turn,running){
     button.disabled=true;
   }
   bot.append(info,button);
+  if(turn.blocked_chars)bot.append(el("span","已拦截非结构化文本 · "+turn.blocked_chars+" 字符","guard-note"));
+  if(turn.legacy_speech)bot.append(el("span","旧版曾发送工具附带的文本 · 气泡已隐藏，原记录保留","guard-note"));
   if(turn.summary||turn.comment){
     const notes=el("div","","reply-notes");
     for(const [key,label] of [["summary","小总结"],["comment","额外留言"]]){
@@ -946,6 +952,13 @@ function segments(body){
       card.fields.push([label,asText(value)]);
     }
     function payload(v){
+      if(Array.isArray(v.messages)){
+        for(const item of v.messages){
+          if(!item||typeof item.user_input!=="string")continue;
+          payload({...item,sender:item.sender||{name:"发言人未确认"}});
+        }
+        card=undefined;
+      }
       if(v.user_input!==undefined){
         // Replayed input and a new steer can share one Gemini content.
         if(card)card=undefined;
@@ -988,7 +1001,7 @@ function segments(body){
         if(notes.length)field("附加提醒",notes.join("\n"));
       }
       for(const [key,value] of Object.entries(v)){
-        if(["context","user_input","prior_inputs","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
+        if(["context","messages","user_input","prior_inputs","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
         const prefix=v.context==="sync"?"末尾同步 · ":v.context==="init_world"?"初始设定 · ":"";
         if(v.context==="init_world"&&["instructions","guide_rules"].includes(key)&&typeof value==="string"&&value.includes("【B · ")){
           for(const chunk of value.split(/\n\n(?=【B · |【当前角色设定】|【常驻背景】|以下示例只供模仿说话风格)/)){
@@ -1016,7 +1029,7 @@ function segments(body){
       else field(name,args,"工具调用");
     }
     function returned(name,value,id){
-      if(name==="soliumbra_reply"&&value?.user_input!==undefined)payload(value);
+      if(name==="soliumbra_reply"&&(value?.user_input!==undefined||Array.isArray(value?.messages)))payload(value);
       else if(name==="soliumbra_say")field("中途发言",value,"发言记录");
       else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))payload(value);
       else field(name,value,"工具返回");
@@ -1035,7 +1048,7 @@ function segments(body){
       if(guide)add(num+guide,value);
       else if(value===CONTEXT_START)field("",value,"预设开场");
       else if(value?.soliumbra_reply)answer(value.soliumbra_reply);
-      else if(value?.user_input!==undefined||value?.context==="sync"||value?.depth_injections)payload(value);
+      else if(value?.user_input!==undefined||Array.isArray(value?.messages)||value?.context==="sync"||value?.depth_injections)payload(value);
       else if(value!==""&&value!=null)field("",value,msg.role==="user"?"用户消息":"模型消息");
     }
     for(const call of msg.tool_calls||[])invoke(call.function.name,parsePart(call.function.arguments),call.id);
@@ -1054,6 +1067,9 @@ function outputRows(step,full){
   const o=step.output, rows=[];
   const add=(title,...fields)=>rows.push({title,fields});
   if(!o){add("详情不可用",["","该步未记录、已过期或被清除。"]);return rows;}
+  if(o.blocked_chars!==undefined){
+    add(o.blocked_chars?"已拦截非结构化文本":"未收到有效正文",["", (o.blocked_chars?o.blocked_chars+" 字符，未发送、未保存原文。":"")+(step.transport==="格式重试"?"已要求模型按格式重新提交。":step.transport==="已拦截"?"已停止发送。":"")]);
+  }
   const spoken=step.transport==="工具调用"&&o.visible;
   if(spoken){
     add(!full&&o.calls?.some(c=>c.reply&&c.name==="soliumbra_say")?"中途发言 · soliumbra_say":"中途发言",["正文",o.visible]);
@@ -1116,6 +1132,8 @@ function toolTitle(name){
   return Object.hasOwn(titles,name)?titles[name]:name;
 }
 function stepTitle(step){
+  if(step.transport==="格式重试")return "格式不符 · 重新请求";
+  if(step.transport==="已拦截")return "格式不符 · 已停止发送";
   if(step.transport!=="工具调用")return "生成回复";
   const names=step.tools.filter(n=>n!=="soliumbra_reply");
   if(!names.length&&step.speech)return "中途发言";
@@ -1160,9 +1178,10 @@ function rowBrowser(host,rows,mode){
 function questionBox(row,label){
   const box=el("div","","question");
   box.append(el("strong",label));
-  const who=row?.steer?"发言人未确认":row?.sender;
+  const who=row&&authorLabel(row);
   if(who)box.append(el("span",who,"msg-meta"));
   inputContent(box,row||{});
+  if(row?.steer)box.append(el("span",messageStamp(row),"msg-meta"));
   return box;
 }
 function renderDetail(d,turn,state){
@@ -1173,6 +1192,7 @@ function renderDetail(d,turn,state){
   const initial=state.questions.get(start);
   const first=questionBox(initial,start===1?"用户发言":"最早可查看的输入");
   first.append(timingStrip(initial||{}));
+  for(const more of initial?.more_inputs||[])first.append(questionBox(more,"补充输入"));
   const controls=el("div","","inspect-tabs"),search=el("input"),expand=el("button","展开所有工具");
   search.type="search";search.placeholder="搜索本轮工具、返回和回复";search.setAttribute("aria-label",search.placeholder);
   search.value=state.query;
@@ -1186,6 +1206,7 @@ function renderDetail(d,turn,state){
     if(step.step!==start&&state.questions.has(step.step)){
       const row=state.questions.get(step.step);
       node.append(questionBox(row,"补充输入"));
+      for(const more of row.more_inputs||[])node.append(questionBox(more,"补充输入"));
     }
     const title=el("strong",stepTitle(step));
     const when=step.request_at?eventClock(step.request_at,initial?.sent_at||initial?.received_at)+" → "+eventClock(step.at,step.request_at):"返回 "+clockText(step.at);

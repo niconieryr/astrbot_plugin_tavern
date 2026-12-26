@@ -242,7 +242,7 @@ class ReplayTests(unittest.TestCase):
 
     def test_text_reply_and_budget(self):
         b = Bridge()
-        t = turn()
+        t = turn(structured=False)
         b.preset.project(t, [user("早")], False)
         r = LLMResponse(
             "assistant",
