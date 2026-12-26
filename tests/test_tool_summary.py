@@ -118,6 +118,79 @@ class ToolSummaryTests(unittest.TestCase):
                 self.assertEqual(current, previous + batch)
                 previous = current
 
+    def test_native_speech_stays_with_reply_not_tool_budget(self):
+        t = make(force_reply=True)
+        history = [user("查场地")]
+        live = self.p.project(t, history, True)
+        batch = tools()
+        batch[0]["content"] = [
+            {"type": "think", "think": "隐藏推理"},
+            {"type": "text", "text": "我先查查。<think>隐藏"},
+            {"type": "text", "text": "过程</think>"},
+            {"type": "text", "text": "临时资料", "_no_save": True},
+        ]
+        batch[0]["tool_calls"][0]["function"]["arguments"] = '{"text":"工具参数"}'
+        more = tools()
+        more[0]["content"] = "再看下时间。<comment>后台留言</comment>"
+        history.extend(batch + more)
+        self.assertEqual(self.p.project(t, history, True), live + batch + more)
+        self.b.complete(t, final(summary="约定", tool_summary="查过时间和场地"))
+        history.extend([assistant("见面吧"), user("明天呢")])
+        original = dumps(history)
+        for structured in (True, False):
+            for budget in (0, 1):
+                nxt = make(
+                    structured=structured, tool_budget=budget, history_clean="深度"
+                )
+                replay = self.p.project(nxt, history, True)
+                if structured:
+                    reply = json.loads(
+                        replay[5]["tool_calls"][0]["function"]["arguments"]
+                    )
+                else:
+                    reply = json.loads(replay[2]["content"])["soliumbra_reply"]
+                self.assertEqual(
+                    reply["game_content"], "我先查查。\n\n再看下时间。\n\n见面吧"
+                )
+                self.assertEqual("tool_summary" in reply, budget == 0)
+                self.assertEqual(nxt.stats["matched"], 1)
+                wire = dumps(replay)
+                self.assertEqual(wire.count("我先查查。"), 1)
+                for s in (
+                    "隐藏推理",
+                    "隐藏过程",
+                    "临时资料",
+                    "后台留言",
+                    "工具参数",
+                    "原始返回",
+                ):
+                    self.assertNotIn(s, wire)
+                self.assertEqual(dumps(history), original)
+                self.assertEqual(replay, self.p.project(nxt, history, True))
+
+    def test_tool_speech_without_final_and_history_limit(self):
+        history = [user("查一下"), *tools(), user("之后呢")]
+        history[1]["content"] = "我去确认一下。"
+        replay = self.p.project(make(), history, True)
+        reply = json.loads(replay[5]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(reply, {"game_content": "我去确认一下。"})
+        self.assertNotIn("原始返回", dumps(replay))
+        history[1]["content"] *= 100
+        self.assertNotIn(
+            "我去确认", dumps(self.p.project(make(history_budget=40), history, True))
+        )
+        history[1]["_no_save"] = True
+        self.assertNotIn("我去确认", dumps(self.p.project(make(), history, True)))
+
+    def test_silent_tool_does_not_invent_a_message(self):
+        batch = tools()
+        batch[0]["content"] = [{"type": "think", "think": "保密"}]
+        history = [user("问题"), *batch, assistant("结论"), user("继续")]
+        out = self.p.project(make(), history, True)
+        reply = json.loads(out[5]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(reply, {"game_content": "结论"})
+        self.assertNotIn("保密", dumps(out))
+
     def test_steer_and_legacy(self):
         marker = "<system_reminder>This is a steer for the current turn. If needed, adjust.</system_reminder>"
         steer = user(
