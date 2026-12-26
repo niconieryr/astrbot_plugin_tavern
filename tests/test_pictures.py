@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from astrbot.api.provider import LLMResponse
+from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 
 from astrbot_plugin_tavern.bridge import NAME, Bridge
 from astrbot_plugin_tavern.ledger import Ledger
@@ -47,6 +48,42 @@ def output(key, parent="", command=False):
         "parent": parent,
         "command": command,
     }
+
+
+def delivery(tool="artroom_selfie", path="test-preview.png", index=0):
+    return [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {"id": "tool1", "function": {"name": tool, "arguments": "{}"}}
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "tool1",
+            "content": (
+                f"Image returned and cached at path='{path}'. Review the image below. "
+                "Use send_message_to_user to send it to the user if satisfied, "
+                f"with type='image' and path='{path}'.\n\n"
+                "画室已将图片发送给用户。不要再次发图。请在 tool_summary 中描述画面。"
+            ),
+        },
+        {
+            "role": "user",
+            "_turn_continuation": True,
+            "content": [
+                {"type": "text", "text": f"[Image from tool '{tool}', path='{path}']"},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "id": path,
+                        "url": "data:image/png;base64,YWJj",
+                        "tool_result_index": index,
+                    },
+                },
+            ],
+        },
+    ]
 
 
 class HistoryPictures(unittest.TestCase):
@@ -91,6 +128,7 @@ class HistoryPictures(unittest.TestCase):
         self.assertEqual(t.artroom.targets[2]["key"], second)
         self.assertNotIn("position", t.artroom.targets[2])
         t.artroom.delivered = output("a" * 32, second)
+        self.history.extend(delivery("artroom_edit"))
         self.assertIn("[图片 3 · 改图，源自图片 2]", self.project(t))
         self.finish(t, "看这只猫", "实际是一只橘猫")
         self.assertEqual(t.pending[1]["tool_summary"], "实际是一只橘猫")
@@ -164,3 +202,82 @@ class HistoryPictures(unittest.TestCase):
         self.assertIn("[图片 1 · 自拍]", wire)
         self.assertNotIn("dGVzdA==", wire)
         self.assertEqual(len(t.artroom.targets), 1)
+
+    def test_parallel_images_and_rejected_call_are_untouched(self):
+        t = turn()
+        t.artroom.delivered = output("a" * 32)
+        call, result, preview = delivery(index=1)
+        other, other_result, other_preview = delivery("lookup", "other.png")
+        other["tool_calls"][0]["id"] = other_result["tool_call_id"] = "other"
+        call["tool_calls"].insert(0, other["tool_calls"][0])
+        preview["content"] = other_preview["content"] + preview["content"]
+        rejected = {**result, "content": "这条消息已处理，请勿重复调用绘图工具。"}
+        self.history = [user("自拍"), call, other_result, result, rejected, preview]
+        wire = self.project(t)
+        self.assertIn("other.png", wire)
+        self.assertEqual(wire.count("send_message_to_user"), 1)
+        self.assertIn(rejected["content"], wire)
+        self.assertNotIn("test-preview.png", wire)
+        self.assertEqual(wire.count("[图片 1 · 自拍]"), 1)
+        self.assertEqual(self.project(t), wire)
+        # Missing delivery confirmation must not suppress the original result.
+        t.artroom.delivered = {}
+        self.assertEqual(self.project(t).count("send_message_to_user"), 2)
+
+    def test_preview_omitted(self):
+        t = turn()
+        t.artroom.delivered = {**output("a" * 32), "mode": "text"}
+        self.history = [user("画只猫"), *delivery("artroom_draw")]
+        parts = self.history[-1]["content"]
+        parts.pop()
+        parts[0]["text"] = (
+            parts[0]["text"][:-1] + " (omitted: batch size limit reached)]"
+        )
+        wire = self.project(t)
+        self.assertIn("[图片 1 · 画图]", wire)
+        self.assertIn("预览不可用", wire)
+        self.assertNotIn("test-preview.png", wire)
+        self.assertNotIn("send_message_to_user", wire)
+
+
+class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
+    async def test_gemini_prefix_and_preview(self):
+        async def wire(messages, model):
+            return await ProviderGoogleGenAI._prepare_conversation(
+                None, {"messages": messages, "model": model}
+            )
+
+        bridge = Bridge()
+        self.addCleanup(bridge.close)
+        for count in (0, 1):
+            with self.subTest(uploads=count):
+                t = turn(count, b_modules=True, force_reply=True)
+                history = [user("自拍", *(["ZGVm"] * count))]
+                before = bridge.preset.project(t, history, True)
+                t.artroom.delivered = output("a" * 32)
+                history.extend(delivery())
+                copy = deepcopy(history)
+                after = bridge.preset.project(t, history, True)
+                self.assertEqual(history, copy)
+                self.assertEqual(before, after[: len(before)])
+                self.assertEqual("image_selection" in dumps(before), bool(count))
+                self.assertNotIn("current_artwork", dumps(after))
+                self.assertNotIn("test-preview.png", dumps(after))
+                self.assertNotIn("send_message_to_user", dumps(after))
+                self.assertEqual(t.artroom.targets[count + 1], {"key": "a" * 32})
+                for model in ("gemini-2.5-flash", "gemini-3"):
+                    start, end = await wire(before, model), await wire(after, model)
+                    self.assertEqual(start, end[: len(start)])
+                    parts = end[-1].parts
+                    response = parts[0].function_response
+                    self.assertEqual(response.name, "artroom_selfie")
+                    status = response.response["content"]
+                    self.assertIn(f"[图片 {count + 1} · 自拍]", status)
+                    self.assertIn("不要再次发图", status)
+                    self.assertIn("tool_summary", status)
+                    image = (response.parts or parts)[-1].inline_data
+                    self.assertEqual(image.data, b"abc")
+                history.extend(delivery("lookup", "other.png"))
+                later = bridge.preset.project(t, history, True)
+                self.assertEqual(after, later[: len(after)])
+                self.assertIn("other.png", dumps(later))

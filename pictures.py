@@ -4,6 +4,10 @@ import re
 
 SESSION = "astrbot_plugin_artroom:images:v1"
 MODES = {"bot": "自拍", "text": "画图", "edit": "改图"}
+TOOLS = {"bot": "artroom_selfie", "text": "artroom_draw", "edit": "artroom_edit"}
+CACHE_NOTICE = re.compile(
+    r"Image returned and cached at path='(.+?)'\. [^\r\n]*(?:\n\n|$)"
+)
 NOTICE = re.compile(
     r"^\[Image \d+( in quoted message)?: original path .+\]$", re.DOTALL
 )
@@ -25,12 +29,37 @@ def record_images(turn, note):
         note["artwork"] = {k: output[k] for k in ("ids", "mode", "parent", "command")}
 
 
+def clean_previews(parts, tool, paths):
+    """Remove only the matching host captions and file IDs, never image bytes."""
+    result = []
+    for part in parts:
+        if part.get("type") == "text":
+            text = part.get("text", "")
+            if any(
+                text.startswith(f"[Image from tool '{tool}', path='{p}'") for p in paths
+            ):
+                if "(omitted:" in text:
+                    result.append(
+                        {"type": "text", "text": "画室预览不可用，请勿猜测画面。"}
+                    )
+                continue
+        elif part.get("type") == "image_url":
+            image = part.get("image_url")
+            if isinstance(image, dict) and image.get("id") in paths:
+                part = {
+                    **part,
+                    "image_url": {k: v for k, v in image.items() if k != "id"},
+                }
+        result.append(part)
+    return result
+
+
 class PictureIndex:
     def __init__(self, turn):
         self.turn = turn
         self.targets = {}
         self.numbers = {}
-        self.current = []
+        self.command = []
 
     def add(self, key, **target):
         number = len(self.targets) + 1
@@ -63,16 +92,53 @@ class PictureIndex:
         else:
             qq = turn.qq if current else original.get("qq", {})
             parts = self.uploads(parts, qq.get("image_sources", []), token, current)
-        labels = []
-        if output:
-            parent = self.numbers.get(output["parent"])
-            origin = f"，源自图片 {parent}" if parent else ""
-            for asset in output["ids"]:
-                number = self.add(asset)
-                labels.append(f"[图片 {number} · {MODES[output['mode']]}{origin}]")
-            if current:
-                self.current = labels
+        # Tool output did not exist when sync was first sent. Register it
+        # after sync, unlike command artwork which arrives with the user input.
+        if not output or (current and not output.get("command")):
+            return parts, []
+        labels = self.register(output)
+        if current:
+            self.command = labels
         return parts, labels
+
+    def register(self, output):
+        parent = self.numbers.get(output["parent"])
+        origin = f"，源自图片 {parent}" if parent else ""
+        return [
+            f"[图片 {self.add(asset)} · {MODES[output['mode']]}{origin}]"
+            for asset in output["ids"]
+        ]
+
+    def attach_delivery(self, groups):
+        """Annotate the successful response on the provider copy of this turn."""
+        session = self.turn.artroom
+        if not session or self.turn.cleared or self.command or not session.delivered:
+            return
+        output = session.delivered
+        tool = TOOLS[output["mode"]]
+        calls = {}
+        paths = set()
+        for group in groups:
+            for item in group[1:]:
+                if paths and item["role"] == "user":
+                    if isinstance(item.get("content"), list):
+                        item["content"] = clean_previews(item["content"], tool, paths)
+                    return
+                for call in item.get("tool_calls") or []:
+                    calls[call.get("id")] = call["function"]["name"]
+                if item["role"] != "tool" or paths:
+                    continue
+                name = item.get("name") or calls.get(item.get("tool_call_id"))
+                content = item.get("content")
+                if name != tool or not isinstance(content, str):
+                    continue
+                # Each image has its own automatic resend instruction, then
+                # ArtRoom's delivery status and mode-specific guidance follow.
+                while match := CACHE_NOTICE.match(content):
+                    paths.add(match[1])
+                    content = content[match.end() :]
+                if paths:
+                    item["content"] = "\n".join([*self.register(output), content])
 
     def uploads(self, parts, sources, token, current):
         if not sources or not token:

@@ -832,8 +832,9 @@ class Preset:
                     sync["live_d0_directives"].append(config["extra"])
                 if pictures.targets:
                     sync["image_selection"] = GUIDE
-                if pictures.current:
-                    sync["current_artwork"] = pictures.current
+                if pictures.command:
+                    sync["current_artwork"] = pictures.command
+                pictures.attach_delivery(rounds[active_start:])
             sizes["本轮消息" if latest else "历史对话"] += size(
                 {k: v for k, v in payload.items() if k != "archived_chapters"}
             )
