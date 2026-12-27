@@ -99,6 +99,12 @@
         </div>
         <button id="habitGap" class="link" title="前往上下文与回复设置"></button>
       </div>
+      <div class="row habitBar" id="mediaBar" hidden>
+        <div class="actions bTabs" aria-label="附件摘要示例">
+          <button data-sample="image">图片</button><button data-sample="video">视频</button><button data-sample="audio">音频</button>
+        </div>
+        <span>只发正文到 QQ</span>
+      </div>
       <textarea id="bText" aria-label="当前模块对白" maxlength="8000" spellcheck="false"></textarea>
       <div id="bChat" tabindex="0" hidden></div>
       <div class="foot"><span id="bNote"></span><span id="bCount"></span></div>
@@ -201,6 +207,10 @@
       <p>同一会话按顺序发送，默认 500 毫秒。间隔已满足就立即发送，各群和私聊独立排队。</p>
       <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>
       <p>小总结用于归档。安安还可以随回复写一条额外留言，两者都显示在上下文透视中。有真实工具返回时另填整轮工具摘要。QQ 只发正文。</p>
+      <div class="row habitLink">
+        <div><h3>安安的眼睛和耳朵</h3><p id="mediaStatus"></p></div>
+        <button id="openMedia" class="link">编辑 B 引导 →</button>
+      </div>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
       <div class="row divided"><label for="replay">复用历史输入快照</label><input id="replay" type="checkbox" role="switch" data-key="replay"></div>

@@ -14,7 +14,7 @@ from .clean import visible, collect_extras
 from .metrics import metrics, record
 from .followups import restore_flags
 from .inspection import Inspector, clean
-from .visuals import summarize
+from .visuals import observations, summarize
 from .preset import Preset
 from .speech import SAY, SayTool, install, arguments, spoken_text
 from .streaming import StreamTap, Batch
@@ -413,10 +413,9 @@ class Bridge:
                 body = "刚才那句没说清楚，等我重新捋捋。"
             if turn.config.get("summaries") == "关闭":
                 summary = short = ""
+            tool_summary = summarize(turn, tool_summary)
             if media and transport == "结构化回复":
-                turn.media_summary = tool_summary
-            if images:
-                summarize(turn, tool_summary)
+                turn.media_summary = observations(tool_summary)
             self.preset.remember(
                 turn,
                 body,

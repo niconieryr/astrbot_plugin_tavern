@@ -6,6 +6,7 @@ from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
 from astrbot_plugin_tavern.speech import BEFORE_TOOL_RULE, HABIT_RULE, SAY_RULE, SayTool
+from astrbot_plugin_tavern.visuals import MEDIA_RULE
 
 
 def config(**kw):
@@ -130,6 +131,32 @@ class GuideChecks(unittest.TestCase):
         self.assertNotIn("小鱼干", dumps(r["messages"]))
         self.assertNotIn("guide_rules", dumps(r["messages"]))
         self.assertIn("唯一测试输入", dumps(r["messages"]))
+
+    def test_media_guide(self):
+        active = simulate(config())
+        text = guide_text(active)
+        module = INDEX["media_guide"]
+        self.assertLess(text.index(INDEX["tools"]["text"]), text.index(module["text"]))
+        self.assertLess(text.index(module["text"]), text.index(INDEX["format"]["text"]))
+        self.assertEqual(text.count(MEDIA_RULE), 1)
+        self.assertTrue(active["stats"]["media_guide"])
+        edits = {"media_guide": {"text": "自订视听对白"}}
+        custom = simulate(validate(config(b_edits=dumps(edits))))
+        self.assertIn("自订视听对白", guide_text(custom))
+        self.assertNotIn(module["text"], guide_text(custom))
+        edits["media_guide"]["enabled"] = False
+        off = simulate(config(b_edits=dumps(edits)))
+        self.assertEqual(active["schema"], off["schema"])
+        for r in (
+            off,
+            simulate(config(), "A"),
+            simulate(config(b_modules=False)),
+            simulate(config(structured=False)),
+        ):
+            self.assertNotIn("media_guide", r["stats"])
+            self.assertNotIn(MEDIA_RULE, dumps(r["messages"]))
+            self.assertNotIn("自订视听对白", dumps(r["messages"]))
+            self.assertNotIn(module["title"], dumps(r["messages"]))
 
     def test_message_habits(self):
         m = INDEX["message_habits"]

@@ -196,6 +196,8 @@ function chat(){
 let bId="summon", bView="edit", bChanges={}, bBroken=false;
 let habitField="text";
 const habitId="message_habits";
+const mediaId="media_guide";
+let mediaSample="image";
 const bField=m=>m.before_tool?habitField:"text";
 const bSource=(m,field="text")=>bChanges[m.id]?.[field]??m[field];
 function bDialogue(m,includeTool=draft.intermediate_reply){
@@ -220,7 +222,7 @@ function writeB(m,data){
   if(Object.keys(patch).length)bChanges[m.id]=patch;
   else delete bChanges[m.id];
   draft.b_edits=JSON.stringify(bChanges);
-  habitStatus();
+  guideStatus();
   changed();
 }
 function bBubbles(target,text){
@@ -241,19 +243,25 @@ function habitGapText(){
   const n=draft.say_interval_ms;
   return Number.isInteger(n)&&n>=500&&n<=60000?"最短间隔 "+n+" ms":"检查发送间隔";
 }
-function habitStatus(){
+function guideStatus(){
   const m=server.modules.find(x=>x.id===habitId);
   $("#openHabit").disabled=bBroken||!m;
   $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":!draft.b_modules?"B 正使用整段引导":
     !bOn(m)?"B 模块已关闭，仍可连续发送":"B 分模块 · "+(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
+  const media=server.modules.find(x=>x.id===mediaId);
+  $("#openMedia").disabled=bBroken||!media;
+  $("#mediaStatus").textContent=bBroken||!media?"请重新载入引导模块":!draft.b_modules?"B 正使用整段引导":
+    !bOn(media)?"已关闭感受记录，仍保留附件描述":"B 分模块 · 按图像和音视频片段分别记录所见所闻与感受";
 }
-$("#openHabit").onclick=()=>{
-  bId=habitId;bView="edit";habitField="text";$("#bSearch").value="";
+function openModule(id){
+  bId=id;bView="edit";habitField="text";$("#bSearch").value="";
   editGuide("B");tab("guides");
-  const target=draft.b_modules?$("#bList [data-id='"+habitId+"'] button"):$("#byModule");
+  const target=draft.b_modules?$("#bList [data-id='"+id+"'] button"):$("#byModule");
   target.scrollIntoView({block:"nearest"});target.focus({preventScroll:true});
   if(!draft.b_modules)toast("选择「分模块」即可编辑。整段引导会保留。");
-};
+}
+$("#openHabit").onclick=()=>openModule(habitId);
+$("#openMedia").onclick=()=>openModule(mediaId);
 $("#habitGap").onclick=()=>{
   tab("engine");
   const target=draft.structured?$("#sayGap"):$("#structured");
@@ -278,13 +286,34 @@ function habitExample(chat,reason){
     bubble(text,true);
   });
 }
+function clipNotes(card,summary,reaction){
+  if(summary)card.append(el("p",summary));
+  if(!reaction)return;
+  const note=el("p","","clip-reaction");
+  note.append(el("b","安安当时的感受"),el("span",reaction));
+  card.append(note);
+}
+function mediaExample(chat,reason){
+  const [name,question,reply,fact,reaction]={
+    image:["图像 1","看我新拍的猫！","等下，窗户上那两只耳朵是谁的？","橘猫趴在窗台上，玻璃里还映着一对黑色猫耳。","第一眼只顾着看橘猫，发现那对耳朵时有点惊喜。"],
+    video:["媒体 1 · 视频","这段你看完没","它是不是把自己吓到了啊。","猫跳上桌时踩到琴键，响了一声，随后停住不动。","它愣住的那一下比琴声好笑多了。"],
+    audio:["媒体 1 · 音频","听听最后那几秒","刚想说雨停了，结果又来一下。","雨声渐弱，静了两秒，最后响起一声闷雷。","最后那声雷吓了吾辈一跳。"],
+  }[mediaSample];
+  if(reason)chat.append(el("div",reason+" · 以下为开启后的示例","habitTag"));
+  bBubbles(chat,"|群友|"+question+"\n|夏目安安|"+reply);
+  const card=el("article","","clip-card media-example");
+  card.append(el("b",name+" · 工具摘要"));
+  clipNotes(card,fact,reaction);
+  card.append(el("small","没有特别感受时只记描述。原件回放结束后，感受随当轮工具摘要保留。"));
+  chat.append(card);
+}
 function bCatalogue(){
   const list=$("#bList"),pos=list.scrollTop, q=$("#bSearch").value.trim().toLowerCase();
   const reasons=bConditions();
   let group;
   list.replaceChildren();
   for(const [i,m] of server.modules.entries()){
-    if(q&&!(m.group+m.title+bDialogue(m,true)+(m.before_tool?"分条 工具前接话 流式 气泡":"")).toLowerCase().includes(q))continue;
+    if(q&&!(m.group+m.title+bDialogue(m,true)+(m.before_tool?"分条 工具前接话 流式 气泡":m.id===mediaId?"音频 视频 图片 媒体摘要 视听":"")).toLowerCase().includes(q))continue;
     if(group!==m.group){
       group=m.group;
       list.append(el("h4",group));
@@ -328,7 +357,11 @@ function drawB(reset=true){
   const m=server.modules.find(x=>x.id===bId),full=bView==="full",editing=bView==="edit";
   bCatalogue();bSummary();
   const demo=bView==="demo",hasScenes=!!m.before_tool&&!full;
-  $("#bDemo").hidden=!hasScenes;
+  const media=m.id===mediaId&&!full;
+  $("#bDemo").hidden=!hasScenes&&!media;
+  $("#bDemo").textContent=media?"摘要示例":"分条示例";
+  $("#mediaBar").hidden=!media||!demo;
+  for(const btn of all("#mediaBar button"))btn.setAttribute("aria-pressed",String(btn.dataset.sample===mediaSample));
   $("#habitBar").hidden=!hasScenes;
   $("#habitChat").setAttribute("aria-pressed",String(habitField==="text"));
   $("#habitTool").setAttribute("aria-pressed",String(habitField==="before_tool"));
@@ -345,6 +378,7 @@ function drawB(reset=true){
   $("#bReset").hidden=full||demo;
   $("#bNote").textContent=full?"只显示生效的对白，资料用位置标记代替":editing?"用 |角色名| 开始一段对白。关闭后保留文字。":reasons.get(m.id)?"此段不会注入，仍可预览":"此段将按条件注入";
   if(quiet)$("#bNote").textContent="工具前对白保留，等待结果时不发言。";
+  if(media&&!reasons.get(m.id))$("#bNote").textContent="感受随工具摘要保存，不写入原件索引。";
   if(demo)$("#bNote").textContent="固定示例，不调用模型或发送 QQ 消息。";
   input.hidden=!editing;chat.hidden=editing;
   if(editing){
@@ -366,12 +400,13 @@ function drawB(reset=true){
       }
       chat.append(el("div",markers[slot],"split"));
     }
-  }else if(demo)habitExample(chat,reasons.get(m.id));
+  }else if(demo&&media)mediaExample(chat,reasons.get(m.id));
+  else if(demo)habitExample(chat,reasons.get(m.id));
   else bBubbles(chat,bSource(m,bField(m)));
   chat.scrollTop=reset?0:pos;
 }
 function showB(){
-  habitStatus();
+  guideStatus();
   const isB=guide==="B", modular=isB&&draft.b_modules&&!bBroken;
   $("#bMode").hidden=!isB;$("#bPanel").hidden=!modular;
   $(".editors").hidden=modular;
@@ -401,6 +436,7 @@ $("#bReset").onclick=async()=>{
   }
 };
 $("#bDemo").onclick=()=>{bView="demo";drawB();};
+for(const btn of all("#mediaBar button"))btn.onclick=()=>{mediaSample=btn.dataset.sample;drawB();};
 $("#habitChat").onclick=()=>{habitField="text";drawB();};
 $("#habitTool").onclick=()=>{habitField="before_tool";drawB();};
 $("#bEdit").onclick=()=>{bView="edit";drawB();};
@@ -747,6 +783,7 @@ async function simulate(){
     detail("QQ 显示",r.text||"（空）",true);
     detail("模型历史回放 · "+r.stats.history_clean,JSON.stringify(r.replay,null,2),true);
     if(r.stats.message_habits)chips.append(el("span",r.stats.message_habits==="mixed"?"分条发言 · 可在工具前接话":"分条发言 · 仅最终回复"));
+    if(r.stats.media_guide)chips.append(el("span","媒体引导 · 描述与感受分开记录"));
     if(r.stats.b_skipped){
       const omitted=server.modules.filter(m=>r.stats.b_skipped[m.id]);
       out.append(el("p","猫神引导 · 实际组装 "+(server.modules.length-omitted.length)+" / "+server.modules.length+" 段"));

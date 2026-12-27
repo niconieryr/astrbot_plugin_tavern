@@ -154,7 +154,7 @@ function turnGallery(gallery,host,visuals=[]){
       line.append(el("b",origin+" · "+name+(r.image?" "+r.image:"")),chip);
       card.append(line);
       if(timedMedia(r)&&r.label)card.append(el("small",r.label.replace(r.id,"").trim().replace("已载入","片段").split("。")[0]));
-      card.append(el("p",(r.status==="legacy"&&r.summary?"当轮小结 · ":"")+(r.summary||missingCaption(r))));
+      clipNotes(card,(r.status==="legacy"&&r.summary?"当轮小结 · ":"")+(r.summary||missingCaption(r)),r.reaction);
       if(r.id)card.append(el("code",r.id));
       box.append(card);
     }
@@ -186,7 +186,7 @@ function turnMedia(rows,host,visuals=[],timeline=[]){
     const range=r.label.slice(label.length).split("。")[0].trim();
     const clip=visuals.find(v=>v.age===1&&v.media===r.number);
     card.append(title,el("small","第 "+r.step+" 次请求 · "+range+(clip?" · 原件 "+retention(clip):"")));
-    if(r.summary)card.append(el("p",r.summary));
+    clipNotes(card,r.summary||clip?.summary,r.reaction||clip?.reaction);
     if(r.status==="missing"&&!fallback)card.append(el("p","未提取到这段媒体的独立描述，原记录未改动。"));
     if(r.status==="kept")card.append(el("small","本次只看了片段，未覆盖已有摘要。"));
     const id=el("code",r.id);

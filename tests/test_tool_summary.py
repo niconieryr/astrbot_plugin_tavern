@@ -222,6 +222,36 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertIn("mentions", json.loads(later[4]["content"])["messages"][0])
         self.assertNotIn("tool_history", dumps(later))
 
+    def test_b_media_reaction_follows_budget_but_not_the_native_index(self):
+        t = make(b_modules=True)
+        t.mode = "B"
+        t.media_notes = SimpleNamespace(enabled=True, rows=[{"number": 1}])
+        self.p.project(t, [user("听一下")], True)
+        fact = "【媒体1】雨停了。【/媒体1】"
+        reaction = "【媒体1感受】突然安静下来很舒服。【/媒体1感受】"
+        r = final(tool_summary=fact + reaction)
+        r.tools_call_args[0]["text"] += reaction
+        self.b.complete(t, r)
+        self.assertEqual(r.completion_text, "见面吧")
+        self.assertEqual(t.media_summary, fact)
+        self.assertEqual(t.pending[1]["tool_summary"], fact + reaction)
+        history = [user("听一下"), assistant("见面吧"), user("还记得吗")]
+        for mode, enabled, budget in (
+            ("B", True, 0),
+            ("A", True, 0),
+            ("B", False, 0),
+            ("B", True, 1),
+        ):
+            edits = {"media_guide": {"enabled": enabled}}
+            nxt = make(b_modules=True, b_edits=dumps(edits), tool_budget=budget)
+            nxt.mode = mode
+            replay = dumps(self.p.project(nxt, history, True))
+            self.assertEqual(replay.count(fact), int(not budget))
+            self.assertEqual(
+                replay.count(reaction), int(mode == "B" and enabled and not budget)
+            )
+        self.assertEqual(t.pending[1]["tool_summary"], fact + reaction)
+
     def test_direct_media_uses_same_summary_without_a_tool_call(self):
         t = make()
         t.media_notes = SimpleNamespace(rows=[{"number": 1}])

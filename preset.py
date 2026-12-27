@@ -600,6 +600,9 @@ class Preset:
         fmt = PLAIN
         if turn.structured:
             fmt = SAY_RULE
+            if modules is not None and "media_guide" not in modules[1]:
+                fmt += visuals.MEDIA_RULE
+                stats["media_guide"] = True
             if habits:
                 fmt += HABIT_RULE
                 stats["message_habits"] = "mixed" if turn.say else "final"

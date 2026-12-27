@@ -1,10 +1,12 @@
 import unittest
 from types import SimpleNamespace
 
+from astrbot_plugin_tavern.speech import spoken_text
 from astrbot_plugin_tavern.visuals import (
     age_map,
     captions,
     live_images,
+    observations,
     replace,
     report,
     summarize,
@@ -46,6 +48,54 @@ class WindowTests(unittest.TestCase):
             "【图像1】〔已隐藏〕【/图像1】",
         ]:
             self.assertFalse(captions(value))
+
+    def test_reactions_match_only_new_numbered_items(self):
+        images = [dict(kind="quote", image=1), dict(kind="input", image=2)]
+        clips = [dict(kind="audio", media=i) for i in (1, 2)]
+        media = [dict(id="same", number=i) for i in (1, 2)]
+        view = SimpleNamespace(
+            current=images + clips, placeholder=lambda row, age, brief: row
+        )
+        turn = SimpleNamespace(
+            playback=view,
+            media_notes=SimpleNamespace(enabled=True, rows=media),
+            stats={"media_guide": True},
+        )
+        facts = "搜索完毕。【媒体1】雨声【/媒体1】【图像1】猫【/图像1】【图像2】狗【/图像2】【媒体2】雷声【/媒体2】"
+        feelings = "【媒体2感受】吓一跳【/媒体2感受】【图像1感受】可爱【/图像1感受】"
+        brief = summarize(turn, facts + feelings)
+        self.assertEqual(brief, facts + feelings)
+        self.assertEqual(observations(brief), facts)
+        self.assertEqual(
+            [v.get("reaction") for v in view.current], ["可爱", None, None, "吓一跳"]
+        )
+        self.assertEqual([v.get("reaction") for v in media], [None, "吓一跳"])
+        self.assertEqual(clips[1]["summary"], "雷声")
+        self.assertEqual(
+            spoken_text({"text": "好哦" + brief[len("搜索完毕。") :]}), "好哦"
+        )
+        self.assertEqual(spoken_text({"text": "好哦【媒体1感受】未闭合"}), "好哦")
+        self.assertNotIn("reaction", replace(turn, [], (view.current, ""), 4, "")[0])
+        self.assertEqual(
+            replace(turn, [], (view.current, brief), 4, "")[0]["reaction"], "可爱"
+        )
+        for bad in [
+            feelings + feelings,
+            "【图像3感受】不存在【/图像3感受】",
+            "【媒体1感受】错误【/媒体2感受】",
+            "【图像1感受】〔已隐藏〕【/图像1感受】",
+            "【媒体2感受】" + "长" * 61 + "【/媒体2感受】",
+        ]:
+            with self.subTest(bad=bad):
+                self.assertEqual(summarize(turn, bad + facts), facts)
+                self.assertFalse(any("reaction" in r for r in view.current + media))
+        self.assertEqual(summarize(turn, feelings), "")
+        self.assertFalse(clips[0].get("turn_summary"))
+        turn.stats.clear()
+        self.assertEqual(summarize(turn, facts + feelings), facts)
+        turn.stats["media_guide"] = True
+        turn.media_notes.enabled = False
+        self.assertEqual(summarize(turn, facts + feelings), facts)
 
     def test_missing_audio_uses_only_a_reference_when_brief_is_replayed(self):
         rows = [dict(kind="audio", media=i) for i in (1, 2)]

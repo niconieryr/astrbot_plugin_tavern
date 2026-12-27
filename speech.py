@@ -23,7 +23,7 @@ def spoken_text(value):
     if not isinstance(raw, str):
         return ""
     raw = re.sub(
-        r"【((?:媒体|图像)\d+)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+】",
+        r"【((?:媒体|图像)\d+(?:感受)?)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+(?:感受)?】",
         "",
         raw,
         flags=re.S,

@@ -417,6 +417,8 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
             self.assertEqual(text.count("【B · 发消息的习惯】"), 1)
+            self.assertEqual(text.count("【B · 安安的眼睛和耳朵】"), 1)
+            self.assertEqual(text.count("【图像1感受】"), 1)
             self.assertIn("同一次响应先调 say", text)
         if fallback != "compatible":
             self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])

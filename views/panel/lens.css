@@ -173,6 +173,11 @@
 .clip-card small,.clip-card code{display:block;color:var(--muted);font-size:12px;margin-top:6px}
 .clip-card code{font-size:11px;user-select:all;background:none;padding:0}
 .clip-card p{margin:8px 0 0;line-height:1.7}
+.clip-card .clip-reaction{border-top:1px solid var(--line);padding-top:7px;display:grid;gap:2px}
+.clip-reaction b{font-size:11px;font-weight:600;color:var(--accent)}
+.media-example{background:var(--paper);width:min(100%,520px);align-self:center;margin:0;padding:14px 16px}
+.media-example small{border-top:1px solid var(--line);padding-top:8px;line-height:1.6}
+#mediaBar>span{font-size:12px;color:var(--muted)}
 .turn-summary-ref p{white-space:pre-wrap}
 #peek .clip-card{padding:10px}
 #peek .clip-card code{font-size:10px}
