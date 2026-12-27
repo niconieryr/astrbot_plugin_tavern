@@ -89,6 +89,19 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         self.b.finish(t)
         return t.steps[-1].get("detail_id")
 
+    async def test_media_status_does_not_leak_into_trace_list(self):
+        t = turn(self.p)
+        card = dict(number=1, status="pending", id="media_demo")
+        t.media_notes = SimpleNamespace(rows=[card])
+        key = await self.ask(t)
+        self.assertEqual(self.b.inspector.detail(key)["media"][0]["status"], "pending")
+        card.update(status="saved", summary="蓝色窗帘")
+        self.b.finish(t)
+        self.assertEqual(self.b.inspector.detail(key)["media"], [card])
+        self.assertNotIn("蓝色窗帘", (await self.panel.traces()).body.decode())
+        self.assertNotIn("media_demo", str(t.steps))
+        self.assertIsNone(self.b.inspector.detail(key, "different-room"))
+
     async def test_http_isolation(self):
         a, b, disabled = await asyncio.gather(
             self.ask(turn(self.p, "test-a"), "短句甲"),

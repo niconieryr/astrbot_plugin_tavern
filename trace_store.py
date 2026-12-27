@@ -276,10 +276,16 @@ class TraceStore:
                 )
             self.bump(uid)
 
-    def finish(self, step):
+    def finish(self, step, media=None):
         if not step.get("detail_id"):
             return
         with self.lock, self.db:
+            if media and (data := self.get(step["detail_id"])):
+                data["media"] = media
+                self.db.execute(
+                    "UPDATE requests SET payload=? WHERE detail_id=?",
+                    (zlib.compress(encode(data), 1), step["detail_id"]),
+                )
             self.db.execute(
                 "UPDATE requests SET meta=? WHERE detail_id=?",
                 (encode(step), step["detail_id"]),

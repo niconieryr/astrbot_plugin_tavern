@@ -1213,6 +1213,7 @@ function groupTurns(requests){
   });
 }
 function toolTitle(name){
+  if(name==="native_media_review")return "重看音视频";
   const titles={artroom_draw:"画图",artroom_selfie:"自拍",artroom_edit:"改图",web_search_deepseek:"网页搜索",recall_long_term_memory:"查询长期记忆",get_group_message_history:"查询群聊历史",bili_search:"搜索 B 站",bili_play:"点播",bili_understand:"理解视频",bili_subtitle:"提取字幕",bili_info:"查看视频信息"};
   return Object.hasOwn(titles,name)?titles[name]:name;
 }
@@ -1283,7 +1284,7 @@ function renderDetail(d,turn,state){
   search.value=state.query;
   controls.append(search,expand);
   const photos=turnGallery(d.gallery,host);
-  host.replaceChildren(first,photos,controls);
+  host.replaceChildren(first,turnMedia(d.media,host),photos,controls);
   const cards=[];
   for(const step of turn.steps){
     const s=timeline.get(step.step);

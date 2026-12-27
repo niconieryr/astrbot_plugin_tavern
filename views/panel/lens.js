@@ -121,6 +121,37 @@ function turnGallery(gallery,host){
   }
   return fragment;
 }
+function turnMedia(rows,host){
+  if(!rows?.length)return document.createDocumentFragment();
+  const box=el("details","","turn-gallery turn-media");
+  box.open=host.querySelector(".turn-media")?.open??true;
+  const head=el("summary");
+  head.append(icon("play"),el("span","本轮音视频"),el("small",rows.length+" 段"),icon("next"));
+  box.append(head);
+  const states={pending:"等待回复",off:"记录已关闭",saved:"已写入索引",kept:"保留原摘要",
+    missing:"未提取到摘要",error:"写入失败",cancelled:"本轮未完成",expired:"媒体已清理"};
+  const origins={input:"直接载入",bili_understand:"B 站",native_media_review:"重看"};
+  for(const r of rows){
+    const card=el("article","","clip-card");
+    const title=el("div","","clip-title");
+    const label=r.label.split(" 已载入 ")[0];
+    const source=Object.hasOwn(origins,r.source)?origins[r.source]:"工具载入";
+    title.append(el("b","媒体 "+r.number+" · "+source+" "+label));
+    const badge=el("span",states[r.status]||"状态未知");
+    badge.dataset.status=r.status;
+    title.append(badge);
+    const range=r.label.slice(label.length).split("。")[0].trim();
+    card.append(title,el("small","第 "+r.step+" 次请求 · "+range));
+    if(r.summary)card.append(el("p",r.summary));
+    if(r.status==="missing")card.append(el("p","工具摘要里没有可单独提取的对应描述，原记录未改动。"));
+    if(r.status==="kept")card.append(el("small","本次只看了片段，未覆盖已有摘要。"));
+    const id=el("code",r.id);
+    id.title="媒体编号，双击可选中";
+    card.append(id);
+    box.append(card);
+  }
+  return box;
+}
 let pictureNumber=0,slide=0,slides=[];
 async function loadPhoto(p,full=false){
   const room=selectedRoom,key=room+":"+p.id+":"+full;
@@ -355,6 +386,7 @@ function renderPeek(turn,data){
   const host=$("#peekContent"),steps=data.requests;
   const position=host.scrollTop;
   const photos=turnGallery(data.gallery,host);
+  const media=turnMedia(data.media,host);
   host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
   model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
@@ -388,7 +420,7 @@ function renderPeek(turn,data){
     calls.append(row);
   }
   host.append(calls);
-  host.append(photos);
+  host.append(media,photos);
   const more=el("button","完整请求与输出","peek-more");
   more.append(icon("next"));more.onclick=()=>openTurn(turn.turn_id);
   host.append(more);

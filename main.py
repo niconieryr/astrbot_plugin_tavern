@@ -24,6 +24,7 @@ from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
 SENT = "astrbot_plugin_tavern:sent"
+MEDIA_NOTES = "astrbot_plugin_native_media:tool_summary_v1"
 
 
 def session(event):
@@ -200,6 +201,10 @@ class Tavern(Star):
         if not self.bridge.start(turn):
             self.record(key, "当前供应商不适用，已沿用原请求。")
             return
+        notes = event.get_extra(MEDIA_NOTES)
+        if turn.strict and getattr(notes, "claimed", None) is False:
+            notes.claimed = True
+            turn.media_notes = notes
         if cid and config.get("ledger", True):
             try:
                 async with self.lock:
@@ -323,6 +328,21 @@ class Tavern(Star):
                 except Exception as exc:
                     last["storage"] = "写入失败"
                     logger.warning("酒馆摘要写入失败 (%s)", type(exc).__name__)
+            # The shared notes survive Native Media's independent clip cleanup.
+            # Do not depend on ledger or inspection being enabled.
+            if turn.media_notes and turn.media_notes.rows:
+                success = (
+                    not turn.cleared
+                    and llm_response is not None
+                    and llm_response.role != "err"
+                    and last.get("transport") == "结构化回复"
+                )
+                try:
+                    await asyncio.to_thread(
+                        turn.media_notes.finish, turn.media_summary, success
+                    )
+                except Exception as exc:
+                    logger.warning("媒体摘要未能保存 (%s)", type(exc).__name__)
             self.bridge.finish(turn)
             s = turn.stats
             if s:

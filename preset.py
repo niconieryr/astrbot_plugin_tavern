@@ -374,6 +374,8 @@ class Turn:
     detach: object | None = field(default=None, repr=False)
     detach_send: object | None = field(default=None, repr=False)
     runtime_context: object | None = field(default=None, repr=False)
+    media_notes: object | None = field(default=None, repr=False)
+    media_summary: str = field(default="", repr=False)
 
     @property
     def strict(self):

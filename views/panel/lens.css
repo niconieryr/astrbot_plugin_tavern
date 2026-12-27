@@ -160,6 +160,16 @@
 .turn-gallery>summary svg:last-child{color:var(--muted);width:14px;height:14px;transition:transform .15s}
 .turn-gallery[open]>summary svg:last-child{transform:rotate(90deg)}
 .turn-gallery>summary:hover span{color:var(--accent)}
+.clip-card{border-radius:12px;margin:7px 0;padding:12px 14px;background:var(--soft);border:1px solid var(--line);font-size:13px;overflow-wrap:anywhere;color:var(--ink)}
+.clip-title{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.clip-title span{font-size:11px;padding:2px 8px;border-radius:8px;color:var(--accent);background:var(--tint)}
+.clip-title span[data-status=saved]{background:color-mix(in srgb,#27b398 14%,transparent);color:color-mix(in srgb,#23b697 70%,var(--ink))}
+.clip-title span:is([data-status=error],[data-status=missing]){color:color-mix(in srgb,#ef9337 74%,var(--ink));background:color-mix(in srgb,#ef9337 12%,transparent)}
+.clip-card small,.clip-card code{display:block;color:var(--muted);font-size:12px;margin-top:6px}
+.clip-card code{font-size:11px;user-select:all;background:none;padding:0}
+.clip-card p{margin:8px 0 0;line-height:1.7}
+#peek .clip-card{padding:10px}
+#peek .clip-card code{font-size:10px}
 .turn-gallery .photo-strip{margin:4px 0 0 9px;padding:2px 4px 2px 14px;border-left:1px solid color-mix(in srgb,var(--muted) 33%,transparent);gap:8px;max-height:clamp(126px,34dvh,320px);overflow:auto}
 .turn-gallery .photo-tile{width:clamp(104px,15.5%,130px);aspect-ratio:1.48;border-radius:10px;background:var(--window);box-shadow:inset 0 0 0 1px var(--line)}
 .turn-gallery .photo-tile:hover{outline:2px solid var(--accent)}

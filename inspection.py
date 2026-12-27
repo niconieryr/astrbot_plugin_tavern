@@ -184,6 +184,8 @@ class Inspector:
             _CURRENT.reset(token)
 
     def begin(self, turn):
+        if turn.media_notes:
+            turn.media_notes.step = len(turn.steps) + 1
         turn.capture = None
         if turn.config.get("inspect_body") and not turn.cleared:
             turn.capture = {
@@ -246,6 +248,8 @@ class Inspector:
                 "output": clean(output),
             }
             extra = list(continuations(request.get("contexts", [])))
+            if turn.media_notes and turn.media_notes.rows:
+                data["media"] = clean(turn.media_notes.rows)
             if len(turn.inputs) > 1:
                 data["inputs"] = clean(live_inputs(turn))
                 step["followup_count"] = len(data["inputs"]) - 1
@@ -304,9 +308,11 @@ class Inspector:
         selected = None
         previous, at, seq, ref = self.store.previous_start(key)
         images = self.store.images(steps[0]["turn_id"])
+        media = []
         sources = {}
         for step in steps:
             data = self.get(step["detail_id"])
+            media = data.get("media", media)
             sources[step["step"]] = data.get("source")
             if step["step"] == 1:
                 if ref and step.get("scope_ref") and ref != step["scope_ref"]:
@@ -347,6 +353,7 @@ class Inspector:
             "requests": steps,
             "timeline": timeline,
             "gallery": turn_gallery(images, sources),
+            "media": media,
         }
 
     def pause(self):

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from astrbot.api.provider import LLMResponse
 from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
@@ -220,6 +221,20 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertNotIn("原始返回", dumps(later))
         self.assertIn("mentions", json.loads(later[4]["content"])["messages"][0])
         self.assertNotIn("tool_history", dumps(later))
+
+    def test_direct_media_uses_same_summary_without_a_tool_call(self):
+        t = make()
+        t.media_notes = SimpleNamespace(rows=[{"number": 1}])
+        self.p.project(t, [user("看一下")], True)
+        self.assertFalse(t.tool_names)
+        brief = "【媒体1】窗外在下雨。【/媒体1】"
+        r = final(tool_summary=brief)
+        r.tools_call_args[0]["game_content"] = "下雨了。" + brief
+        self.b.complete(t, r)
+        self.assertEqual(r.completion_text, "下雨了。")
+        self.assertEqual(t.pending[1]["tool_summary"], brief)
+        self.assertEqual(t.media_summary, brief)
+        self.assertNotIn(brief, dumps(t.steps))
 
     def test_media_plain_reply(self):
         t = make(structured=False)
