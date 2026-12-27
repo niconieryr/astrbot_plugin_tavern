@@ -73,6 +73,12 @@ def assemble(turn, examples):
         if key in skipped:
             continue
         text = edits.get(key, {}).get("text", m["text"]).strip()
+        if m.get("need") == "structured":
+            text = (
+                text.replace("soliumbra_reply", "say")
+                .replace("soliumbra_say", "say")
+                .replace("game_content", "text")
+            )
         if m["slot"] != "tail":
             text = f"【B · {m['title']}】\n{text}"
         slots[m["slot"]].append(text)

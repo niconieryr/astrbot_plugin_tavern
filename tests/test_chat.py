@@ -39,7 +39,7 @@ def final(text):
         "tool",
         tools_call_name=[NAME],
         tools_call_ids=["final"],
-        tools_call_args=[{"game_content": text}],
+        tools_call_args=[{"text": text}],
     )
 
 

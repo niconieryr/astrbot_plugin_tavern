@@ -104,7 +104,7 @@ class HistoryPictures(unittest.TestCase):
             "tool",
             tools_call_name=[NAME],
             tools_call_ids=["f"],
-            tools_call_args=[{"game_content": body, "tool_summary": summary}],
+            tools_call_args=[{"text": body, "tool_summary": summary}],
         )
         self.bridge.complete(t, reply)
         self.assertEqual(reply.completion_text, body)

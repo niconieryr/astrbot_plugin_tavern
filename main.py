@@ -11,6 +11,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
+from .streaming import Delivery
 from .gallery import deliveries
 from .context_policy import examples_from
 from .panel import Panel
@@ -23,12 +24,20 @@ from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import MODES, Turn, digest, entries, mode_name, route
 
 TURN = "astrbot_plugin_tavern:turn"
+ECHOES = "astrbot_plugin_tavern:delivered"
 SENT = "astrbot_plugin_tavern:sent"
 MEDIA_NOTES = "astrbot_plugin_native_media:tool_summary_v1"
 
 
 def session(event):
     return "mode_" + digest(str(event.get_self_id()), event.unified_msg_origin)
+
+
+async def selected_provider(context, event):
+    selected = event.get_extra("selected_provider")
+    if selected:
+        return context.get_provider_by_id(selected)
+    return await context.get_using_provider_async(event.unified_msg_origin)
 
 
 class Tavern(Star):
@@ -126,6 +135,41 @@ class Tavern(Star):
         if len(self.stats) > 256:
             self.stats.popitem(last=False)
 
+    @filter.on_waiting_llm_request(priority=-200)
+    async def presentation(self, event: AstrMessageEvent):
+        # Only the provider should stream. The QQ adapter otherwise re-splits
+        # punctuation and sends our already delivered messages a second time.
+        if event.get_platform_name() not in (
+            "aiocqhttp",
+            "onebot",
+        ) or not self.config.get("structured", True):
+            return
+        if (await self.current(event))[0] == "关闭":
+            return
+        provider = await selected_provider(self.context, event)
+        if (
+            getattr(provider, "provider_config", {}).get("type")
+            == "googlegenai_chat_completion"
+        ):
+            event.set_extra("enable_streaming", False)
+
+    @filter.on_decorating_result(priority=10000)
+    async def delivered(self, event: AstrMessageEvent):
+        from astrbot.api.message_components import Plain
+
+        echoes = event.get_extra(ECHOES)
+        result = event.get_result()
+        if not echoes or not result or not result.is_llm_result() or not result.chain:
+            return
+        if all(isinstance(c, Plain) for c in result.chain):
+            body = "".join(c.text for c in result.chain)
+            if body == "".join(echoes):
+                echoes.clear()
+                event.clear_result()
+            elif body in echoes:
+                echoes.remove(body)
+                event.clear_result()
+
     @filter.on_llm_request(priority=-200)
     async def prepare(self, event: AstrMessageEvent, req: ProviderRequest):
         if event.get_platform_name() not in ("aiocqhttp", "onebot"):
@@ -134,12 +178,7 @@ class Tavern(Star):
         mode, _ = await self.current(event)
         if mode == "关闭":
             return
-        selected = event.get_extra("selected_provider")
-        provider = (
-            self.context.get_provider_by_id(selected)
-            if selected
-            else await self.context.get_using_provider_async(event.unified_msg_origin)
-        )
+        provider = await selected_provider(self.context, event)
         key = session(event)
         cid = getattr(req.conversation, "cid", None)
         config = dict(self.config)
@@ -201,6 +240,22 @@ class Tavern(Star):
         if not self.bridge.start(turn):
             self.record(key, "当前供应商不适用，已沿用原请求。")
             return
+        if (
+            turn.strict
+            and not host.get("content_safety", {}).get("also_use_in_response")
+            and getattr(event, "source", None) not in ("cron", "background_task")
+            and event.get_extra("action_type") != "live"
+            and callable(getattr(event, "send", None))
+        ):
+
+            def notify():
+                if turn.config.get("inspect_body") and not turn.cleared:
+                    self.bridge.inspector.store.notify()
+
+            turn.delivery = Delivery(
+                event, key, notify, config.get("say_interval_ms", 500)
+            )
+            event.set_extra(ECHOES, turn.echoes)
         notes = event.get_extra(MEDIA_NOTES)
         if turn.strict and getattr(notes, "claimed", None) is False:
             notes.claimed = True

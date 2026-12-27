@@ -1,7 +1,6 @@
 """Send-only Gemini projection for AstrBot 4.30.5's native agent runner."""
 
 import inspect
-import re
 from copy import deepcopy
 from collections import deque
 from contextlib import aclosing
@@ -17,13 +16,14 @@ from .followups import restore_flags
 from .inspection import Inspector, clean
 from .visuals import summarize
 from .preset import Preset
-from .speech import SAY, SayTool, install, arguments
+from .speech import SAY, SayTool, install, arguments, spoken_text
+from .streaming import StreamTap, Batch
 
-NAME = "soliumbra_reply"
+NAME = SAY
 SEARCH_LIMIT = 5
 REPAIR = (
-    "上次未提交有效正文。不要重复已执行的操作。现在只调用 soliumbra_reply，"
-    "在 game_content 中写给对方的公开回复。禁止附带普通文本或分析。"
+    "上次未提交有效正文。不要重复已执行的操作。现在只调用 say，"
+    "在 text 中写给对方的公开回复。禁止附带普通文本或分析。"
 )
 
 CONTEXT = FunctionTool(
@@ -70,24 +70,24 @@ def keep_calls(reply, keep):
 
 REPLY = FunctionTool(
     name=NAME,
-    description="提交本轮最终消息。需要查资料或播放时先使用真实工具，完成后再单独提交最终消息。",
+    description="发送一条 QQ 消息。可在同一响应调用多次，也可与查询并用。整轮结束时只在最后一条填写总结、留言和归档。",
     parameters={
         "type": "object",
         "properties": {
-            "game_content": {
+            "text": {
                 "type": "string",
                 "description": "直接发给对方的夏目安安的原话，无角色名前缀",
             },
             "summary": {
                 "type": "string",
-                "description": "只概括公开的聊天事实，至多八十字，不推测心理",
+                "description": "只在整轮最后一次 say 概括公开的聊天事实，至多八十字，不推测心理",
             },
             "comment": {
                 "type": "string",
                 "description": "可选。安安有想额外说的话，可以在这里给后台读者留一句简短的感想。不会发到 QQ，不重复正文或小总结，不写推理、隐私或工具原文。没有想说的就省略。",
             },
         },
-        "required": ["game_content"],
+        "required": ["text"],
     },
 )
 
@@ -100,18 +100,20 @@ def reply_tool(turn):
     if summary == "关闭":
         props.pop("summary")
     if summary == "必填":
+        props["summary"]["description"] += "最终一条必填，其余填空字符串。"
         required.append("summary")
     # Keep the declaration identical before and after a tool returns.
     props["tool_summary"] = {
         "type": "string",
-        "description": "本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。",
+        "description": "中途和非末条填空字符串。最后一条若本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。",
     }
-    required.append("tool_summary")
+
     props["chapter"] = {
         "type": "string",
         "description": "仅当本轮末尾的 context(sync) 含 chapter_request 时，按指定范围概括公开对话，最多四百字。其余情况必须填空字符串。",
     }
-    required.append("chapter")
+
+    required.extend(["tool_summary", "chapter"])
     tool.parameters["propertyOrdering"] = list(props)
     return tool
 
@@ -169,6 +171,7 @@ class Bridge:
         self.bindings = {}
         self.traces = deque(maxlen=40)
         self.inspector = Inspector(path)
+        self.tap = StreamTap()
 
     def start(self, turn):
         if not self.bind(turn.provider):
@@ -214,6 +217,7 @@ class Bridge:
         if len(matches) != 1:
             return None, kwargs
         turn = matches[0]
+        turn.batch = None
         turn.parts = parts
         if turn.artroom:
             turn.artroom.targets = {}
@@ -228,7 +232,7 @@ class Bridge:
             tools = kwargs.get("func_tool")
             say = tools.get_tool(SAY) if tools else None
             turn.say = say if isinstance(say, SayTool) else None
-            allowed = not tools or not tools.get_tool(NAME)
+            allowed = say is None or turn.say is not None
             modalities = provider.provider_config.get("modalities")
             projected = self.preset.project(
                 turn,
@@ -258,7 +262,9 @@ class Bridge:
                 )
             if turn.structured:
                 # Private wire declaration only. Never install a callable in AstrBot.
-                declared = [*ordered, reply_tool(turn)]
+                declared = [t for t in ordered if t is not turn.say] + [
+                    reply_tool(turn)
+                ]
                 if turn.stats["context_tools"]:
                     declared.append(deepcopy(CONTEXT))
                 request["func_tool"] = ToolSet(tools=declared)
@@ -302,7 +308,10 @@ class Bridge:
         images = turn.playback and turn.playback.current
         has_results = bool(turn.tool_names or artwork or media or images)
         names = reply.tools_call_name
-        speaking = turn.structured and turn.say is not None and SAY in names
+        speaking = False
+        batch = turn.batch
+        deliveries = batch.rows if batch else []
+        bodies = []
         output = None
         if turn.capture is not None:
             output = {
@@ -314,8 +323,7 @@ class Bridge:
                         "id": reply.tools_call_ids[i]
                         if i < len(reply.tools_call_ids)
                         else None,
-                        "reply": turn.structured
-                        and (name == NAME or (speaking and name == SAY)),
+                        "reply": turn.structured and name == NAME,
                     }
                     for i, (name, args) in enumerate(zip(names, reply.tools_call_args))
                 ],
@@ -325,53 +333,53 @@ class Bridge:
         turn.pending = None
         if turn.structured and NAME in names:
             keep = [i for i, n in enumerate(names) if n != NAME]
-            # A final answer paired only with speech is already complete.
-            if speaking and all(names[i] == SAY for i in keep):
-                keep = []
-                speaking = False
-            answers = [
-                arguments(args)
-                for n, args in zip(names, reply.tools_call_args)
-                if n == NAME
-            ]
-            if not keep:
+            answers = []
+            sent = {r["text"] for r in deliveries if r["status"] == "sent"}
+            for i, name in enumerate(names):
+                if name != SAY:
+                    continue
+                answer = arguments(reply.tools_call_args[i])
+                text = spoken_text(answer)
+                if text in bodies or (deliveries and text not in sent):
+                    text = ""
+                if keep:
+                    if not turn.say or (not batch and text == turn.say.last):
+                        text = ""
+                    reply.tools_call_args[i] = {"text": text}
+                    if text:
+                        turn.say.last = text
+                if text:
+                    bodies.append(text)
+                    answers.append(answer)
+            raw = "\n".join(bodies)
+            if keep:
+                speaking = bool(raw)
+                if not turn.say:
+                    keep_calls(reply, keep)
+            else:
                 reply.role = "assistant"
-                bodies = []
-                for answer in answers:
-                    value = answer.get("game_content")
-                    if not isinstance(value, str):
-                        continue
-                    if media or images:
-                        value = re.sub(
-                            r"【((?:媒体|图像)\d+)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+】",
-                            "",
-                            value,
-                            flags=re.S,
-                        )
+                if answers:
+                    answer = answers[-1]
                     collect_extras(extras, answer)
-                    text, short = visible(value, extras=extras)
-                    if text and text not in bodies:
-                        bodies.append(text)
+                    _, short = visible(answer["text"], extras=extras)
                     if isinstance(answer.get("summary"), str):
-                        short = visible(answer["summary"])[0] or short
-                    summary = summary or short
+                        summary = visible(answer["summary"])[0] or short
+                    else:
+                        summary = short
                     if has_results and isinstance(answer.get("tool_summary"), str):
-                        brief = clean(visible(answer["tool_summary"])[0])
-                        if brief and brief not in tool_summary.split("\n"):
-                            tool_summary = "\n".join(
-                                filter(None, [tool_summary, brief])
-                            )
+                        tool_summary = clean(visible(answer["tool_summary"])[0])
                     if turn.chapter_key and isinstance(answer.get("chapter"), str):
                         chapter = visible(answer["chapter"])[0]
-                raw = "\n".join(bodies)
+                keep_calls(reply, [])
                 transport = "结构化回复"
-            else:
-                raw = ""
-            keep_calls(reply, keep)
-        if speaking:
-            raw = turn.say.select(reply)
         tool_notes = []
         body, short = visible(raw, tool_notes=tool_notes, extras=extras)
+        if bodies:
+            body = raw
+        if batch and body and deliveries:
+            turn.echoes.append(body)
+        if batch and deliveries and not bodies:
+            can_retry = False
         invalid = turn.strict and not reply.tools_call_name and not body
         if invalid:
             transport = "格式重试" if can_retry else "已拦截"
@@ -404,7 +412,19 @@ class Bridge:
             )
         else:
             transport = "工具调用"
-        record(turn, reply, transport, [n for n in names if n != SAY or not turn.say])
+        record(turn, reply, transport, [n for n in names if n != SAY])
+        if batch:
+            step = turn.steps[-1]
+            step["streamed"] = True
+            step["say_count"] = sum(r["status"] == "sent" for r in deliveries)
+            if batch.received_ms is not None:
+                step["stream_ms"] = batch.received_ms
+            if output is not None:
+                output["deliveries"] = deliveries
+            if batch.interrupted:
+                step["interrupted"] = True
+        if not reply.tools_call_name and bodies and turn.pending:
+            turn.pending[1]["say_lengths"] = [len(b) for b in bodies]
         if transport == "工具调用" and body and speaking:
             turn.steps[-1]["speech"] = SAY
         if blocked or invalid:
@@ -486,16 +506,29 @@ class Bridge:
         ):
             return False
 
-        @wraps(ask)
-        async def chat(*args, **kwargs):
-            turn, request = (
-                self.prepare(provider, kwargs) if not args else (None, kwargs)
-            )
+        async def receive(turn, request):
+            with self.inspector.tracking(turn):
+                if (
+                    turn
+                    and turn.structured
+                    and turn.delivery
+                    and self.tap.bind(provider)
+                ):
+                    turn.batch = Batch(turn)
+                    return await turn.batch.consume(
+                        stream(**{**request, "request_max_retries": 1})
+                    )
+                return await ask(**request)
+
+        async def respond(turn, request, args, kwargs):
             if request is None:
                 return LLMResponse("assistant", completion_text="")
             try:
-                with self.inspector.tracking(turn):
-                    answer = await ask(*args, **request)
+                answer = (
+                    await receive(turn, request)
+                    if turn
+                    else await ask(*args, **request)
+                )
                 check_context(turn, answer)
             except Exception as exc:
                 if not self.retry_text(turn, exc):
@@ -503,15 +536,28 @@ class Bridge:
                 turn, request = self.prepare(provider, kwargs)
                 if request is None:
                     return LLMResponse("assistant", completion_text="")
-                with self.inspector.tracking(turn):
-                    answer = await ask(*args, **request)
+                answer = (
+                    await receive(turn, request)
+                    if turn
+                    else await ask(*args, **request)
+                )
             if turn and self.complete(turn, answer, request, can_retry=True):
                 request = self.repair(turn, request)
-                with self.inspector.tracking(turn):
-                    answer = await ask(*args, **request)
+                answer = (
+                    await receive(turn, request)
+                    if turn
+                    else await ask(*args, **request)
+                )
                 check_context(turn, answer)
                 self.complete(turn, answer, request)
             return answer
+
+        @wraps(ask)
+        async def chat(*args, **kwargs):
+            turn, request = (
+                self.prepare(provider, kwargs) if not args else (None, kwargs)
+            )
+            return await respond(turn, request, args, kwargs)
 
         @wraps(stream)
         async def streaming(*args, **kwargs):
@@ -522,6 +568,9 @@ class Bridge:
                 yield LLMResponse("assistant", completion_text="")
                 return
 
+            if turn and turn.structured and turn.delivery:
+                yield await respond(turn, request, args, kwargs)
+                return
             if not turn:
                 async with aclosing(stream(*args, **request)) as src:
                     async for item in src:
@@ -571,10 +620,13 @@ class Bridge:
 
     def close(self):
         for turn in list(self.active.values()):
+            if turn.delivery:
+                turn.delivery.cancel()
             if turn.detach_send:
                 turn.detach_send()
             if turn.detach:
                 turn.detach()
+        self.tap.close()
         self.inspector.close()
         self.traces.clear()
         self.active.clear()

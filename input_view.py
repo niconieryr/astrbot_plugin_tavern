@@ -57,7 +57,7 @@ def envelope(part):
         if result:
             if not isinstance(result, dict):
                 return
-            if result.get("name") != "soliumbra_reply" and not (
+            if result.get("name") not in ("say", "soliumbra_reply") and not (
                 result.get("name") == "context"
                 and result.get("id") == "call_sync_final"
             ):
@@ -217,7 +217,7 @@ def describe(body):
         tool = msg["role"] == "tool"
         if (
             tool
-            and msg.get("name") != "soliumbra_reply"
+            and msg.get("name") not in ("say", "soliumbra_reply")
             and not (
                 msg.get("name") == "context"
                 and msg.get("tool_call_id") == "call_sync_final"

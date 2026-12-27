@@ -682,8 +682,7 @@ async function simulate(){
     out.append(budgetReport(r.stats),chart(r.sizes));
     out.append(el("p","临时资料 "+r.stats.temporary+" 条 · 去重 "+r.stats.duplicates+" 条 · 清洗历史 "+r.stats.cleaned+" 轮"));
     if(r.context_schema)detail("上下文工具 · context",JSON.stringify(r.context_schema,null,2));
-    if(r.say_schema)detail("中途发言 · soliumbra_say",JSON.stringify(r.say_schema,null,2));
-    if(r.schema)detail("回复工具 · "+r.choice,JSON.stringify(r.schema,null,2));
+    if(r.schema)detail("回复工具 · say · "+r.choice,JSON.stringify(r.schema,null,2));
     if(r.summary)detail("提取的小总结",r.summary);
     for(const [i,m] of r.messages.entries()){
       if(m.tool_calls?.length){
@@ -691,7 +690,7 @@ async function simulate(){
         continue;
       }
       if(m.role==="tool"){
-        const label=m.name==="context"?(m.tool_call_id==="call_sync_final"?"末尾同步":"初始设定"):m.name==="soliumbra_say"?"中途发言记录":"下一条用户消息";
+        const label=m.name==="context"?(m.tool_call_id==="call_sync_final"?"末尾同步":"初始设定"):m.name==="soliumbra_say"||m.name==="say"&&!m.tool_call_id?.startsWith("call_hist_")?"中途发言记录":"下一条用户消息";
         detail(label+" · "+m.name,pretty(m.content),i===r.messages.length-1);
         continue;
       }
@@ -867,7 +866,9 @@ function inputContent(host,row,gallery=null){
 }
 function drawChat(disabled,prepend){
   const follow=nearBottom(),height=scroller.scrollHeight,top=scroller.scrollTop;
-  const items=[...feed.values()].sort((a,b)=>a.seq-b.seq);
+  const live=new Map(activeChat.map(row=>[row.turn_id,row.live_say]));
+  const items=[...feed.values()].map(t=>live.get(t.turn_id)?.length?
+    {...t,live_say:live.get(t.turn_id).filter(r=>r.step>t.steps)}:t).sort((a,b)=>a.seq-b.seq);
   const running=new Set(activeChat.map(t=>t.turn_id));
   items.push(...activeChat.filter(t=>!feed.has(t.turn_id)));
   // Preserve live DOM, image elements, text selection and focus across updates.
@@ -892,7 +893,7 @@ function drawChat(disabled,prepend){
       place("day:"+t.turn_id,date,()=>el("div",date,"day"));day=date;
     }
     const active=running.has(t.turn_id);
-    const version=t.revision?t.revision+":"+active:JSON.stringify(t);
+    const version=t.revision?t.revision+":"+active+JSON.stringify(t.live_say||[]):JSON.stringify(t);
     place("turn:"+t.turn_id,version,()=>chatTurn(t,active));
   }
   if(!items.length)place("empty",!!disabled,()=>el("div",disabled?"记录已暂停，历史仍保留。开启记录详情并保存后可查看。":"等待安安的下一次对话…","empty"));
@@ -1094,8 +1095,8 @@ function segments(body,images=[]){
       }
     }
     function answer(args){
-      field("",args?.game_content??args,"安安的回复");
-      card.preview=asText(args?.game_content??args);
+      field("",args?.text??args?.game_content??args,"安安的回复");
+      card.preview=asText(args?.text??args?.game_content??args);
       if(args?.summary)field("小总结",args.summary);
       if(args?.options)field("选项 · 未发送",args.options);
       if(args?.comment)field("额外留言 · 未发送",args.comment);
@@ -1103,14 +1104,14 @@ function segments(body,images=[]){
       if(args?.chapter)field("阶段总结",args.chapter);
     }
     function invoke(name,args,id){
-      if(name==="soliumbra_reply")answer(args);
+      if(name==="soliumbra_reply"||name==="say")answer(args);
       else if(name==="soliumbra_say")field("安安",args?.text||"空白或重复，已略过","中途发言");
       else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))field(name,args.query,"上下文回放");
       else field(name,args,"工具调用");
     }
     function returned(name,value,id){
-      if(name==="soliumbra_reply"&&(value?.user_input!==undefined||Array.isArray(value?.messages)))payload(value);
-      else if(name==="soliumbra_say")field("中途发言",value,"发言记录");
+      if((name==="soliumbra_reply"||name==="say")&&(value?.user_input!==undefined||Array.isArray(value?.messages)))payload(value);
+      else if(name==="soliumbra_say"||name==="say")field("中途发言",value,"发言记录");
       else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))payload(value);
       else field(name,value,"工具返回");
     }
@@ -1132,7 +1133,7 @@ function segments(body,images=[]){
       const value=parsePart(p?.text??p);
       if(guide)add(num+guide,value);
       else if(value===CONTEXT_START)field("",value,"预设开场");
-      else if(value?.soliumbra_reply)answer(value.soliumbra_reply);
+      else if(value?.say||value?.soliumbra_reply)answer(value.say||value.soliumbra_reply);
       else if(value?.user_input!==undefined||Array.isArray(value?.messages)||value?.context==="sync"||value?.depth_injections)payload(value);
       else if(value!==""&&value!=null)field("",value,msg.role==="user"?"用户消息":"模型消息");
     }
@@ -1155,8 +1156,18 @@ function outputRows(step,full){
   if(o.blocked_chars!==undefined){
     add(o.blocked_chars?"已拦截非结构化文本":"未收到有效正文",["", (o.blocked_chars?o.blocked_chars+" 字符，未发送、未保存原文。":"")+(step.transport==="格式重试"?"已要求模型按格式重新提交。":step.transport==="已拦截"?"已停止发送。":"")]);
   }
+  const delivered=o.deliveries||[];
+  for(const r of delivered){
+    const at=ms=>clockText(ms/1000)+"."+String(ms%1000).padStart(3,"0");
+    const state={sent:"已发送",queued:"排队中",failed:"发送未确认",cancelled:"已取消"}[r.status]||"未确认";
+    const fields=[["正文",r.text],["流式接收",at(r.received_ms)+" · 请求后 "+elapsed(r.offset_ms)]];
+    if(r.start_ms)fields.push(["等待发送",Math.max(0,r.start_ms-r.received_ms)+" 毫秒"]);
+    if(r.sent_ms)fields.push(["发送完成",at(r.sent_ms)]);
+    add("发言 "+r.number+" · "+state,...fields);
+    rows.at(-1).open=true;
+  }
   const spoken=step.transport==="工具调用"&&o.visible;
-  if(spoken){
+  if(spoken&&!delivered.length){
     add(!full&&o.calls?.some(c=>c.reply&&c.name==="soliumbra_say")?"中途发言 · soliumbra_say":"中途发言",["正文",o.visible]);
     rows.at(-1).open=true;
   }
@@ -1184,14 +1195,14 @@ function outputRows(step,full){
     row.preview=[call.args?.query??call.args?.keyword??asText(call.args),label,source||"未确认"].join(" · ");
     row.tool=true;
   }
-  if(!spoken&&(o.visible||o.summary||o.comment||o.chapter||o.tool_summary)){
+  if(!spoken&&((!delivered.length&&o.visible)||o.summary||o.comment||o.chapter||o.tool_summary)){
     const fields=[];
-    if(o.visible)fields.push(["正文",o.visible]);
+    if(!delivered.length&&o.visible)fields.push(["正文",o.visible]);
     if(o.summary)fields.push(["本轮小总结",o.summary]);
     if(o.comment)fields.push(["额外留言 · 未发送",o.comment]);
     if(Object.hasOwn(o,"tool_summary"))fields.push(["本轮工具摘要",o.tool_summary||"未生成，历史不会截取工具原文。"]);
     if(o.chapter)fields.push(["阶段总结",o.chapter]);
-    add(step.transport==="工具调用"?"中间文本":"最终回复",...fields);
+    add(delivered.length?"本轮归档 · 不发送到 QQ":step.transport==="工具调用"?"中间文本":"最终回复",...fields);
     rows.at(-1).open=true;
   }
   return rows;
@@ -1218,13 +1229,14 @@ function toolTitle(name){
   return Object.hasOwn(titles,name)?titles[name]:name;
 }
 function stepTitle(step){
+  if(step.interrupted)return "流式中断 · 保留已发消息";
   if(step.transport==="格式重试")return "格式不符 · 重新请求";
   if(step.transport==="已拦截")return "格式不符 · 已停止发送";
-  if(step.transport!=="工具调用")return "生成回复";
+  if(step.transport!=="工具调用")return step.say_count?"流式回复 · "+step.say_count+" 条":"生成回复";
   const names=(step.tools||[]).filter(n=>n!=="soliumbra_reply");
   if(!names.length&&step.speech)return "中途发言";
   const kinds=[...new Set(names.map(toolTitle))];
-  return (step.speech?"中途发言 → ":"")+(kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
+  return (step.speech?(step.say_count?step.say_count+" 条发言 → ":"中途发言 → "):"")+(kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
 }
 function drawRows(list,rows,query,mode="flow"){
   const matches=rows.filter(row=>!query||[row.title,row.meta,row.preview,...row.fields.flat()].join(" ").toLowerCase().includes(query));
@@ -1300,6 +1312,7 @@ function renderDetail(d,turn,state){
     const time=el("span",when,"step-time");
     time.title=step.request_at?"模型请求开始 → 返回 · 浏览器本地时间":"模型返回 · 浏览器本地时间";
     if(Number.isFinite(step.duration_ms))time.append(el("b",elapsed(step.duration_ms)));
+    if(Number.isFinite(step.stream_ms))time.append(el("span","收流 "+elapsed(step.stream_ms)));
     heading.append(el("span",String(step.step),"step-num"),title,time);
     node.append(heading);
     const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");

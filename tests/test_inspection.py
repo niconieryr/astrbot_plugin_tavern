@@ -51,7 +51,7 @@ class Provider:
         return LLMResponse(
             "tool",
             tools_call_name=[NAME],
-            tools_call_args=[dict(game_content="好", summary="排练")],
+            tools_call_args=[dict(text="好", summary="排练")],
             tools_call_ids=["demo"],
             reasoning_content="NEVER",
         )
@@ -170,7 +170,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
             tools_call_ids=["answer"],
             tools_call_args=[
                 dict(
-                    game_content="下午见",
+                    text="下午见",
                     summary="约在下午排练",
                     comment="期待合奏",
                     tool_summary="查询时间",

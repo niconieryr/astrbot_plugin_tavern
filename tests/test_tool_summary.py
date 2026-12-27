@@ -41,7 +41,7 @@ def final(**fields):
     return LLMResponse(
         "tool",
         tools_call_name=[NAME],
-        tools_call_args=[dict(game_content="见面吧", **fields)],
+        tools_call_args=[dict(text="见面吧", **fields)],
         tools_call_ids=["abc"],
         tools_call_extra_content={"abc": {"google": {"thought_signature": "c2ln"}}},
     )
@@ -152,8 +152,8 @@ class ToolSummaryTests(unittest.TestCase):
                         replay[5]["tool_calls"][0]["function"]["arguments"]
                     )
                 else:
-                    reply = json.loads(replay[2]["content"])["soliumbra_reply"]
-                self.assertEqual(reply["game_content"], "见面吧")
+                    reply = json.loads(replay[2]["content"])["say"]
+                self.assertEqual(reply["text"], "见面吧")
                 self.assertEqual("tool_summary" in reply, budget == 0)
                 self.assertEqual(nxt.stats["matched"], 1)
                 wire = dumps(replay)
@@ -190,7 +190,7 @@ class ToolSummaryTests(unittest.TestCase):
         history = [user("问题"), *batch, assistant("结论"), user("继续")]
         out = self.p.project(make(), history, True)
         reply = json.loads(out[5]["tool_calls"][0]["function"]["arguments"])
-        self.assertEqual(reply, {"game_content": "结论"})
+        self.assertEqual(reply, {"text": "结论"})
         self.assertNotIn("保密", dumps(out))
 
     def test_steer_and_legacy(self):
@@ -210,7 +210,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
             reply_tool(t).parameters["required"],
-            ["game_content", "tool_summary", "chapter"],
+            ["text", "tool_summary", "chapter"],
         )
         self.b.complete(t, final())
         self.assertEqual(t.steps[-1]["tool_summary_chars"], 0)
@@ -229,7 +229,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertFalse(t.tool_names)
         brief = "【媒体1】窗外在下雨。【/媒体1】"
         r = final(tool_summary=brief)
-        r.tools_call_args[0]["game_content"] = "下雨了。" + brief
+        r.tools_call_args[0]["text"] = "下雨了。" + brief
         self.b.complete(t, r)
         self.assertEqual(r.completion_text, "下雨了。")
         self.assertEqual(t.pending[1]["tool_summary"], brief)

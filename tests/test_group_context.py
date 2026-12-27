@@ -131,7 +131,7 @@ class GroupTests(unittest.TestCase):
         )
         self.assertIn("deactivated_d0", dumps(result["messages"]))
         self.assertEqual(result["text"], "好")
-        self.assertEqual(result["replay"], {"game_content": "好", "comment": "旁注"})
+        self.assertEqual(result["replay"], {"text": "好", "comment": "旁注"})
 
 
 class ReplayTests(unittest.TestCase):
@@ -179,7 +179,7 @@ class ReplayTests(unittest.TestCase):
             tools_call_ids=["fake"],
             tools_call_args=[
                 {
-                    "game_content": "<think>内部</think><game>八点见</game><comment>备注</comment>",
+                    "text": "<think>内部</think><game>八点见</game><comment>备注</comment>",
                     "summary": "约好时间",
                     "options": ["甲", "乙"],
                     "tool_summary": "查到排练时间",
@@ -205,7 +205,7 @@ class ReplayTests(unittest.TestCase):
                 out = Preset().project(t, history, True)
                 self.assertEqual(
                     answer(out),
-                    {"game_content": "八点见", "tool_summary": "查到排练时间", **keep},
+                    {"text": "八点见", "tool_summary": "查到排练时间", **keep},
                 )
                 base = tool_payloads(out)[0]
                 self.assertEqual(base["sender"]["id"], "12")

@@ -71,7 +71,7 @@ def rows_of(part):
     if isinstance(part, dict):
         response = part.get("functionResponse") or part.get("function_response")
         if isinstance(response, dict):
-            if response.get("name") not in ("context", "soliumbra_reply"):
+            if response.get("name") not in ("context", "say", "soliumbra_reply"):
                 return []
             part = response.get("response")
             if isinstance(part, dict):
@@ -109,6 +109,7 @@ def positions(body, active):
             if message.get("role") in ("user", "tool"):
                 if message["role"] == "tool" and message.get("name") not in (
                     "context",
+                    "say",
                     "soliumbra_reply",
                 ):
                     rows = []

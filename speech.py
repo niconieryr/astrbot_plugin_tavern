@@ -1,6 +1,7 @@
-"""A request-local speech channel carried by AstrBot's normal message stream."""
+"""Request-local speech declarations, public text filtering and acknowledgements."""
 
 import json
+import re
 
 from astrbot.api import FunctionTool, ToolSet
 
@@ -19,55 +20,48 @@ def arguments(value):
 
 def spoken_text(value):
     raw = arguments(value).get("text")
-    return visible(raw)[0].strip() if isinstance(raw, str) else ""
+    if not isinstance(raw, str):
+        return ""
+    raw = re.sub(
+        r"【((?:媒体|图像)\d+)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+】",
+        "",
+        raw,
+        flags=re.S,
+    )
+    return visible(raw)[0].strip()
 
 
-SAY = "soliumbra_say"
+SAY = "say"
 SAY_SCHEMA = {
     "type": "object",
-    "properties": {
-        "text": {"type": "string", "description": "此刻要发到聊天里的简短原话。"}
-    },
+    "properties": {"text": {"type": "string", "description": "本条要发的聊天原话。"}},
     "required": ["text"],
 }
 SAY_RULE = (
-    "调用真实工具前想先说一句时，在同一次输出里调用 soliumbra_say(text) 和真实工具。"
-    "画图、自拍等需要等待时，适合先用自己的口吻接一句。也可以直接调用真实工具。"
-    "每步最多说一句，不重复报进度，不提前宣布成功。中途消息会作为你的独立发言，"
-    "不用再复述。整轮只在最后填写总结，中途发言不计入工具摘要。"
+    "只用 say(text) 发言。每次调用发送一条独立 QQ 消息，需要几条就在同一次响应按顺序调用几次，不用等发送确认。"
+    "短回复一条就好，按语义自然分条，禁止重复。只在 text 写公开原话，禁止附带普通文本、分析、后台标记或隐私。"
+    "只有整轮结束的最后一次 say 才填写归档字段。之前的 say 只在 text 写正文，必需的归档字段填空字符串。"
+    "本轮有真实工具结果或新附件时，在最后一条的 tool_summary 统一概括，按要求保留附件编号。"
+    "若附件提示提及旧的回复工具，统一使用最后一次 say。"
+)
+MIX_RULE = (
+    "需要等待时，可以在同一次响应先用 say 接一句并同时调用真实工具。也可静默查。"
+    "只要本次还调用其他工具，所有 say 都是中途发言，归档字段留空，不报未完成的结果。"
+    "工具结果回来后再用 say 作答，不重复已经发出的消息。"
 )
 
 
 class SayTool(FunctionTool):
-    """Only acknowledge here. The runner publishes completion_text before tools."""
+    """Runner acknowledgement only. Real sends belong to the request's queue."""
 
     def __init__(self):
-        super().__init__(
-            name=SAY,
-            description="可选的中途发言。与要执行的工具一起调用，先说一句再做事。不能代替最终回复。",
-            parameters=SAY_SCHEMA,
-        )
+        super().__init__(name=SAY, description="发一条公开消息", parameters=SAY_SCHEMA)
         self.last = ""
-
-    def select(self, reply):
-        # Keep the signed call, response order and image indices intact.
-        # Emit one cleaned message even if the model also wrote native text.
-        body = ""
-        for i, name in enumerate(reply.tools_call_name):
-            if name != SAY:
-                continue
-            text = spoken_text(reply.tools_call_args[i])
-            if body or text == self.last:
-                text = ""
-            reply.tools_call_args[i] = {"text": text}
-            if text:
-                body = self.last = text
-        return body
 
     async def call(self, context, **kwargs):
         if not kwargs.get("text"):
-            return "空白或重复发言已略过。请继续处理任务或提交最终回复。"
-        return "中途正文已交给聊天通道，无需重复。继续处理任务，最后用 soliumbra_reply 收尾。"
+            return "未发送，请勿重复。"
+        return "本条已交给聊天通道，无需重复。完成查询后用 say 作答。"
 
 
 def install(turn):

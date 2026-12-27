@@ -143,9 +143,9 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
             t,
             LLMResponse(
                 "tool",
-                tools_call_name=["soliumbra_reply"],
+                tools_call_name=["say"],
                 tools_call_ids=["a"],
-                tools_call_args=[{"game_content": "好"}],
+                tools_call_args=[{"text": "好"}],
             ),
             req,
         )
@@ -182,9 +182,9 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
                 reply = (
                     LLMResponse(
                         "tool",
-                        tools_call_name=["soliumbra_reply"],
+                        tools_call_name=["say"],
                         tools_call_ids=["a"],
-                        tools_call_args=[{"game_content": "好了"}],
+                        tools_call_args=[{"text": "好了"}],
                     )
                     if n
                     else LLMResponse(

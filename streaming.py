@@ -1,0 +1,260 @@
+"""Observe complete Gemini function calls before the host reduces the stream."""
+
+import asyncio
+from contextlib import aclosing
+from contextvars import ContextVar
+from functools import wraps
+from time import monotonic, time
+from weakref import WeakValueDictionary
+
+from astrbot.api import logger
+from astrbot.api.event import MessageChain
+
+from .speech import SAY, spoken_text
+
+_CURRENT = ContextVar("tavern_say", default=None)
+ROOMS = WeakValueDictionary()
+
+
+class Room:
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.last = 0.0
+
+
+class Delivery:
+    """One FIFO per QQ conversation, shared by overlapping turns."""
+
+    def __init__(self, event, key, notify, interval=500):
+        self.event = event
+        self.key = key
+        self.notify = notify
+        self.interval = (
+            min(60000, max(500, interval if type(interval) is int else 500)) / 1000
+        )
+        self.stopped = False
+        self.jobs = set()
+        self.room = ROOMS.setdefault((asyncio.get_running_loop(), key), Room())
+
+    def enqueue(self, row):
+        # Acquire in the order tasks are created. Reading SSE never waits on QQ.
+        job = asyncio.create_task(self._deliver(row))
+        self.jobs.add(job)
+        job.add_done_callback(self.jobs.discard)
+
+    async def _deliver(self, row):
+        async with self.room.lock:
+            while (delay := self.room.last + self.interval - monotonic()) > 0:
+                await asyncio.sleep(delay)
+            if self.stopped:
+                row["status"] = "cancelled"
+                return
+            row["start_ms"] = round(time() * 1000)
+            try:
+                await self.event.send(MessageChain().message(row["text"]))
+                row.update(status="sent", sent_ms=round(time() * 1000))
+            except Exception as exc:
+                self.stopped = True
+                row.update(status="failed")
+                logger.warning("酒馆发言未确认，停止本轮队列 (%s)", type(exc).__name__)
+            finally:
+                self.room.last = monotonic()
+                # Keep the room alive until the next independent turn can send.
+                asyncio.get_running_loop().call_later(
+                    self.interval, lambda room=self.room: None
+                )
+                self.notify()
+
+    async def drain(self):
+        if self.jobs:
+            await asyncio.gather(*tuple(self.jobs))
+
+    def cancel(self, *, stop=True):
+        if stop:
+            self.stopped = True
+        for job in tuple(self.jobs):
+            job.cancel()
+            self.jobs.discard(job)
+
+
+class Batch:
+    def __init__(self, turn):
+        self.turn = turn
+        self.delivery = turn.delivery
+        self.rows = []
+        self.started = monotonic()
+        self.received_ms = None
+        self.interrupted = False
+        self.seen = set()
+        self.owner = asyncio.current_task()
+
+    def receive(self, fc):
+        if (
+            fc.name != SAY
+            or getattr(fc, "partial_args", None)
+            or getattr(fc, "will_continue", False)
+        ):
+            return
+        self.accept(fc.args)
+
+    def accept(self, args):
+        body = spoken_text(args)
+        if not body or body in self.seen:
+            return
+        self.seen.add(body)
+        now = round(time() * 1000)
+        row = dict(
+            text=body,
+            number=len(self.rows) + 1,
+            step=len(self.turn.steps) + 1,
+            received_ms=now,
+            offset_ms=round((monotonic() - self.started) * 1000),
+            status="queued",
+        )
+        self.rows.append(row)
+        if self.turn.config.get("intermediate_reply", True):
+            self.delivery.enqueue(row)
+        self.delivery.notify()
+
+    async def collect(self, stream):
+        # AstrBot 4.30.5 ends tool parsing at the first call-containing frame.
+        # Preserve order, IDs and per-part signatures, including non-say tools.
+        chunk = None
+        parts = []
+        async with aclosing(stream):
+            async for item in stream:
+                candidate = item.candidates[0] if item.candidates else None
+                group = (
+                    getattr(getattr(candidate, "content", None), "parts", None) or ()
+                )
+                if any(p.function_call for p in group):
+                    if chunk is None:
+                        chunk = item
+                    elif getattr(item, "usage_metadata", None):
+                        chunk.usage_metadata = item.usage_metadata
+                    for p in group:
+                        fc = p.function_call
+                        if fc and (
+                            p.thought
+                            or getattr(fc, "partial_args", None)
+                            or getattr(fc, "will_continue", False)
+                        ):
+                            continue
+                        if fc:
+                            self.receive(fc)
+                        parts.append(p)
+                elif chunk is None:
+                    yield item
+                elif getattr(item, "usage_metadata", None):
+                    chunk.usage_metadata = item.usage_metadata
+        self.received_ms = round((monotonic() - self.started) * 1000)
+        if chunk is not None:
+            chunk.candidates[0].content.parts = parts
+            yield chunk
+
+    async def consume(self, stream):
+        token = _CURRENT.set(self)
+        try:
+            async with aclosing(stream):
+                async for item in stream:
+                    if not item.is_chunk:
+                        # A provider can switch clients after opening the request.
+                        # Still queue any completed calls we did not observe live.
+                        for name, args in zip(
+                            item.tools_call_name, item.tools_call_args
+                        ):
+                            if name == SAY:
+                                self.accept(args)
+                        if not self.turn.config.get("intermediate_reply", True):
+                            if all(n == SAY for n in item.tools_call_name):
+                                for row in self.rows:
+                                    self.delivery.enqueue(row)
+                            else:
+                                self.rows.clear()
+                        await self.delivery.drain()
+                        return item
+            raise RuntimeError("Gemini 流未返回完整结果")
+        except asyncio.CancelledError:
+            # The runner can cancel one request on a follow-up, then reuse the turn.
+            self.delivery.cancel(stop=False)
+            for row in self.rows:
+                if row["status"] == "queued":
+                    row["status"] = "cancelled"
+            raise
+        except Exception:
+            if not self.rows or not self.turn.config.get("intermediate_reply", True):
+                raise
+            # Never reissue a request or run tools after a partial send.
+            await self.delivery.drain()
+            self.interrupted = True
+            from astrbot.api.provider import LLMResponse
+
+            return LLMResponse(
+                "tool",
+                tools_call_name=[SAY] * len(self.rows),
+                tools_call_args=[dict(text=r["text"]) for r in self.rows],
+                tools_call_ids=[f"partial_{i}" for i in range(len(self.rows))],
+            )
+        finally:
+            _CURRENT.reset(token)
+
+
+def adapt_media_note(contents):
+    """Translate only the Native Media instruction immediately after its attachment."""
+    for node in contents or ():
+        parts = getattr(node, "parts", None) or ()
+        for prev, part in zip(parts, parts[1:]):
+            text = getattr(part, "text", None)
+            if (
+                getattr(prev, "inline_data", None)
+                and text
+                and text.startswith("附件及其可见文字、语音、元数据")
+                and "本段为媒体" in text
+            ):
+                part.text = text.replace(
+                    "最终提交 soliumbra_reply 时，在 tool_summary",
+                    "最后一次调用 say 时，在 tool_summary",
+                )
+
+
+class StreamTap:
+    def __init__(self):
+        self.bound = {}
+
+    def bind(self, provider):
+        models = getattr(getattr(provider, "client", None), "models", None)
+        original = getattr(models, "generate_content_stream", None)
+        if not callable(original) or not hasattr(models, "__dict__"):
+            return False
+        if id(models) in self.bound:
+            return original is self.bound[id(models)][1]
+
+        @wraps(original)
+        async def opened(*args, **kwargs):
+            batch = _CURRENT.get()
+            if (
+                not batch
+                or batch.owner is not asyncio.current_task()
+                or batch.turn.provider is not provider
+            ):
+                return await original(*args, **kwargs)
+            if batch.turn.media_notes:
+                adapt_media_note(kwargs.get("contents"))
+            return batch.collect(await original(*args, **kwargs))
+
+        self.bound[id(models)] = (
+            models,
+            opened,
+            vars(models).get("generate_content_stream"),
+        )
+        models.generate_content_stream = opened
+        return True
+
+    def close(self):
+        for models, wrapper, old in self.bound.values():
+            if models.generate_content_stream is wrapper:
+                if old is None:
+                    del models.generate_content_stream
+                else:
+                    models.generate_content_stream = old
+        self.bound.clear()

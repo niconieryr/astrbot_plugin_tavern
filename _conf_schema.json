@@ -121,15 +121,21 @@
   },
   "structured": {
     "type": "bool",
-    "description": "允许 Gemini 通过 soliumbra_reply 提交正文和小总结",
+    "description": "通过 say 逐条发送消息",
     "default": true,
-    "hint": "只发送 soliumbra_say.text 和 soliumbra_reply.game_content。无有效正文时纠正一次，仍无正文则停止发送。关闭后允许纯文本最终回复。"
+    "hint": "只发送 say.text，整轮最后一条附带小总结。无有效正文时纠正一次，仍无正文则停止发送。关闭后允许纯文本最终回复。"
   },
   "intermediate_reply": {
     "type": "bool",
     "description": "允许中途发言",
     "default": true,
-    "hint": "允许模型用 soliumbra_say 在实际工具执行前自然接话。需开启结构化回复。"
+    "hint": "允许模型用 say 在实际工具执行前自然接话。需开启结构化回复。"
+  },
+  "say_interval_ms": {
+    "type": "int",
+    "description": "同一会话最短发送间隔（毫秒）",
+    "default": 500,
+    "hint": "最低 500 毫秒。未满间隔的发言按顺序等待，不影响其他会话。"
   },
   "force_reply": {
     "type": "bool",

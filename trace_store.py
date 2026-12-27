@@ -340,6 +340,35 @@ class TraceStore:
                 row["at"] = user_time(first) or row["at"]
             row["answer_at"] = steps[-1]["at"]
             for step in steps:
+                if step.get("streamed"):
+                    snap = (
+                        latest
+                        if step["detail_id"] == row["latest"]
+                        else self.get(step["detail_id"])
+                    )
+                    sent = [
+                        dict(
+                            r,
+                            at=r.get("sent_ms", r["received_ms"]) / 1000,
+                            detail_id=step["detail_id"],
+                            source="say",
+                            intermediate=step["transport"] == "工具调用",
+                        )
+                        for r in snap["output"].get("deliveries", [])
+                    ]
+                    if sent and step == steps[-1] and not step.get("speech"):
+                        last = sent[-1]
+                        if last["status"] == "sent":
+                            row["answer"] = last["text"]
+                            row["answer_at"] = last["at"]
+                            row["last_say"] = sent.pop()
+                        else:
+                            row["answer"] = ""
+                            row["send_failed"] = True
+                    row["speech"].extend(sent)
+                    if step.get("interrupted"):
+                        row["interrupted"] = True
+                    continue
                 if not step.get("speech"):
                     continue
                 if step["speech"] == "native":

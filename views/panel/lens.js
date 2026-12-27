@@ -292,12 +292,13 @@ function chatTurn(turn,running){
     block.append(node);
     return node;
   }
-  const messages=[...(turn.followups||[]),...(turn.speech||[]),...(turn.sent_images||[])].sort(
+  const live=(turn.live_say||[]).map(r=>({...r,at:(r.sent_ms||r.received_ms)/1000,live:true}));
+  const messages=[...live,...(turn.followups||[]),...(turn.speech||[]),...(turn.sent_images||[])].sort(
     (a,b)=>a.step-b.step||(a.at||0)-(b.at||0));
   function reply(node,text,row){
     const card=el("button","","bubble bot-card");
     card.append(el("span",text,"bot-copy"));
-    card.disabled=!turn.latest;
+    card.disabled=!turn.latest||!!row?.live;
     card.onclick=()=>{
       if(row||!wide.matches||peekId===turn.turn_id&&peekVisible())openTurn(turn.turn_id,row);
       else selectPeek(turn);
@@ -309,8 +310,12 @@ function chatTurn(turn,running){
       const img=message(row,true,"");
       img.classList.add("sent-image");
       img.append(photoStrip([row]));
-    }else if(row.detail_id&&row.text){
-      const node=message(row,true,"中途发言");
+    }else if((row.detail_id||row.live)&&row.text){
+      const state={queued:"排队中",failed:"发送未确认",cancelled:"已取消"}[row.status];
+      const label=state||(row.live?"已发送":row.intermediate!==false?"中途发言":"");
+      const node=message(row,true,label);
+      node.classList.toggle("waiting-say",row.status==="queued");
+      node.classList.toggle("failed-say",row.status==="failed"||row.status==="cancelled");
       reply(node,row.text,row);
     }else{
       const node=message(row,false,row.steer?"补充发言":"");
@@ -320,9 +325,14 @@ function chatTurn(turn,running){
     }
   }
   const bot=message({at:turn.answer_at},true);
+  if(live.length&&!turn.answer){
+    bot.remove();
+    return block;
+  }
   if(messages.at(-1)?.kind==="sent"&&turn.answer)bot.classList.add("continuation");
   const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):"没有可展示的最终正文";
-  reply(bot,turn.answer||pending);
+  reply(bot,turn.answer||(turn.send_failed?"发送未确认，队列已停止":pending));
+  if(turn.interrupted)bot.append(el("span","流式接收中断，已发消息不会重发","guard-note"));
   if(turn.latest){
     const details=el("button","","bubble-action");
     details.append(icon("orbit"),el("span",turn.steps+" 次请求  ·  "+turn.tools+" 次工具"),icon("next"));

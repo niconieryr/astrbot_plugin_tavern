@@ -243,7 +243,7 @@ def active_tools(rounds, fields, speech=False):
     return start, names
 
 
-def separate_speech(rounds, current, replies):
+def separate_speech(rounds, current, replies, notes=()):
     """Keep separate public messages. Budget and archive the round as a unit."""
     messages = {}
     for i in range(current):
@@ -265,20 +265,41 @@ def separate_speech(rounds, current, replies):
                 )
             # Older versions also sent unmarked provider text alongside tools.
             # Only replay speeches backed by the original, matching call.
-            allowed = {
+            allowed = [
                 spoken_text(f.get("arguments"))
                 for call in msg["tool_calls"]
-                if (f := call.get("function") or {}).get("name") == SAY
-            }
+                if (f := call.get("function") or {}).get("name")
+                in (SAY, "soliumbra_say")
+            ]
+            allowed = [v for v in allowed if v]
+            if (
+                len(allowed) > 1
+                and isinstance(content, str)
+                and visible(content)[0] == "\n".join(allowed)
+            ):
+                spoken.extend((pos, v) for v in allowed)
+                continue
             if (
                 isinstance(content, str)
                 and (body := visible(content)[0])
                 and body in allowed
             ):
                 spoken.append((pos, body))
+        final, summary, extras = replies[i]
+        # The host stores the final response as one string. A matched ledger
+        # entry supplies exact boundaries, including messages with newlines.
+        lengths = (notes[i] or {}).get("say_lengths", []) if i < len(notes) else []
+        if len(lengths) > 1 and all(type(n) is int and n > 0 for n in lengths):
+            pos = 0
+            pieces = []
+            for n in lengths:
+                pieces.append(final[pos : pos + n])
+                pos += n + 1
+            if pos == len(final) + 1 and "\n".join(pieces) == final:
+                spoken.extend((len(group) - 1, piece) for piece in pieces[:-1])
+                final = pieces[-1]
         if not spoken:
             continue
-        final, summary, extras = replies[i]
         # Keep speech on the correct side of a follow-up inside this turn.
         # The last spoken message can itself be the only answer.
         if not final:

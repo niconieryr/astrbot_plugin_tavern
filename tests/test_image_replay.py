@@ -93,7 +93,7 @@ class ImageReplayTests(unittest.IsolatedAsyncioTestCase):
                     i
                     for i, c in enumerate(live)
                     if c.parts[0].function_response
-                    and c.parts[0].function_response.name == "soliumbra_reply"
+                    and c.parts[0].function_response.name == "say"
                 )
                 payload = json.loads(
                     live[i].parts[0].function_response.response["content"]

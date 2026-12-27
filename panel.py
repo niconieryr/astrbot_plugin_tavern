@@ -14,7 +14,7 @@ from .inspection import chat_identity, clean
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
-from .speech import SAY_SCHEMA, SayTool
+from .speech import SayTool
 from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
@@ -32,6 +32,8 @@ def validate(values):
             raise ValueError(f"请检查「{spec['description']}」的取值。")
         if isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
+    if not 500 <= values["say_interval_ms"] <= 60000:
+        raise ValueError("发送间隔应在 500 到 60000 毫秒之间。")
     if not 1 <= values["scan"] <= 12:
         raise ValueError("关键词回看范围为 1 到 12 轮。")
     for key in LIMITS:
@@ -122,14 +124,13 @@ def preview(body):
     extras = {}
     tools = []
     text, summary = visible(output, extras=extras, tool_notes=tools)
-    replay = {"game_content": text, **history_extras(config, summary, extras)}
+    replay = {"text": text, **history_extras(config, summary, extras)}
     if tools and body.get("demo") is True:
         replay["tool_summary"] = "\n".join(dict.fromkeys(tools))
     return {
         "messages": clean(messages),
         "context_schema": CONTEXT.parameters if turn.stats["context_tools"] else None,
         "schema": tool.parameters if tool else None,
-        "say_schema": SAY_SCHEMA if tool and turn.say else None,
         "sizes": metrics(turn),
         "choice": "强制"
         if turn.structured and config.get("force_reply")
@@ -364,6 +365,11 @@ class Panel:
                 "at": user_time(t.timing),
                 "scope": t.scope[:8],
                 "step": len(t.steps) + 1,
+                "live_say": clean(
+                    [dict(r) for r in t.batch.rows if r["step"] > len(t.steps)]
+                )
+                if t.batch
+                else [],
                 "question": clean(t.user) if t.user != "<attachment>" else "",
                 "sender": clean(t.sender.get("name", "")),
                 "sender_id": t.sender.get("id", ""),

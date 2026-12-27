@@ -54,7 +54,7 @@ class PresetTests(unittest.TestCase):
         self.assertIn("你就是夏目安安", b[4]["content"])
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
-            json.loads(a[5]["tool_calls"][0]["function"]["arguments"])["game_content"],
+            json.loads(a[5]["tool_calls"][0]["function"]["arguments"])["text"],
             "昨晚早睡了",
         )
         self.assertEqual(json.loads(a[6]["content"])["user_input"], "独一份的新问题")
@@ -184,11 +184,7 @@ class Fake:
             "tool",
             tools_call_name=[NAME],
             tools_call_args=[
-                {
-                    "game_content": "<game>"
-                    + ("A" if "|友人|" in text else "B")
-                    + "</game>"
-                }
+                {"text": "<game>" + ("A" if "|友人|" in text else "B") + "</game>"}
             ],
             tools_call_ids=["t"],
         )
@@ -304,7 +300,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         r = LLMResponse(
             "tool",
             tools_call_name=[NAME, "search"],
-            tools_call_args=[{"game_content": "提前回答"}, {"key": "x"}],
+            tools_call_args=[{"text": "提前回答"}, {"key": "x"}],
             tools_call_ids=["temp", "real"],
             tools_call_extra_content={
                 "real": {"google": {"thought_signature": "sample"}}

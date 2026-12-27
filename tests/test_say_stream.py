@@ -1,0 +1,311 @@
+"""Exercise Gemini streaming and QQ delivery without external APIs."""
+
+import asyncio
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+from time import monotonic
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from astrbot.api import FunctionTool, ToolSet
+from astrbot.api.event import MessageEventResult, ResultContentType
+from astrbot.api.provider import ProviderRequest
+from astrbot.core.agent.events import MessageCompleted
+from astrbot.core.agent.hooks import BaseAgentRunHooks
+from astrbot.core.agent.run_context import ContextWrapper
+from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
+from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
+from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
+
+from astrbot_plugin_tavern.bridge import Bridge, dump_message
+from astrbot_plugin_tavern.main import Tavern, ECHOES
+from astrbot_plugin_tavern.preset import Turn
+from astrbot_plugin_tavern.streaming import Delivery, Batch, adapt_media_note
+
+
+def chat(value, **fields):
+    return {"functionCall": {"name": "say", "args": {"text": value, **fields}}}
+
+
+def job(name):
+    return {"functionCall": {"name": name, "args": {}}}
+
+
+class SayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.sent = []
+        self.seen = []
+        self.executed = []
+        self.live = asyncio.Event()
+        self.event = Mock()
+
+        async def send(chain):
+            self.sent.append((chain.chain[0].text, monotonic()))
+            self.live.set()
+
+        self.event.send = send
+        self.delivery = Delivery(self.event, "demo", lambda: None, 10)
+        self.addCleanup(self.delivery.cancel)
+
+    async def test_queue(self):
+        other = Delivery(self.event, "other", lambda: None)
+        next_turn = Delivery(self.event, "demo", lambda: None)
+        self.delivery.enqueue(dict(text="1"))
+        await self.live.wait()
+        next_turn.enqueue(dict(text="2"))
+        other.enqueue(dict(text="3"))
+        await asyncio.gather(self.delivery.drain(), other.drain(), next_turn.drain())
+        self.assertEqual([t for t, _ in self.sent], ["1", "3", "2"])
+        self.assertGreaterEqual(self.sent[-1][1] - self.sent[0][1], 0.5)
+
+    async def test_failed(self):
+        async def fail(chain):
+            raise RuntimeError("failed")
+
+        self.event.send = fail
+        a, b = dict(text="A"), dict(text="B")
+        self.delivery.enqueue(a)
+        self.delivery.enqueue(b)
+        await self.delivery.drain()
+        self.assertEqual([a["status"], b["status"]], ["failed", "cancelled"])
+
+    async def test_cancel(self):
+        self.delivery.enqueue(dict(text="1"))
+        self.delivery.enqueue(dict(text="2"))
+        await self.live.wait()
+        self.delivery.cancel()
+        await asyncio.sleep(0)
+        self.assertEqual(len(self.sent), 1)
+
+    async def test_interrupted(self):
+        turn = SimpleNamespace(
+            delivery=self.delivery, steps=[], config={}, provider=None
+        )
+        batch = Batch(turn)
+
+        async def broken():
+            batch.receive(SimpleNamespace(name="say", args={"text": "hello"}))
+            raise OSError("cut")
+            yield
+
+        result = await batch.consume(broken())
+        self.assertTrue(batch.interrupted)
+        self.assertEqual(result.tools_call_name, ["say"])
+        self.assertEqual(self.sent[0][0], "hello")
+
+    def test_note_only_after_media(self):
+        old = "附件及其可见文字、语音、元数据。本站。本段为媒体2。最终提交 soliumbra_reply 时，在 tool_summary 中用【媒体2】"
+        user = SimpleNamespace(text=old)
+        note = SimpleNamespace(text=old)
+        adapt_media_note(
+            [SimpleNamespace(parts=[user, SimpleNamespace(inline_data=True), note])]
+        )
+        self.assertEqual(user.text, old)
+        self.assertIn("最后一次调用 say", note.text)
+        self.assertIn("【媒体2】", note.text)
+
+    async def test_no_intermediate_speech(self):
+        turn = SimpleNamespace(
+            delivery=self.delivery, steps=[], config={"intermediate_reply": False}
+        )
+
+        async def response(batch, mixed):
+            batch.receive(SimpleNamespace(name="say", args={"text": "答复"}))
+            await asyncio.sleep(0)
+            self.assertEqual(self.sent, [])
+            yield SimpleNamespace(
+                is_chunk=False,
+                tools_call_name=["say", "lookup"] if mixed else ["say"],
+                tools_call_args=[{"text": "答复"}],
+            )
+
+        for mixed in (True, False):
+            batch = Batch(turn)
+            await batch.consume(response(batch, mixed))
+            self.assertEqual(len(self.sent), 0 if mixed else 1)
+
+    async def test_steering_allows_next_batch(self):
+        turn = SimpleNamespace(delivery=self.delivery, steps=[], config={})
+        batch = Batch(turn)
+
+        async def steer():
+            batch.receive(SimpleNamespace(name="say", args={"text": "旧消息"}))
+            raise asyncio.CancelledError()
+            yield
+
+        with self.assertRaises(asyncio.CancelledError):
+            await batch.consume(steer())
+        self.delivery.enqueue(dict(text="新消息"))
+        await self.delivery.drain()
+        self.assertEqual([t for t, _ in self.sent], ["新消息"])
+        self.assertEqual(batch.rows[0]["status"], "cancelled")
+
+    async def endpoint(self, request):
+        assert "streamGenerateContent" in request.path
+        data = await request.json()
+        self.seen.append(data)
+        assert data["toolConfig"]["functionCallingConfig"]["mode"] == "ANY"
+        names = [
+            d["name"] for t in data["tools"] for d in t.get("functionDeclarations", [])
+        ]
+        assert (
+            names.count("say") == 1
+            and "soliumbra_say" not in names
+            and "soliumbra_reply" not in names
+        )
+        assert len(self.seen) <= 2
+        out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await out.prepare(request)
+        blocks = (
+            [
+                [{"text": "private", "thought": True}, {"text": "hidden"}],
+                [chat("稍等<comment>note</comment>")],
+                [chat("我来看看")],
+                [job("lookup"), job("route")],
+            ]
+            if len(self.seen) == 1
+            else [
+                [chat("开门啦")],
+                [
+                    chat(
+                        "去北门",
+                        summary="问了时间",
+                        tool_summary="查到开放时间与路线",
+                        comment="备用",
+                        chapter="",
+                    )
+                ],
+            ]
+        )
+        for i, parts in enumerate(blocks):
+            for j, part in enumerate(parts):
+                if "functionCall" in part:
+                    part["functionCall"]["id"] = f"id{len(self.seen)}_{i}_{j}"
+                    if i == 1:
+                        part["thoughtSignature"] = "c2ln"
+            value = {"candidates": [{"content": {"role": "model", "parts": parts}}]}
+            line = ("data: " + json.dumps(value, ensure_ascii=False) + "\n\n").encode()
+            for k in range(0, len(line), 31):
+                await out.write(line[k : k + 31])
+            if len(self.seen) == 1 and i == 1:
+                await asyncio.wait_for(self.live.wait(), 2)
+        await out.write(
+            b'data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":12,"totalTokenCount":32}}\n\n'
+        )
+        await out.write_eof()
+        return out
+
+    async def test_sdk_runner_replay(self):
+        app = web.Application()
+        app.router.add_post("/{path:.*}", self.endpoint)
+        server = TestServer(app)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        provider = ProviderGoogleGenAI(
+            dict(
+                id="test",
+                model="gemini-helium",
+                key=["test"],
+                api_base=str(server.make_url("/")),
+                type="googlegenai_chat_completion",
+                modalities=["text", "tool_use"],
+            ),
+            {},
+        )
+        self.addAsyncCleanup(provider.terminate)
+        before = provider.client.models.generate_content_stream
+
+        def query(name):
+            async def run(event):
+                self.executed.append(name)
+                return "查询完成"
+
+            return FunctionTool(
+                name=name,
+                description="查询",
+                parameters={"type": "object", "properties": {}},
+                handler=run,
+            )
+
+        tools = ToolSet(tools=[query("lookup"), query("route")])
+        bridge = Bridge()
+        self.addCleanup(bridge.close)
+        req = ProviderRequest(prompt="问一下", func_tool=tools)
+        req.conversation = SimpleNamespace(cid="demo", token_usage=0)
+        turn = Turn(
+            dict(force_reply=True, inspect_body=True, summaries="必填"),
+            "B",
+            "demo",
+            {"name": "小雨"},
+            req.extra_user_content_parts,
+            "demo",
+            provider,
+            request=req,
+            delivery=self.delivery,
+        )
+        self.assertTrue(bridge.start(turn))
+        ctx = ContextWrapper(context=SimpleNamespace(event=Mock()))
+        runner = ToolLoopAgentRunner()
+        await runner.reset(
+            provider=provider,
+            request=req,
+            run_context=ctx,
+            tool_executor=FunctionToolExecutor(),
+            agent_hooks=BaseAgentRunHooks(),
+            streaming=False,
+            request_max_retries=1,
+        )
+        self.event.get_extra.side_effect = lambda key: (
+            turn.echoes if key == ECHOES else None
+        )
+        async for payload in runner.step_until_done(max_step=4):
+            if isinstance(payload, MessageCompleted):
+                result = MessageEventResult().set_result_content_type(
+                    ResultContentType.LLM_RESULT
+                )
+                for p in payload.content:
+                    if getattr(p, "text", ""):
+                        result.message(p.text)
+                self.event.get_result.return_value = result
+                self.event.clear_result.reset_mock()
+                await Tavern.delivered(None, self.event)
+                self.event.clear_result.assert_called_once()
+        self.assertFalse(turn.echoes)
+        self.assertEqual(len(self.seen), 2)
+        self.assertCountEqual(self.executed, ["lookup", "route"])
+        self.assertEqual(
+            [x[0] for x in self.sent], ["稍等", "我来看看", "开门啦", "去北门"]
+        )
+        self.assertTrue(
+            all(b[1] - a[1] >= 0.5 for a, b in zip(self.sent, self.sent[1:]))
+        )
+        self.assertEqual(turn.pending[1]["say_lengths"], [3, 3])
+        self.assertEqual(turn.pending[1]["tool_summary"], "查到开放时间与路线")
+        bridge.finish(turn)
+        row = bridge.inspector.store.feed()["turns"][0]
+        self.assertEqual(row["tools"], 2)
+        self.assertEqual(
+            [r["text"] for r in row["speech"]] + [row["answer"]],
+            [x[0] for x in self.sent],
+        )
+        self.assertEqual(row["summary"], "问了时间")
+        self.assertEqual(row["last_say"]["status"], "sent")
+        self.assertTrue(all(s["streamed"] for s in turn.steps))
+        self.assertEqual(turn.steps[-1]["input"], 20)
+        history = [dump_message(m) for m in ctx.messages] + [
+            dict(role="user", content="知道了")
+        ]
+        nxt = Turn(turn.config, "B", "demo", turn.sender, [], "demo", provider)
+        replay = bridge.preset.project(nxt, history, True)
+        parts = [
+            json.loads(c["function"]["arguments"])["text"]
+            for msg in replay
+            for c in msg.get("tool_calls", [])
+            if c["function"]["name"] == "say"
+        ]
+        self.assertEqual(parts, [t for t, _ in self.sent])
+        bridge.close()
+        self.assertEqual(before, provider.client.models.generate_content_stream)

@@ -58,9 +58,7 @@ def incoming(uid, name, text, offset=0):
 
 
 def output():
-    return calls(
-        (NAME, dict(game_content="好呀", summary="商量时间", tool_summary="查了天气"))
-    )
+    return calls((NAME, dict(text="好呀", summary="商量时间", tool_summary="查了天气")))
 
 
 class GuardTests(unittest.IsolatedAsyncioTestCase):

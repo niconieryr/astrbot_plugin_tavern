@@ -72,7 +72,7 @@ def classify(msg):
                 if obj.get("query", obj.get("context")) == "sync"
                 else "初始设定"
             ), obj
-        if name == "soliumbra_reply":
+        if name in ("say", "soliumbra_reply"):
             return ("历史回复" if call else "用户输入"), obj
         return ("真实工具调用" if call else "真实工具返回"), {}
     if msg.get("role") == "system":

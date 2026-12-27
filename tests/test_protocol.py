@@ -66,7 +66,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(result[-3], answer("结束语"))
         self.assertEqual(dumps(result).count("开场白"), 1)
         self.assertEqual(dumps(result).count("结束语"), 1)
-        self.assertEqual(result[-4]["name"], "soliumbra_reply")
+        self.assertEqual(result[-4]["name"], "say")
         payload = json.loads(result[-4]["content"])
         self.assertEqual(
             [v["user_input"] for v in payload["messages"]], ["甲\n\n🐾", "乙", "丙"]
@@ -312,7 +312,7 @@ class ProtocolTests(unittest.TestCase):
             history = [user("问题")]
             b.preset.project(t, history, True)
             t.chapter_key = "batch" if due else ""
-            b.complete(t, output({"game_content": "回复", "chapter": chapter}))
+            b.complete(t, output({"text": "回复", "chapter": chapter}))
             self.assertEqual(t.pending[1]["chapter"], chapter if due else "")
             msgs = b.preset.project(t, history + [answer("回复"), user("继续")], True)
             self.assertNotIn("误填", dumps(msgs))
@@ -343,9 +343,7 @@ class ProtocolTests(unittest.TestCase):
         b = Bridge()
         t = turn()
         t.structured = True
-        r = output(
-            {"game_content": "你好"}, {"game_content": "在吗"}, {"game_content": "在吗"}
-        )
+        r = output({"text": "你好"}, {"text": "在吗"}, {"text": "在吗"})
         b.complete(t, r)
         self.assertEqual(r.completion_text, "你好\n在吗")
         self.assertNotIn("在吗", dumps(list(b.traces)))
@@ -354,9 +352,9 @@ class ProtocolTests(unittest.TestCase):
         b = Bridge()
         t = turn()
         b.preset.project(t, [user("约定")], True)
-        r = output({"game_content": "记得", "summary": "约定时间"})
+        r = output({"text": "记得", "summary": "约定时间"})
         b.complete(t, r)
-        self.assertEqual(b.traces[0]["tools"], [NAME])
+        self.assertEqual(b.traces[0]["tools"], [])
         self.assertEqual(b.traces[0]["summary_chars"], 4)
         self.assertEqual(b.traces[0]["storage"], "待写入")
         self.assertNotIn("约定时间", dumps(list(b.traces)))

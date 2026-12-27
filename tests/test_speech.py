@@ -104,7 +104,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
                 (
                     NAME,
                     {
-                        "game_content": end,
+                        "text": end,
                         "summary": "画猫",
                         "tool_summary": "绘图失败" if error else "绘图成功",
                         "comment": "仅后台",
@@ -237,7 +237,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
             b.complete(t, r)
             self.assertEqual(r.completion_text, expected)
             self.assertEqual(r.tools_call_name, [SAY, "search"])
-        result = calls((SAY, {"text": "跳过"}), (NAME, {"game_content": "最终"}))
+        result = calls((SAY, {"text": "跳过"}), (NAME, {"text": "最终"}))
         b.complete(t, result)
-        self.assertEqual(result.completion_text, "最终")
+        self.assertEqual(result.completion_text, "跳过\n最终")
         self.assertFalse(result.tools_call_name)
