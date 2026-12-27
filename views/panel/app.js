@@ -341,7 +341,7 @@ function drawB(reset=true){
   const condition=({group:"仅群聊",examples:"有人设示例时",structured:"结构化回复",summary:"启用小总结时",chapter:"启用阶段总结时"})[m.need];
   $("#bHint").textContent=full?"含人设示例的群聊，实际内容以组装预览为准":[server.slots[m.slot],condition,reasons.get(m.id)].filter(Boolean).join(" · ");
   const quiet=hasScenes&&habitField==="before_tool"&&!draft.intermediate_reply;
-  if(quiet)$("#bHint").textContent+=" · 中途发言已关闭";
+  if(quiet)$("#bHint").textContent+=" · 工具前接话已关闭";
   $("#bReset").hidden=full||demo;
   $("#bNote").textContent=full?"只显示生效的对白，资料用位置标记代替":editing?"用 |角色名| 开始一段对白。关闭后保留文字。":reasons.get(m.id)?"此段不会注入，仍可预览":"此段将按条件注入";
   if(quiet)$("#bNote").textContent="工具前对白保留，等待结果时不发言。";
@@ -763,7 +763,7 @@ async function simulate(){
         continue;
       }
       if(m.role==="tool"){
-        const label=m.name==="context"?(m.tool_call_id==="call_sync_final"?"末尾同步":"初始设定"):m.name==="soliumbra_say"||m.name==="say"&&!m.tool_call_id?.startsWith("call_hist_")?"中途发言记录":"下一条用户消息";
+        const label=m.name==="context"?(m.tool_call_id==="call_sync_final"?"末尾同步":"初始设定"):m.name==="soliumbra_say"||m.name==="say"&&!m.tool_call_id?.startsWith("call_hist_")?"消息记录":"下一条用户消息";
         detail(label+" · "+m.name,pretty(m.content),i===r.messages.length-1);
         continue;
       }
@@ -1089,7 +1089,7 @@ function segments(body,images=[]){
   const sys=body.systemInstruction??body.system_instruction;
   if(sys)for(const p of sys.parts||[sys])system(p);
   let latest;
-  const messages=body.contents||body.contexts||[];
+  const messages=body.contents||body.contexts||body.messages||[];
   messages.forEach((msg,i)=>{
     const contextId=msg.parts?.find(p=>p?.functionCall)?.functionCall?.id??messages[i+1]?.tool_calls?.[0]?.id;
     const guide=(msg.role==="assistant"||msg.role==="model")&&
@@ -1178,13 +1178,13 @@ function segments(body,images=[]){
     }
     function invoke(name,args,id){
       if(name==="soliumbra_reply"||name==="say")answer(args);
-      else if(name==="soliumbra_say")field("安安",args?.text||"空白或重复，已略过","中途发言");
+      else if(name==="soliumbra_say")field("安安",args?.text||"空白或重复，已略过","发言");
       else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))field(name,args.query,"上下文回放");
       else field(name,args,"工具调用");
     }
     function returned(name,value,id){
       if((name==="soliumbra_reply"||name==="say")&&(value?.user_input!==undefined||Array.isArray(value?.messages)))payload(value);
-      else if(name==="soliumbra_say"||name==="say")field("中途发言",value,"发言记录");
+      else if(name==="soliumbra_say"||name==="say")field("发送结果",value,"消息记录");
       else if(name==="context"&&["call_init_context_00","call_sync_final"].includes(id))payload(value);
       else field(name,value,"工具返回");
     }
@@ -1215,10 +1215,10 @@ function segments(body,images=[]){
   });
   if(latest){latest.title=latest.title.replace("用户消息","本轮用户消息");latest.open=true;}
   for(const [key,val] of Object.entries(body)){
-    if(!["contents","contexts","systemInstruction","system_instruction","tools"].includes(key))add("参数 · "+key,val);
+    if(!["contents","contexts","messages","systemInstruction","system_instruction","tools"].includes(key))add("参数 · "+key,val);
   }
   for(const t of body.tools||[]){
-    for(const f of t.functionDeclarations??t.function_declarations??[t])add("工具定义 · "+(f.name||Object.keys(f)[0]),f);
+    for(const f of t.functionDeclarations??t.function_declarations??[t])add("工具定义 · "+(f.name||f.function?.name||Object.keys(f)[0]),f);
   }
   return rows;
 }
@@ -1229,19 +1229,18 @@ function outputRows(step,full){
   if(o.blocked_chars!==undefined){
     add(o.blocked_chars?"已拦截非结构化文本":"未收到有效正文",["", (o.blocked_chars?o.blocked_chars+" 字符，未发送、未保存原文。":"")+(step.transport==="格式重试"?"已要求模型按格式重新提交。":step.transport==="已拦截"?"已停止发送。":"")]);
   }
+  if(o.error_type&&!full)add("请求失败",["错误类型",o.error_type]);
   const delivered=o.deliveries||[];
   for(const r of delivered){
-    const at=ms=>clockText(ms/1000)+"."+String(ms%1000).padStart(3,"0");
     const state={sent:"已发送",queued:"排队中",failed:"发送未确认",cancelled:"已取消"}[r.status]||"未确认";
-    const fields=[["正文",r.text],["流式接收",at(r.received_ms)+" · 请求后 "+elapsed(r.offset_ms)]];
-    if(r.start_ms)fields.push(["等待发送",Math.max(0,r.start_ms-r.received_ms)+" 毫秒"]);
-    if(r.sent_ms)fields.push(["发送完成",at(r.sent_ms)]);
-    add("发言 "+r.number+" · "+state,...fields);
-    rows.at(-1).open=true;
+    const wait=Number.isFinite(r.start_ms)?Math.max(0,r.start_ms-r.received_ms):null;
+    const stamps=[sayClock(r.received_ms),wait===null?"—":wait+" ms",sayClock(r.sent_ms)];
+    rows.push({title:"消息 "+r.number+" · "+state,delivery:r,state,stamps,
+      fields:[["正文",r.text],["接收",stamps[0]],["排队",stamps[1]],["完成",stamps[2]]]});
   }
   const spoken=step.transport==="工具调用"&&o.visible;
   if(spoken&&!delivered.length){
-    add(!full&&o.calls?.some(c=>c.reply&&c.name==="soliumbra_say")?"中途发言 · soliumbra_say":"中途发言",["正文",o.visible]);
+    add(!full&&o.calls?.some(c=>c.reply&&c.name==="soliumbra_say")?"发言 · soliumbra_say":"发言",["正文",o.visible]);
     rows.at(-1).open=true;
   }
   if(o.text&&(!full||(!spoken&&o.text!==o.visible)))add("模型返回文本",["",o.text]);
@@ -1254,7 +1253,7 @@ function outputRows(step,full){
       if(!full&&!(call.name==="soliumbra_say"&&call.args?.text===o.visible))add("回复参数 · "+call.name,["",asText(call.args)]);
       continue;
     }
-    const source={gemini:"回传 Gemini",projected:"发送前副本",hook:"执行回调"}[call.source];
+    const source={gemini:"回传 Gemini",openai:"回传模型",projected:"发送前副本",hook:"执行回调"}[call.source];
     const unavailable={limited:"返回过大，未保留详情。",empty:"工具没有返回值，可能已直接发送消息。"};
     const value=Object.hasOwn(call,"result")?asText(parsePart(call.result))||"（空字符串）":unavailable[call.status]||"尚未收到返回，或未能匹配执行记录。";
     let label=call.status==="error"?"工具报错":"工具返回";
@@ -1302,21 +1301,56 @@ function toolTitle(name){
   return Object.hasOwn(titles,name)?titles[name]:name;
 }
 function stepTitle(step){
+  if(step.error_type)return "请求失败 · "+step.error_type;
   if(step.interrupted)return "流式中断 · 保留已发消息";
   if(step.transport==="格式重试")return "格式不符 · 重新请求";
   if(step.transport==="已拦截")return "格式不符 · 已停止发送";
   if(step.transport!=="工具调用")return step.say_count?"流式回复 · "+step.say_count+" 条":"生成回复";
   const names=(step.tools||[]).filter(n=>n!=="soliumbra_reply");
-  if(!names.length&&step.speech)return "中途发言";
+  if(!names.length&&step.speech)return "发送消息";
   const kinds=[...new Set(names.map(toolTitle))];
-  return (step.speech?(step.say_count?step.say_count+" 条发言 → ":"中途发言 → "):"")+(kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
+  return (step.speech?(step.say_count?step.say_count+" 条消息 → ":"发送消息 → "):"")+(kinds.join("、")||"工具调用")+(names.length>1?(kinds.length===1?" × "+names.length:" · 共 "+names.length+" 次"):"");
+}
+const sayClock=ms=>Number.isFinite(ms)?clockText(ms/1000)+"."+String(ms%1000).padStart(3,"0"):"—";
+function deliveryList(){
+  const table=el("div","","say-log"),head=el("div","","say-grid say-head");
+  for(const title of ["#","消息","接收","排队","发送完成","状态"])head.append(el("span",title));
+  table.append(head);
+  return table;
+}
+function deliveryRow({delivery:r,state,stamps}){
+  const box=el("details"),summary=el("summary","","say-grid");
+  const body=el("span",r.text,"say-copy"),status=el("span",state,"say-state");
+  box.dataset.state=r.status;
+  const num=el("span",String(r.number),"say-num");
+  const [received,wait,done]=stamps.map(text=>el("span",text,"say-clock"));
+  summary.append(num,body,received,wait,done,status);
+  summary.setAttribute("aria-label","消息 "+r.number+"，"+r.text+"，接收 "+stamps[0]+"，排队 "+stamps[1]+"，完成 "+stamps[2]+"，"+state);
+  summary.title="展开完整消息和发送时间";
+  const more=el("div","","say-more");
+  const timings=["接收 "+stamps[0],"排队 "+stamps[1]];
+  if(Number.isFinite(r.offset_ms))timings.push("请求后 "+r.offset_ms+" ms");
+  if(r.start_ms)timings.push("开始发送 "+sayClock(r.start_ms));
+  if(r.sent_ms)timings.push("完成 "+stamps[2]);
+  if(r.sent_ms&&r.start_ms)timings.push("接口耗时 "+Math.max(0,r.sent_ms-r.start_ms)+" ms");
+  more.textContent=timings.join("  ·  ");
+  box.append(summary,more);
+  return box;
 }
 function drawRows(list,rows,query,mode="flow"){
   const matches=rows.filter(row=>!query||[row.title,row.meta,row.preview,...row.fields.flat()].join(" ").toLowerCase().includes(query));
   list.replaceChildren();
+  let deliveries;
   for(const row of matches){
+    if(row.delivery){
+      if(!deliveries){deliveries=deliveryList();list.append(deliveries);}
+      const item=deliveryRow(row);
+      item.open=!!query;
+      deliveries.append(item);
+      continue;
+    }
     const box=el("details"),heading=el("summary",row.title);
-    box.open=!!query||!!row.open||mode==="json"||mode==="output";
+    box.open=!!query||!!row.open||mode==="json"||(mode==="output"&&!row.title.startsWith("回复参数"));
     if(row.tool)box.classList.add("tool-card");
     if(row.meta)heading.append(el("span",row.meta,"msg-meta"));
     if(row.preview)heading.append(el("span",row.preview.slice(0,160),"msg-preview"));
@@ -1358,7 +1392,7 @@ function questionBox(row,label,gallery){
 function renderDetail(d,turn,state){
   const host=$("#detailView");
   const timeline=new Map(d.timeline.map(s=>[s.step,s]));
-  const source={gemini:"Gemini 实际请求",projected:"发送前组装副本",limited:"请求体超限"}[d.source];
+  const source={gemini:"Gemini 实际请求",openai:"兼容接口实际请求",projected:"发送前组装副本",limited:"请求体超限"}[d.source];
   const [start]=state.questions.keys();
   const initial=state.questions.get(start);
   const first=questionBox(initial,start===1?"用户发言":"最早可查看的输入",d.gallery);
@@ -1388,11 +1422,12 @@ function renderDetail(d,turn,state){
     if(Number.isFinite(step.stream_ms))time.append(el("span","收流 "+elapsed(step.stream_ms)));
     heading.append(el("span",String(step.step),"step-num"),title,time);
     node.append(heading);
-    const meta=el("div",d.model+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
+    const meta=el("div",(step.fallback?"备用 · ":"")+(step.model||d.model)+" · 输入 "+amount(step.input)+" · 缓存 "+amount(step.cached)+" · 输出 "+amount(step.output)+" tokens","step-meta");
     node.append(meta);
     const actions=el("div","","inspect-tabs step-actions"),extra=el("div","","step-data"),list=el("div","","step-results");
-    if(step.searches!=null)meta.textContent+=" · 网页搜索 "+step.searches+" 次"+(step.search_reminder?" · 已提醒停止搜索":"")+(step.searches>5?" · 超出建议次数":"");
-    const rows=outputRows(s||step,true);
+    if(step.sse_comments)meta.textContent+=" · 已过滤 "+step.sse_comments+" 条流注释";
+    if(step.searches)meta.textContent+=" · 网页搜索 "+step.searches+" 次"+(step.search_reminder?" · 已提醒停止搜索":"")+(step.searches>5?" · 超出建议次数":"");
+    const rows=outputRows(s||step,!step.error_type);
     cards.push({list,rows,node,step});
     node.append(actions,extra,list);
     if(s?.output&&step.available){
@@ -1425,7 +1460,8 @@ function renderDetail(d,turn,state){
   function drawFlow(){
     const q=state.query.trim().toLowerCase();
     for(const {list,rows,node,step} of cards){
-      drawRows(list,rows,q);
+      if(step.error_type&&!q)list.replaceChildren();
+      else drawRows(list,rows,q);
       list.hidden=state.stepId===step.detail_id&&state.mode==="output"&&!q;
       node.hidden=!!q&&!list.querySelector("details");
     }
@@ -1434,7 +1470,7 @@ function renderDetail(d,turn,state){
     empty.hidden=cards.some(c=>!c.node.hidden);
   }
   const empty=el("p","本轮没有匹配的工具或回复。");
-  host.append(empty,el("p","时间为每次模型返回的时刻。图片为静态预览，JSON 已过滤媒体原文、签名和常见凭据。","flow-note"));
+  host.append(empty,el("p","接收、排队和发送完成按每条消息记录。图片为静态预览，JSON 已过滤媒体原文、签名和常见凭据。","flow-note"));
   search.oninput=()=>{state.query=search.value;drawFlow();};
   expand.onclick=()=>{
     const items=cards.filter(c=>!c.node.hidden).flatMap(c=>[...c.list.querySelectorAll(".tool-card")]);

@@ -40,6 +40,27 @@ async def selected_provider(context, event):
     return await context.get_using_provider_async(event.unified_msg_origin)
 
 
+def fallback_providers(context, host):
+    """Bind only the candidates AstrBot configured for this conversation."""
+    model = host
+    for key in ("agent", "config", "model"):
+        model = model.get(key)
+        if not isinstance(model, dict):
+            return
+    ids = model.get("fallback_provider_ids", [])
+    if isinstance(ids, list):
+        for key in ids:
+            if not isinstance(key, str) or not key:
+                continue
+            try:
+                provider = context.get_provider_by_id(key)
+            except Exception as exc:
+                logger.warning("酒馆未找到备用供应商 (%s)", type(exc).__name__)
+                continue
+            if provider is not None:
+                yield provider
+
+
 class Tavern(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context, config)
@@ -237,7 +258,7 @@ class Tavern(Star):
                     turn.original = data[-256:]
             except (ValueError, RecursionError):
                 pass
-        if not self.bridge.start(turn):
+        if not self.bridge.start(turn, fallback_providers(self.context, host)):
             self.record(key, "当前供应商不适用，已沿用原请求。")
             return
         if (

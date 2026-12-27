@@ -85,11 +85,14 @@ def compare(previous, current):
         return {"status": "missing"}
     if previous.get("source") != current.get("source") or current.get("source") not in (
         "gemini",
+        "openai",
         "projected",
     ):
         return {"status": "unavailable"}
     old, new = previous["request"], current["request"]
-    key = "contents" if current["source"] == "gemini" else "contexts"
+    key = {"gemini": "contents", "openai": "messages"}.get(
+        current["source"], "contexts"
+    )
     if not all(isinstance(r.get(key), list) for r in (old, new)):
         return {"status": "unavailable"}
     a, b = old[key], new[key]
@@ -111,7 +114,7 @@ def compare(previous, current):
     def extract(rows, kind):
         return [p for k, p in rows if k == kind]
 
-    if key == "contexts":
+    if key in ("contexts", "messages"):
         checks["system"] = [x for x in a if x.get("role") == "system"] == [
             x for x in b if x.get("role") == "system"
         ]

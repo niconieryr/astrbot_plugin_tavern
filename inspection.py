@@ -67,7 +67,9 @@ def attach_returns(calls, detail):
     """Only the last tool batch in the immediately following step is new."""
     body = detail["request"]
     results = []
-    for msg in reversed(body.get("contents") or body.get("contexts") or []):
+    for msg in reversed(
+        body.get("contents") or body.get("contexts") or body.get("messages") or []
+    ):
         if msg.get("role") in ("assistant", "model"):
             break
         if msg.get("role") == "tool":
@@ -140,9 +142,14 @@ class Inspector:
         self.generation = 0
 
     def bind(self, provider):
-        hooks = getattr(getattr(provider, "_http_client", None), "event_hooks", {}).get(
-            "request"
-        )
+        client = getattr(provider, "_http_client", None)
+        if (
+            client is None
+            and getattr(provider, "provider_config", {}).get("type")
+            == "openai_chat_completion"
+        ):
+            client = getattr(getattr(provider, "client", None), "_client", None)
+        hooks = getattr(client, "event_hooks", {}).get("request")
         if not isinstance(hooks, list) or any(h is hooks for h, _ in self.hooks):
             return
 
@@ -152,13 +159,16 @@ class Inspector:
                 return
             try:
                 if request.method != "POST" or not request.url.path.endswith(
-                    (":generateContent", ":streamGenerateContent")
+                    (":generateContent", ":streamGenerateContent", "/chat/completions")
                 ):
                     return
                 capture = state[1]
                 body = json.loads(request.content)
-                if isinstance(body, dict) and "contents" in body:
-                    capture.update(source="gemini", body=clean(body))
+                if isinstance(body, dict) and (
+                    "contents" in body or "messages" in body
+                ):
+                    source = "gemini" if "contents" in body else "openai"
+                    capture.update(source=source, body=clean(body))
                     capture["pictures"] = []
                     capture["pictures"] = await asyncio.to_thread(
                         request_pictures,

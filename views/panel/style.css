@@ -657,3 +657,55 @@ body input[type=checkbox]:checked:before{transform:translateX(15px)}
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{animation:none!important;transition:none!important}
 }
+
+/* One delivery per row. Keep precise timings available at narrow drawer widths. */
+.say-log{container-type:inline-size;margin-top:6px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);font-variant-numeric:tabular-nums}
+#detailView .say-log details{margin:0;border:0;border-top:1px solid var(--line);border-radius:0}
+#detailView .say-log .say-grid{
+  display:grid;grid-template-columns:20px minmax(0,1fr) 86px 64px 86px 70px 12px;gap:8px;
+  padding:8px 11px;line-height:1.5;align-items:center;list-style:none;text-align:right;
+  font-size:12px;font-weight:400;color:var(--ink);border:0
+}
+#detailView .say-log .say-head{color:var(--muted);font-size:11px;background:var(--side);padding-block:5px}
+.say-grid>span:first-child{text-align:center;color:var(--muted)}
+.say-grid>span:nth-child(2){text-align:left}
+.say-grid>span:nth-child(6){text-align:center}
+.say-log summary::-webkit-details-marker{display:none}
+.say-log summary::after{content:"";width:6px;height:6px;justify-self:center;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:translateY(-1px) rotate(45deg)}
+.say-log details[open] summary::after{transform:translateY(1px) rotate(225deg)}
+.say-log summary:hover,.say-log details[open] summary{background:color-mix(in srgb,var(--accent) 7%,var(--paper))}
+.say-log summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.say-copy{font-size:13px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.say-log details[open] .say-copy{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.say-log details[open] summary{align-items:baseline}
+.say-clock{color:var(--muted);font:11.5px/1.45 Consolas,monospace;white-space:nowrap}
+.say-state{color:var(--muted);white-space:nowrap}
+.say-state::before{content:"";display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%;margin-right:5px;vertical-align:2px}
+[data-state=sent] .say-state{color:var(--ok)}
+[data-state=queued] .say-state{color:var(--accent)}
+[data-state=failed] .say-state{color:var(--warn)}
+.say-more{padding:4px 12px 8px 39px;background:color-mix(in srgb,var(--accent) 7%,var(--paper));font-size:12px;color:var(--muted);line-height:1.75;overflow-wrap:anywhere}
+@container (max-width:560px){
+  #detailView .say-log .say-head{display:none}
+  #detailView .say-log details:first-of-type{border:0}
+  #detailView .say-log summary.say-grid{grid-template-columns:16px minmax(0,1fr) 66px 74px 10px;gap:4px 6px;padding:8px}
+  .say-num{grid-area:1/1}
+  .say-copy{grid-area:1/2/2/4}
+  .say-state{grid-area:1/4}
+  .say-log summary::after{grid-area:1/5}
+  .say-clock{grid-row:2;justify-self:start;font-size:11px}
+  .say-clock:nth-child(3){grid-column:2}
+  .say-clock:nth-child(4){grid-column:3;justify-self:end;padding-right:5px}
+  .say-clock:nth-child(5){grid-column:4/6;justify-self:end}
+  .say-clock::before{font:11px/1.45 system-ui,sans-serif;margin-right:4px}
+  .say-clock:nth-child(3)::before{content:"收"}
+  .say-clock:nth-child(4)::before{content:"等"}
+  .say-clock:nth-child(5)::before{content:"发"}
+  .say-more{padding-left:30px}
+}
+@container (max-width:322px){
+  #detailView .say-log summary.say-grid{grid-template-columns:16px minmax(0,1fr) auto 74px 10px}
+  .say-clock:nth-child(3){display:none}
+  .say-clock:nth-child(4){grid-column:2/4;padding:0}
+  .say-clock:nth-child(4)::before{content:"排队"}
+}

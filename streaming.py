@@ -1,6 +1,7 @@
 """Observe complete Gemini function calls before the host reduces the stream."""
 
 import asyncio
+import re
 from contextlib import aclosing
 from contextvars import ContextVar
 from functools import wraps
@@ -14,6 +15,7 @@ from .speech import SAY, spoken_text
 
 _CURRENT = ContextVar("tavern_say", default=None)
 ROOMS = WeakValueDictionary()
+_LINE_END = re.compile(rb"\r\n?|\n")
 
 
 class Room:
@@ -84,6 +86,7 @@ class Batch:
         self.rows = []
         self.started = monotonic()
         self.received_ms = None
+        self.comments = 0
         self.interrupted = False
         self.seen = set()
         self.owner = asyncio.current_task()
@@ -217,15 +220,87 @@ def adapt_media_note(contents):
                 )
 
 
+async def sse_payload(chunks, batch):
+    """Strip only SSE comment lines from decoded HTTP bytes, including split CRLF."""
+    at_start = True
+    comment = skip_lf = False
+    async with aclosing(chunks):
+        async for chunk in chunks:
+            if not chunk:
+                continue
+            pos = int(skip_lf and chunk.startswith(b"\n"))
+            skip_lf = False
+            # Keep data incremental, even for a very large image in a single line.
+            for match in _LINE_END.finditer(chunk, pos):
+                start, end = match.span()
+                if at_start and chunk.startswith(b":", pos):
+                    comment = True
+                    batch.comments += 1
+                if not comment:
+                    yield chunk[pos:end]
+                elif end == len(chunk) and chunk[start:] == b"\r":
+                    skip_lf = True
+                comment = False
+                at_start = True
+                pos = end
+            if pos < len(chunk):
+                if at_start and chunk.startswith(b":", pos):
+                    comment = True
+                    batch.comments += 1
+                if not comment:
+                    yield chunk[pos:]
+                at_start = False
+
+
+async def filter_comments(response):
+    batch = _CURRENT.get()
+    if (
+        not batch
+        or batch.owner is not asyncio.current_task()
+        or not response.is_success
+        or response.request.method != "POST"
+        or not response.request.url.path.endswith(":streamGenerateContent")
+        or (
+            response.request.url.params.get("alt") != "sse"
+            and not response.headers.get("content-type", "")
+            .lower()
+            .startswith("text/event-stream")
+        )
+    ):
+        return
+    # httpx has already handled decompression here. Do not replace the client
+    # transport or patch SDK classes shared with other plugins.
+    original = response.aiter_bytes
+    override = vars(response).get("aiter_bytes")
+
+    @wraps(original)
+    def filtered(*args, **kwargs):
+        # One streaming read only. Release the reference from response to batch.
+        if override is None:
+            del response.aiter_bytes
+        else:
+            response.aiter_bytes = override
+        return sse_payload(original(*args, **kwargs), batch)
+
+    response.aiter_bytes = filtered
+
+
 class StreamTap:
     def __init__(self):
         self.bound = {}
+        self.hooks = []
 
     def bind(self, provider):
         models = getattr(getattr(provider, "client", None), "models", None)
         original = getattr(models, "generate_content_stream", None)
         if not callable(original) or not hasattr(models, "__dict__"):
             return False
+        hooks = getattr(getattr(provider, "_http_client", None), "event_hooks", {}).get(
+            "response"
+        )
+        if isinstance(hooks, list) and not any(h is hooks for h in self.hooks):
+            hooks.append(filter_comments)
+            self.hooks.append(hooks)
         if id(models) in self.bound:
             return original is self.bound[id(models)][1]
 
@@ -251,6 +326,10 @@ class StreamTap:
         return True
 
     def close(self):
+        for hooks in self.hooks:
+            if filter_comments in hooks:
+                hooks.remove(filter_comments)
+        self.hooks.clear()
         for models, wrapper, old in self.bound.values():
             if models.generate_content_stream is wrapper:
                 if old is None:

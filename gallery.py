@@ -97,7 +97,9 @@ def positions(body, active):
     groups = []
     current = None
     anchor = ""
-    for i, message in enumerate(body.get("contents") or body.get("contexts") or []):
+    for i, message in enumerate(
+        body.get("contents") or body.get("contexts") or body.get("messages") or []
+    ):
         if message.get("role") != "user" or not current or current["role"] != "tool":
             current = None
         anchor = ""

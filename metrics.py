@@ -23,6 +23,8 @@ def record(turn, reply, transport, called):
         {
             "at": int(time()),
             "mode": turn.mode,
+            "model": turn.model.rsplit(":", 1)[0],
+            "fallback": bool(turn.providers and turn.provider is not turn.providers[0]),
             "scope": turn.scope[:8],
             "stats": dict(turn.stats),
             "sizes": dict(turn.sizes),

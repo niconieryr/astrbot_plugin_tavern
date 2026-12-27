@@ -173,9 +173,20 @@ class Bridge:
         self.inspector = Inspector(path)
         self.tap = StreamTap()
 
-    def start(self, turn):
+    def start(self, turn, fallbacks=()):
         if not self.bind(turn.provider):
             return False
+        providers = [turn.provider]
+        if turn.strict:
+            for candidate in fallbacks:
+                if any(candidate is p for p in providers):
+                    continue
+                try:
+                    if self.bind(candidate, fallback=True):
+                        providers.append(candidate)
+                except (AttributeError, TypeError, ValueError) as exc:
+                    logger.warning("备用供应商接口不兼容 (%s)", type(exc).__name__)
+        turn.providers = tuple(providers)
         install(turn)
         self.active[id(turn)] = turn
         return True
@@ -210,13 +221,14 @@ class Bridge:
         matches = [
             t
             for t in self.active.values()
-            if t.provider is provider
+            if (t.provider is provider or any(provider is p for p in t.providers))
             and t.cid == kwargs.get("conversation_id")
             and t.current_parts() is parts
         ]
         if len(matches) != 1:
             return None, kwargs
         turn = matches[0]
+        turn.provider = provider
         turn.batch = None
         turn.parts = parts
         if turn.artroom:
@@ -238,7 +250,9 @@ class Bridge:
                 turn,
                 messages,
                 allowed and (not modalities or "tool_use" in modalities),
-                context_tools=not tools or not tools.get_tool("context"),
+                context_tools=provider.provider_config.get("type")
+                != "openai_chat_completion"
+                and (not tools or not tools.get_tool("context")),
             )
             if projected is None:
                 raise ValueError("missing chat input")
@@ -287,6 +301,7 @@ class Bridge:
     def complete(self, turn, reply, request=None, *, can_retry=False):
         turn.media_summary = ""
         if reply.role == "err":
+            self.failed(turn, request, "ProviderError")
             if turn.strict:
                 reply.reasoning_content = ""
                 reply.result_chain = None
@@ -416,6 +431,8 @@ class Bridge:
         if batch:
             step = turn.steps[-1]
             step["streamed"] = True
+            if batch.comments:
+                step["sse_comments"] = batch.comments
             step["say_count"] = sum(r["status"] == "sent" for r in deliveries)
             if batch.received_ms is not None:
                 step["stream_ms"] = batch.received_ms
@@ -482,17 +499,31 @@ class Bridge:
         logger.warning("工具历史无法回放，本轮恢复文本历史 (%s)", type(exc).__name__)
         return True
 
-    def bind(self, provider):
+    def failed(self, turn, request, kind):
+        # Store the outgoing request and a safe exception category only. AstrBot
+        # owns retries, provider selection and the final error presented to users.
+        if not turn.capture or not request:
+            return
+        record(turn, None, "请求失败", [])
+        step = turn.steps[-1]
+        step["error_type"] = kind
+        if turn.batch and turn.batch.comments:
+            step["sse_comments"] = turn.batch.comments
+        self.inspector.finish(turn, request, {"calls": [], "error_type": kind}, step)
+        self.traces.appendleft(step)
+
+    def bind(self, provider, *, fallback=False):
+        kind = getattr(provider, "provider_config", {}).get("type")
+        compatible = kind == "openai_chat_completion"
+        if kind != "googlegenai_chat_completion" and not (fallback and compatible):
+            return False
         if id(provider) in self.bindings:
             return all(
                 getattr(provider, attr, None) is wrapper
                 for attr, wrapper, *_ in self.bindings[id(provider)][1]
             )
-        if getattr(provider, "provider_config", {}).get(
-            "type"
-        ) != "googlegenai_chat_completion" or not callable(
-            getattr(provider, "_prepare_conversation", None)
-        ):
+        method = "_prepare_chat_payload" if compatible else "_prepare_conversation"
+        if not callable(getattr(provider, method, None)):
             return False
         ask = getattr(provider, "text_chat", None)
         stream = getattr(provider, "text_chat_stream", None)
@@ -501,18 +532,32 @@ class Bridge:
             and inspect.isasyncgenfunction(stream)
             and all(
                 "extra_user_content_parts" in inspect.signature(fn).parameters
+                or (
+                    compatible
+                    and any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD
+                        for p in inspect.signature(fn).parameters.values()
+                    )
+                )
                 for fn in (ask, stream)
             )
         ):
             return False
 
         async def receive(turn, request):
+            try:
+                return await invoke(turn, request)
+            except Exception as exc:
+                self.failed(turn, request, type(exc).__name__)
+                raise
+
+        async def invoke(turn, request):
             with self.inspector.tracking(turn):
                 if (
                     turn
                     and turn.structured
                     and turn.delivery
-                    and self.tap.bind(provider)
+                    and (compatible or self.tap.bind(provider))
                 ):
                     turn.batch = Batch(turn)
                     return await turn.batch.consume(

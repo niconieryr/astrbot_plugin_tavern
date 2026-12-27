@@ -127,7 +127,7 @@
   },
   "intermediate_reply": {
     "type": "bool",
-    "description": "允许中途发言",
+    "description": "允许工具前接话",
     "default": true,
     "hint": "允许模型用 say 在实际工具执行前自然接话。需开启结构化回复。"
   },

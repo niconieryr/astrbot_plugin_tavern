@@ -374,6 +374,7 @@ class Turn:
     simulate: bool = False
     group_name: str = ""
     artroom: object | None = field(default=None, repr=False)
+    providers: tuple = field(default_factory=tuple, repr=False)
     delivery: object | None = field(default=None, repr=False)
     batch: object | None = field(default=None, repr=False)
     echoes: list = field(default_factory=list, repr=False)
@@ -995,7 +996,7 @@ class Preset:
                                     "role": "tool",
                                     "name": SAY,
                                     "tool_call_id": key,
-                                    "content": "中途发言记录，无需重复。",
+                                    "content": "消息已发送，无需重复。",
                                 },
                             ]
                         )

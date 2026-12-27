@@ -191,8 +191,8 @@
     <div id="toolOptions">
       <div class="row divided"><label for="force">工具选择</label><select data-key="force_reply" id="force"><option value="false">自动选择</option><option value="true">强制调用</option></select></div>
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
-      <div class="row divided"><label for="intermediate">允许中途发言</label><input id="intermediate" type="checkbox" role="switch" data-key="intermediate_reply"></div>
-      <p>安安可在画图、搜索等操作前先说一句，也可以直接执行。中途发言独立保留，最后统一总结。关闭后等工具调用结束再发送最终回复。</p>
+      <div class="row divided"><label for="intermediate">允许工具前接话</label><input id="intermediate" type="checkbox" role="switch" data-key="intermediate_reply"></div>
+      <p>安安可在画图、搜索等操作前先说一句，也可以直接执行。每条消息独立保留，最后统一总结。关闭后等工具调用结束再发送最终回复。</p>
       <div class="row habitLink">
         <div><h3>发消息的习惯</h3><p id="habitStatus"></p></div>
         <button id="openHabit" class="link">编辑 B 引导 →</button>

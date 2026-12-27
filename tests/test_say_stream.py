@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from time import monotonic
 
+import httpx
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
@@ -19,11 +20,17 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
-
+from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
 from astrbot_plugin_tavern.bridge import Bridge, dump_message
-from astrbot_plugin_tavern.main import Tavern, ECHOES
+from astrbot_plugin_tavern.main import Tavern, ECHOES, fallback_providers
 from astrbot_plugin_tavern.preset import Turn
-from astrbot_plugin_tavern.streaming import Delivery, Batch, adapt_media_note
+from astrbot_plugin_tavern.streaming import (
+    Delivery,
+    Batch,
+    adapt_media_note,
+    filter_comments,
+    sse_payload,
+)
 
 
 def chat(value, **fields):
@@ -144,8 +151,51 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(batch.rows[0]["status"], "cancelled")
 
     async def endpoint(self, request):
-        assert "streamGenerateContent" in request.path
         data = await request.json()
+        if request.path.endswith("/chat/completions"):
+            self.seen.append(data)
+            assert data["stream"] and data["tool_choice"] == "required"
+            assert [t["function"]["name"] for t in data["tools"]].count("say") == 1
+            calls = []
+            for i, args in enumerate(
+                [
+                    dict(text="开门啦"),
+                    dict(
+                        text="去北门",
+                        summary="问了时间",
+                        tool_summary="查到开放时间与路线",
+                        chapter="",
+                    ),
+                ]
+            ):
+                calls.append(
+                    dict(
+                        index=i,
+                        id=f"b{i}",
+                        type="function",
+                        function=dict(name="say", arguments=json.dumps(args)),
+                    )
+                )
+            msg = dict(role="assistant", content="private", tool_calls=calls)
+            chunk = dict(
+                id="demo",
+                object="chat.completion.chunk",
+                created=1,
+                model="test-alt",
+                choices=[dict(index=0, delta=msg, finish_reason="tool_calls")],
+                usage=dict(prompt_tokens=20, completion_tokens=5, total_tokens=25),
+            )
+            return web.Response(
+                text="data: " + json.dumps(chunk) + "\n\ndata: [DONE]\n\n",
+                content_type="text/event-stream",
+            )
+        assert "streamGenerateContent" in request.path
+        if self.fallback and self.seen and "gemini-helium:" in request.path:
+            self.primary_errors += 1
+            return web.Response(
+                text=": keepalive\n\ndata: invalid-json-demo\n\n",
+                content_type="text/event-stream",
+            )
         self.seen.append(data)
         assert data["toolConfig"]["functionCallingConfig"]["mode"] == "ANY"
         names = [
@@ -180,7 +230,10 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                 ],
             ]
         )
+        await out.write(b": kee")
+        await out.write(b"palive\r\n\r\n")
         for i, parts in enumerate(blocks):
+            await out.write(b": heartbeat\n\n")
             for j, part in enumerate(parts):
                 if "functionCall" in part:
                     part["functionCall"]["id"] = f"id{len(self.seen)}_{i}_{j}"
@@ -198,7 +251,68 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         await out.write_eof()
         return out
 
+    async def test_split_sse_comments(self):
+        raw = ': ping\r\ndata: {"text":": keepalive 你好"}\r\n: hello\n\n:\ndata: bad-json\n\n: tail'.encode()
+        for size in (1, 2, 7, 99):
+
+            async def chunks():
+                for i in range(0, len(raw), size):
+                    yield raw[i : i + size]
+
+            batch = SimpleNamespace(comments=0)
+            out = b"".join([item async for item in sse_payload(chunks(), batch)])
+            self.assertEqual(
+                out,
+                'data: {"text":": keepalive 你好"}\r\n\ndata: bad-json\n\n'.encode(),
+            )
+            self.assertEqual(batch.comments, 4)
+        untouched = SimpleNamespace()
+        await filter_comments(untouched)
+        self.assertFalse(vars(untouched))
+
+    async def test_filter_only_owned_sse(self):
+        turn = SimpleNamespace(delivery=self.delivery, steps=[], config={})
+        batch = Batch(turn)
+        sample = b": keepalive\n\ndata: ok\n\n"
+
+        async def read(path, code=200):
+            r = httpx.Response(
+                code,
+                request=httpx.Request("POST", "https://example.invalid/" + path),
+                content=sample,
+            )
+            await filter_comments(r)
+            body = b"".join([c async for c in r.aiter_bytes()])
+            self.assertNotIn("aiter_bytes", vars(r))
+            return body
+
+        sse = "demo:streamGenerateContent?alt=sse"
+
+        async def stream():
+            self.assertEqual(await read(sse, 503), sample)
+            self.assertEqual(await read("demo:generateContent"), sample)
+            self.assertEqual(await asyncio.create_task(read(sse)), sample)
+            self.assertEqual(await read(sse), b"\ndata: ok\n\n")
+            yield SimpleNamespace(
+                is_chunk=False, tools_call_name=[], tools_call_args=[]
+            )
+
+        await batch.consume(stream())
+        self.assertEqual(batch.comments, 1)
+        self.assertEqual(await read(sse), sample)
+
     async def test_sdk_runner_replay(self):
+        await self.exercise()
+
+    async def test_fallback_gemini(self):
+        await self.exercise("gemini")
+
+    async def test_fallback_compatible(self):
+        await self.exercise("compatible")
+
+    async def exercise(self, fallback=None):
+        self.fallback = fallback
+        self.primary_errors = 0
         app = web.Application()
         app.router.add_post("/{path:.*}", self.endpoint)
         server = TestServer(app)
@@ -246,11 +360,36 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             request=req,
             delivery=self.delivery,
         )
-        self.assertTrue(bridge.start(turn))
+        backups = []
+        if fallback:
+            other = fallback == "compatible"
+            alt = (ProviderOpenAIOfficial if other else ProviderGoogleGenAI)(
+                dict(
+                    provider.provider_config,
+                    id="backup",
+                    model="test-alt" if other else "gemini-alt",
+                    type="openai_chat_completion"
+                    if other
+                    else "googlegenai_chat_completion",
+                ),
+                {},
+            )
+            self.addAsyncCleanup(alt.terminate)
+            backups = [alt]
+        registry = SimpleNamespace(
+            get_provider_by_id=lambda key: (
+                backups[0] if key == "backup" and backups else None
+            )
+        )
+        ids = ["backup", "backup", "missing", None]
+        host = {"agent": {"config": {"model": {"fallback_provider_ids": ids}}}}
+        self.assertTrue(bridge.start(turn, fallback_providers(registry, host)))
+        self.assertEqual(len(turn.providers), len(backups) + 1)
         ctx = ContextWrapper(context=SimpleNamespace(event=Mock()))
         runner = ToolLoopAgentRunner()
         await runner.reset(
             provider=provider,
+            fallback_providers=backups,
             request=req,
             run_context=ctx,
             tool_executor=FunctionToolExecutor(),
@@ -276,9 +415,23 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(turn.echoes)
         self.assertEqual(len(self.seen), 2)
         for wire in self.seen:
-            self.assertEqual(str(wire["contents"]).count("【B · 发消息的习惯】"), 1)
-            self.assertIn("同一次响应先调 say", str(wire["contents"]))
-        self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
+            text = str(wire.get("contents") or wire.get("messages"))
+            self.assertEqual(text.count("【B · 发消息的习惯】"), 1)
+            self.assertIn("同一次响应先调 say", text)
+        if fallback != "compatible":
+            self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
+        self.assertGreater(turn.steps[0]["sse_comments"], 0)
+        if fallback:
+            self.assertEqual(self.primary_errors, 1)
+            self.assertTrue(turn.steps[-1]["fallback"])
+            self.assertEqual(turn.steps[-2]["transport"], "请求失败")
+            self.assertEqual(turn.steps[-2]["sse_comments"], 1)
+            self.assertEqual(turn.steps[-1]["model"], alt.provider_config["model"])
+            data = bridge.inspector.detail(turn.steps[-1]["detail_id"])
+            self.assertEqual(data["source"], "openai" if other else "gemini")
+            self.assertNotIn("invalid-json-demo", str(data))
+            self.assertEqual(len(data["timeline"]), 3)
+            self.assertIn("查询完成", str(self.seen[-1]))
         self.assertCountEqual(self.executed, ["lookup", "route"])
         self.assertEqual(
             [x[0] for x in self.sent], ["稍等", "我来看看", "开门啦", "去北门"]
@@ -297,7 +450,9 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(row["summary"], "问了时间")
         self.assertEqual(row["last_say"]["status"], "sent")
-        self.assertTrue(all(s["streamed"] for s in turn.steps))
+        self.assertTrue(
+            all(s["streamed"] for s in turn.steps if not s.get("error_type"))
+        )
         self.assertEqual(turn.steps[-1]["input"], 20)
         history = [dump_message(m) for m in ctx.messages] + [
             dict(role="user", content="知道了")
@@ -313,3 +468,4 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parts, [t for t, _ in self.sent])
         bridge.close()
         self.assertEqual(before, provider.client.models.generate_content_stream)
+        self.assertNotIn(filter_comments, provider._http_client.event_hooks["response"])

@@ -312,8 +312,7 @@ function chatTurn(turn,running){
       img.append(photoStrip([row]));
     }else if((row.detail_id||row.live)&&row.text){
       const state={queued:"排队中",failed:"发送未确认",cancelled:"已取消"}[row.status];
-      const label=state||(row.live?"已发送":row.intermediate!==false?"中途发言":"");
-      const node=message(row,true,label);
+      const node=message(row,true,state||"");
       node.classList.toggle("waiting-say",row.status==="queued");
       node.classList.toggle("failed-say",row.status==="failed"||row.status==="cancelled");
       reply(node,row.text,row);
@@ -330,7 +329,9 @@ function chatTurn(turn,running){
     return block;
   }
   if(messages.at(-1)?.kind==="sent"&&turn.answer)bot.classList.add("continuation");
-  const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):"没有可展示的最终正文";
+  const pending=running?(turn.transport==="工具调用"?"正在调用工具…":"正在生成回复…"):
+    turn.transport==="请求失败"?"请求失败，点此查看详情":
+    turn.transport==="工具调用"?"记录止于工具调用，未收录最终回复":"没有可展示的最终正文";
   reply(bot,turn.answer||(turn.send_failed?"发送未确认，队列已停止":pending));
   if(turn.interrupted)bot.append(el("span","流式接收中断，已发消息不会重发","guard-note"));
   if(turn.latest){
@@ -439,7 +440,7 @@ function renderPeek(turn,data){
   const media=turnMedia(data.media,host,data.visuals);
   host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
-  model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
+  model.append(el("b",steps.at(-1).model||data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));
   heading.append(lensLabel("sparkle",""),model);
   const chip=el("span",steps.at(-1).transport,"status-chip");
   heading.append(chip);
@@ -463,7 +464,7 @@ function renderPeek(turn,data){
     const row=el("button","","peek-step");
     const label=el("span");
     const name=stepTitle(s);
-    label.append(el("b",name),el("small","第 "+s.step+" 次请求"+(Number.isFinite(s.duration_ms)?" · "+(s.duration_ms/1000).toFixed(1)+" s":"")));
+    label.append(el("b",name),el("small",(s.fallback?"备用 · "+s.model+" · ":"")+"第 "+s.step+" 次请求"+(Number.isFinite(s.duration_ms)?" · "+(s.duration_ms/1000).toFixed(1)+" s":"")));
     const symbol=s.transport!=="工具调用"?"chat":name.includes("图")?"photo":name.includes("搜索")?"search":name.includes("发言")?"chat":"tools";
     row.append(lensLabel(symbol,""),label,icon("next"));
     row.onclick=()=>openTurn(turn.turn_id,s);

@@ -116,7 +116,9 @@ def new_inputs(data, seen=0):
 
 def legacy_batch(body):
     """Recover only explicit boundaries from a pre-1.20 merged first request."""
-    for msg in reversed(body.get("contents") or body.get("contexts") or []):
+    for msg in reversed(
+        body.get("contents") or body.get("contexts") or body.get("messages") or []
+    ):
         if msg.get("role") not in ("tool", "user"):
             continue
         for part in reversed(parts_of(msg)):
@@ -209,7 +211,9 @@ def present(value, extras):
 
 
 def describe(body):
-    messages = body.get("contents") or body.get("contexts") or []
+    messages = (
+        body.get("contents") or body.get("contexts") or body.get("messages") or []
+    )
     for i in reversed(range(len(messages))):
         msg = messages[i]
         if not isinstance(msg, dict) or msg.get("role") not in ("user", "tool"):
