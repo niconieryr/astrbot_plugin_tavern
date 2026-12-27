@@ -55,7 +55,7 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing, {"processing_at": START})
         self.assertEqual(message_clock(clock, "not/a/zone"), message_clock(clock, None))
 
-    async def prepare(self, enabled=True):
+    async def prepare(self, enabled=True, **config):
         bridge = Bridge()
         self.addCleanup(bridge.close)
         provider = SimpleNamespace(provider_config={})
@@ -69,7 +69,7 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
             current=AsyncMock(return_value=("开启", "")),
             bridge=bridge,
             context=context,
-            config={"ledger": False, "inspect_body": True},
+            config={"ledger": False, "inspect_body": True, **config},
         )
         event = Mock(message_obj=incoming(), unified_msg_origin="demo")
         event.get_extra.return_value = None
@@ -93,6 +93,16 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
         name, turn = event.set_extra.call_args.args
         self.assertEqual(name, TURN)
         return plugin, turn
+
+    async def test_invalid_edits_use_builtin_modules_only_for_this_request(self):
+        plugin, turn = await self.prepare(
+            b_edits="[", b_modules=False, guide_b="旧文案"
+        )
+        result = plugin.bridge.preset.project(turn, [user()], True)
+        init = json.loads(result[3]["content"])
+        self.assertIn("【猫神 · 召唤术】", init["instructions"])
+        self.assertNotIn("旧文案", str(result))
+        self.assertEqual(plugin.config["b_edits"], "[")
 
     async def test_delayed_event_and_replay_across_midnight(self):
         plugin, t = await self.prepare()

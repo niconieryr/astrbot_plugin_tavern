@@ -41,8 +41,6 @@ def validate(values):
             raise ValueError(
                 f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
             )
-    if values["guide_b"].count("{{history}}") > 1:
-        raise ValueError("猫神引导只能放置一个历史分界。")
     overrides(values["b_edits"])
     for key in GROUP_FIELDS:
         list(group_rows(key, values[key]))

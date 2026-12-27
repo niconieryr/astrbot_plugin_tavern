@@ -288,7 +288,7 @@ class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(bridge.close)
         for count in (0, 1):
             with self.subTest(uploads=count):
-                t = turn(count, b_modules=True, force_reply=True)
+                t = turn(count, force_reply=True)
                 history = [user("自拍", *(["ZGVm"] * count))]
                 before = bridge.preset.project(t, history, True)
                 t.artroom.delivered = output("a" * 32)

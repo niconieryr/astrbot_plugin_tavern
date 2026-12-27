@@ -53,13 +53,13 @@ class FreezeTests(unittest.TestCase):
             store.save(t.scope, *t.pending)
             history = [
                 head,
-                sample("改名", "12:44"),
+                sample("测试昵称改动后", "12:44"),
                 msg("好", "assistant"),
                 msg("接着呢"),
             ]
             before = p.project(turn(), history, True)
             self.assertIn("12:03", dumps(before))
-            self.assertNotIn("改名", dumps(before))
+            self.assertNotIn("测试昵称改动后", dumps(before))
             u = turn()
             u.records = store.read(u.scope)
             fresh = Preset()

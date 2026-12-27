@@ -43,7 +43,7 @@ button svg,h3 svg,h2 svg{width:17px;height:17px;flex:none;pointer-events:none}
 .primary{border-color:transparent;background:var(--solid);color:white;padding-inline:16px}
 .primary:hover:not(:disabled){filter:brightness(1.08);color:white}
 .link{background:none;border:none;font-size:13px;padding:3px;color:var(--muted);min-height:30px;gap:5px}
-#goPreview,h3 svg,h2 svg,#addTurn,.field-title svg{color:var(--accent)}
+h3 svg,h2 svg,#addTurn,.field-title svg{color:var(--accent)}
 nav{display:grid;gap:5px}
 nav .caption{font-size:17px;margin:0 11px 8px;font-weight:650}
 nav button{min-height:44px;gap:13px;background:transparent;border:1px solid transparent;justify-content:flex-start;font-weight:500;color:var(--muted);border-radius:12px}
@@ -74,13 +74,8 @@ h2{font-size:16px}h3{font-size:15px;line-height:1.5}
 article,dialog{background:var(--paper);border:1px solid var(--line);box-shadow:0 2px 5px var(--shadow);border-radius:15px;min-width:0;overflow:hidden}
 .bar{padding:10px 16px;min-height:54px;border-bottom:1px solid var(--line)}
 .foot{border-top:1px solid var(--line);padding:10px 16px;font-size:12px;min-height:42px}
-#count{white-space:nowrap}
 textarea,input{padding:10px 12px;resize:vertical;width:100%;line-height:1.8}
 textarea{display:block;min-height:116px}
-#script,#chat{height:clamp(275px,calc(100dvh - 294px),1260px);padding:16px 18px;overflow:auto}
-#script{border:0;border-radius:0;font-size:14px;line-height:2.05;resize:none}
-#script:focus-visible{outline-offset:-3px}
-#chat{background:var(--soft);display:flex;flex-direction:column;gap:14px}
 .bubble{display:flex;align-items:flex-start;gap:9px;overflow-wrap:anywhere}
 .bubble.mine{flex-direction:row-reverse}
 .avatar{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--avatar);color:var(--avatar-ink);flex-shrink:0;font-weight:700;font-size:13px}
@@ -154,13 +149,12 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
   .entry input:nth-child(3),.entry input:nth-child(4){grid-column:1/-1}
   .entry button{grid-column:3;grid-row:1}
   .padded{padding:15px}
-  .bar,.foot,#script,#chat{padding-inline:13px}
+  .bar,.foot{padding-inline:13px}
 
   .preview-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr)}
 }
 @media(max-width:930px) and (min-width:769px),(max-width:675px){
   .columns{grid-template-columns:1fr}
-  #script,#chat{height:320px}
   .controls article:last-child{grid-column:1;grid-row:1}
 }
 @media(max-width:768px){
@@ -184,7 +178,7 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
   .route button{grid-column:3;grid-row:1}
   #save svg,#status:not(.dirty){display:none}
   #status.dirty{font-size:0;gap:0;margin:0}
-  .bar,.foot,#script,#chat{padding-inline:11px}
+  .bar,.foot{padding-inline:11px}
   .commands .row{display:grid;justify-items:start}
   #ready{padding-inline:13px}
   .padded{padding:13px}
@@ -403,12 +397,15 @@ details[open] .msg-preview{display:none}
 }
 
 /* Cat guide editor */
-#bMode{margin:16px 0 12px;flex-wrap:wrap}
+#bTotal{flex:1}
+@media(max-width:600px){
+  #bTotal{order:1;flex-basis:100%}
+}
 #bTotal,#bCount{color:var(--muted);font-size:12px;white-space:nowrap}
 .bTabs{padding:3px;border:1px solid var(--line);border-radius:11px;background:var(--soft);gap:2px}
 .bTabs button{color:var(--muted);border:0;background:transparent;min-height:30px;font-size:13px;padding:4px 12px;border-radius:8px}
 .bTabs [aria-pressed=true]{color:var(--accent);background:var(--paper);box-shadow:0 1px 4px var(--shadow)}
-#bPanel{display:grid;grid-template-columns:clamp(240px,23%,300px) minmax(0,1fr);gap:14px;height:clamp(382px,calc(100dvh - 220px),1280px)}
+#bPanel{display:grid;grid-template-columns:clamp(240px,23%,300px) minmax(0,1fr);gap:14px;height:clamp(382px,calc(100dvh - 170px),1280px)}
 .bIndex,.bPage{display:flex;flex-direction:column;min-height:0}
 .bFind{padding:12px;border-bottom:1px solid var(--line)}
 #bSearch{padding:6px 10px;min-height:36px;background:var(--soft);font-size:13px}
@@ -493,7 +490,7 @@ body:has(#save:enabled) #status{color:var(--accent)}
 #live strong{font-size:15px}
 #live:not(.off) #liveTool{margin-top:4px}
 #live .label:before{box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 10%,transparent)}
-#ready>section:not(#inspector) :is(input:not([type=checkbox]),select,textarea:not(#script,#bText)){
+#ready>section:not(#inspector) :is(input:not([type=checkbox]),select,textarea:not(#bText)){
   border:1px solid var(--line);background:color-mix(in srgb,var(--soft) 65%,var(--paper));border-radius:10px;font-size:14px
 }
 #ready>section:not(#inspector) :is(input,textarea,select):focus-visible{border-color:var(--solid);outline:2px solid var(--tint);outline-offset:0}
@@ -504,7 +501,6 @@ body input[type=checkbox]:before{width:14px;height:14px;box-shadow:0 1px 2px #00
 body input[type=checkbox]:checked{background:var(--solid)}
 body input[type=checkbox]:checked:before{transform:translateX(15px)}
 #guides .inline{gap:12px}
-#guides .inline select{font-weight:550}
 #guides .bar{min-height:56px;background:var(--side)}
 #guides .bar .link{color:var(--accent)}
 #guides .foot{min-height:40px;background:var(--side)}
@@ -514,15 +510,14 @@ body input[type=checkbox]:checked:before{transform:translateX(15px)}
 .bItem button{line-height:1.6}
 .bItem button span:first-child{font-family:inherit;font-variant-numeric:tabular-nums;font-size:11px}
 .bTitle{padding:15px 20px}
-#bText,#script{line-height:2.05;background:var(--paper);font-size:14px;padding:18px 22px}
-#bChat,#chat{background:radial-gradient(ellipse at 100% 0%,var(--tint),transparent 72%),var(--window);gap:18px}
-#chat .speech,#bChat .speech{border:1px solid var(--line);line-height:1.8;font-size:14px}
+#bText{line-height:2.05;background:var(--paper);font-size:14px;padding:18px 22px}
+#bChat{background:radial-gradient(ellipse at 100% 0%,var(--tint),transparent 72%),var(--window);gap:18px}
+#bChat .speech{border:1px solid var(--line);line-height:1.8;font-size:14px}
 #guides .bubble{gap:10px}
 #guides .mine .speech{color:var(--mine-ink)}
 #guides .mine .avatar{background:var(--solid);color:white}
 #guides .split{margin-block:10px}
 #guides .bTabs{padding:3px;border-radius:11px}
-#bMode .bTabs [aria-pressed=true]{color:var(--accent)}
 #bList h4{font-weight:550}
 #bNote{flex:1}
 #topics #scan,#engine select{font-variant-numeric:tabular-nums}
@@ -598,7 +593,7 @@ body input[type=checkbox]:checked:before{transform:translateX(15px)}
   body{--head:55px}
   #guides .bar{min-height:49px}
   .shell .lens-controls{gap:7px}
-  #bText,#script{padding:12px}
+  #bText{padding:12px}
   #guides .foot{font-size:11px}
   #results{scroll-margin-top:12px}
   #guides .inline{gap:6px}

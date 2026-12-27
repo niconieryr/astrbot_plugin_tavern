@@ -96,7 +96,7 @@ class ToolSummaryTests(unittest.TestCase):
             nxt.records = db.read(t.scope)
             restored = Preset().project(nxt, [history[0], *history[-2:]], True)
             self.assertEqual(
-                json.loads(restored[5]["tool_calls"][0]["function"]["arguments"])[
+                json.loads(restored[4]["tool_calls"][0]["function"]["arguments"])[
                     "tool_summary"
                 ],
                 brief,
@@ -149,7 +149,7 @@ class ToolSummaryTests(unittest.TestCase):
                 replay = self.p.project(nxt, history, True)
                 if structured:
                     reply = json.loads(
-                        replay[5]["tool_calls"][0]["function"]["arguments"]
+                        replay[4]["tool_calls"][0]["function"]["arguments"]
                     )
                 else:
                     reply = json.loads(replay[2]["content"])["say"]
@@ -189,7 +189,7 @@ class ToolSummaryTests(unittest.TestCase):
         batch[0]["content"] = [{"type": "think", "think": "保密"}]
         history = [user("问题"), *batch, assistant("结论"), user("继续")]
         out = self.p.project(make(), history, True)
-        reply = json.loads(out[5]["tool_calls"][0]["function"]["arguments"])
+        reply = json.loads(out[4]["tool_calls"][0]["function"]["arguments"])
         self.assertEqual(reply, {"text": "结论"})
         self.assertNotIn("保密", dumps(out))
 
@@ -219,11 +219,11 @@ class ToolSummaryTests(unittest.TestCase):
             make(), [*msgs, assistant("见面吧"), user("下一题")], True
         )
         self.assertNotIn("原始返回", dumps(later))
-        self.assertIn("mentions", json.loads(later[4]["content"])["messages"][0])
+        self.assertIn("mentions", json.loads(later[3]["content"])["messages"][0])
         self.assertNotIn("tool_history", dumps(later))
 
     def test_b_media_reaction_follows_budget_but_not_the_native_index(self):
-        t = make(b_modules=True)
+        t = make()
         t.media_notes = SimpleNamespace(enabled=True, rows=[{"number": 1}])
         self.p.project(t, [user("听一下")], True)
         fact = "【媒体1】雨停了。【/媒体1】"
@@ -241,7 +241,7 @@ class ToolSummaryTests(unittest.TestCase):
             (True, 1),
         ):
             edits = {"media_guide": {"enabled": enabled}}
-            nxt = make(b_modules=True, b_edits=dumps(edits), tool_budget=budget)
+            nxt = make(b_edits=dumps(edits), tool_budget=budget)
             replay = dumps(self.p.project(nxt, history, True))
             self.assertEqual(replay.count(fact), int(not budget))
             self.assertEqual(replay.count(reaction), int(enabled and not budget))

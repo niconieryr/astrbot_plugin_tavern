@@ -350,7 +350,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         req = ProviderRequest(prompt="问一下", func_tool=tools)
         req.conversation = SimpleNamespace(cid="demo", token_usage=0)
         turn = Turn(
-            dict(force_reply=True, inspect_body=True, summaries="必填", b_modules=True),
+            dict(force_reply=True, inspect_body=True, summaries="必填"),
             "demo",
             {"name": "小雨"},
             req.extra_user_content_parts,

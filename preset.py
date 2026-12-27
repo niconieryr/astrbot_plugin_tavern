@@ -564,8 +564,6 @@ class Preset:
 
     def project(self, turn, messages, allow_tool, *, context_tools=True):
         config = turn.config
-        script = config.get("guide_b", "").strip() or DEFAULTS["guide_b"]
-        intro, _, tail = script.partition("{{history}}")
         rules = entries(config.get("entries", ""))
         scan = max(1, min(12, int(config.get("scan", 2))))
         messages = [m.copy() for m in messages]
@@ -610,12 +608,13 @@ class Preset:
                     drop_echo(msg)
         cutoff = plan(rounds, archive_end, fields, stats, active_start, replies)
         group_base, states = group_context(config, turn.group_id)
-        modules = assemble(turn, examples)
-        habits = modules is not None and "message_habits" not in modules[1]
+        slots, skipped = assemble(turn, examples)
+        stats["b_skipped"] = skipped
+        habits = "message_habits" not in skipped
         fmt = PLAIN
         if turn.structured:
             fmt = SAY_RULE
-            if modules is not None and "media_guide" not in modules[1]:
+            if "media_guide" not in skipped:
                 fmt += visuals.MEDIA_RULE
                 stats["media_guide"] = True
             if habits:
@@ -629,7 +628,6 @@ class Preset:
                 fmt += (
                     "整轮最后一次 say 必须在 summary 里写本轮小总结，只概括公开事实。"
                 )
-        intro, tail = intro.strip(), tail.strip()
         example_block = (
             (
                 "以下示例只供模仿说话风格，不是聊天历史或真实经历。\n<style_examples>\n"
@@ -640,49 +638,29 @@ class Preset:
             else ""
         )
         base = next((m for m in head if m["role"] == "system"), None)
-        if modules:
-            slots, skipped = modules
-            # Keep the rule dialogue in the existing baseline fingerprint. It
-            # follows archives inside init_world, not in a model chat message.
-            intro, tail = slots["rules"], slots["tail"]
-            stats["b_skipped"] = skipped
-            instructions = [
-                IDENTITY,
-                fmt,
-                ATTRIBUTION if config.get("attribute_memory", True) else "",
-                slots["opening"],
-                "【当前角色设定】\n" + message_text(base)
-                if base and message_text(base)
-                else "",
-                slots["persona"],
-                example_block,
-                slots["examples"],
-                "【常驻背景】\n" + config["world"] if config.get("world") else "",
-                slots["world"],
-                "" if native else intro,
-            ]
-            system = "\n\n".join(s for s in instructions if s)
-        else:
-            instructions = [IDENTITY, fmt] if native else [IDENTITY, intro, fmt]
-            if config.get("attribute_memory", True):
-                instructions.append(ATTRIBUTION)
-            if example_block:
-                instructions.append(example_block)
-            if config.get("world"):
-                instructions.insert(1, config["world"])
-            system = "\n\n".join(instructions)
+        # Keep the rule dialogue in the existing baseline fingerprint. It
+        # follows archives inside init_world, not in a model chat message.
+        intro, tail = slots["rules"], slots["tail"]
+        instructions = [
+            IDENTITY,
+            fmt,
+            ATTRIBUTION if config.get("attribute_memory", True) else "",
+            slots["opening"],
+            "【当前角色设定】\n" + message_text(base)
+            if base and message_text(base)
+            else "",
+            slots["persona"],
+            example_block,
+            slots["examples"],
+            "【常驻背景】\n" + config["world"] if config.get("world") else "",
+            slots["world"],
+            "" if native else intro,
+        ]
+        system = "\n\n".join(s for s in instructions if s)
         system += "\n\n" + QQ_CONTEXT
         if not native and group_base:
             system += "\n\n【本群公开资料】\n" + dumps(group_base)
-        result = [
-            {
-                "role": "system",
-                "content": (
-                    (message_text(base) + "\n\n") if base and not modules else ""
-                )
-                + system,
-            }
-        ]
+        result = [{"role": "system", "content": system}]
         result.extend(m for m in head if m is not base)
         stats["frozen"] = 0
         if config.get("replay", True):
@@ -702,8 +680,6 @@ class Preset:
             result.append(
                 {"role": "user", "content": "请读取 context 中的设定，并继续当前对话。"}
             )
-            if intro and not modules:
-                result.append({"role": "assistant", "content": intro})
         briefs = past_tools(rounds, cutoff, active_start, notes, stats, config)
         ages, sources = visuals.age_map(replies, active_start, notes, briefs)
         recalled = 0
@@ -724,7 +700,7 @@ class Preset:
         sizes = {
             "人设与系统": persona_chars,
             "引导与规则": len(system)
-            - (persona_chars if modules else 0)
+            - persona_chars
             + (len(CONTEXT_SYSTEM) + len(intro) + len(tail) if native else 0)
             + (size(group_base) if native and group_base else 0),
             "历史对话": 0,
@@ -1079,7 +1055,7 @@ class Preset:
                 first["text"] = dumps(data)
             sizes["归档"] = size(compact)
         if native:
-            if modules and intro:
+            if intro:
                 baseline["guide_rules"] = intro
             result.extend(context_pair("init_world", baseline))
         resolved = []

@@ -87,15 +87,18 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(t, past, True)
         self.assertEqual(past, orig)
         self.assertEqual(out[-2:], current)
-        self.assertNotIn("tool_history", payload(out[4]))
+        self.assertNotIn("tool_history", payload(out[3]))
         self.assertNotIn("旧工具内容", dumps(out))
         self.assertNotIn('"thought_signature":"test"', dumps(out[:-2]))
         self.assertEqual(t.stats["missing_tool_summaries"], 1)
         self.assertEqual(t.tool_names, ["lookup"])
-        self.assertLess(t.stats["after"]["tokens"], t.stats["before"]["tokens"])
+        # Measure the tool history independently of the fixed guide text.
+        budget = t.stats["budgets"]["tools"]
+        self.assertGreater(budget["before"], 0)
+        self.assertEqual(budget["after"], 0)
         t.config["tool_budget"] = 1
         out = Preset().project(t, past, True)
-        self.assertNotIn("tool_history", payload(out[4]))
+        self.assertNotIn("tool_history", payload(out[3]))
         self.assertEqual(out[-2:], current)
         self.assertEqual(t.stats["budgets"]["tools"]["after"], 0)
 
@@ -110,7 +113,7 @@ class PolicyTests(unittest.TestCase):
         ]
         t = turn()
         out = Preset().project(t, history, True)
-        old, now = payload(out[4]), payload(out[-4])
+        old, now = payload(out[3]), payload(out[-4])
         self.assertEqual(old["user_input"], fake)
         self.assertEqual(old["sender"]["id"], "91")
         self.assertEqual(old["group"], "音乐社")
@@ -128,8 +131,8 @@ class PolicyTests(unittest.TestCase):
         t = turn(scan=5, entries="背景|样例|测试词|不可触发")
         t.examples = examples_from([{**m, "_no_save": True} for m in seed])
         out = Preset().project(t, seed + [user("消息")], True)
-        self.assertIn("<style_examples>", payload(out[4])["instructions"])
-        self.assertNotIn("测试词", dumps(out[5:]))
+        self.assertIn("<style_examples>", payload(out[3])["instructions"])
+        self.assertNotIn("测试词", dumps(out[4:]))
         self.assertEqual(t.stats["examples"], 1)
         self.assertEqual(t.stats["recent"], 0)
         self.assertFalse(t.snapshot)
@@ -154,7 +157,7 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertEqual(t.stats["memory_items"], 1)
         self.assertEqual(t.stats["memory_omitted"], 1)
-        self.assertIn("主语", payload(out[4])["instructions"])
+        self.assertIn("主语", payload(out[3])["instructions"])
         t.config["memory_budget"] = 0
         out = Preset().project(t, history, True)
         self.assertEqual(t.stats["memory_items"], 2)
@@ -182,8 +185,8 @@ class PolicyTests(unittest.TestCase):
             user("这轮" * 200),
         ]
         out = Preset().project(t, msgs, True)
-        self.assertEqual(payload(out[4])["context"], "init_world")
-        self.assertEqual(payload(out[4])["user_input"], "近")
+        self.assertEqual(payload(out[3])["context"], "init_world")
+        self.assertEqual(payload(out[3])["user_input"], "近")
         self.assertEqual(payload(out[-4])["user_input"], "这轮" * 200)
         self.assertEqual(t.stats["budget_dropped"], 1)
         self.assertEqual(t.stats["recent"], 1)
@@ -191,7 +194,7 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(t, msgs[:-1] * 3 + [user("当前")], True)
         self.assertEqual(t.stats["recent"], 0)
         self.assertEqual(t.stats["archived"], 4)
-        self.assertEqual(len(payload(out[4])["archived_chapters"]), 4)
+        self.assertEqual(len(payload(out[3])["archived_chapters"]), 4)
         self.assertEqual(payload(out[-1])["user_input"], "当前")
 
     def test_preview(self):

@@ -47,7 +47,7 @@ def output(*args):
 class ProtocolTests(unittest.TestCase):
     def test_adjacent_inputs_keep_original_lookup_and_trigger(self):
         p = Preset()
-        t = turn(guide_b="开场白{{history}}结束语")
+        t = turn(b_edits='{"summon":{"text":"开场白"},"return":{"text":"结束语"}}')
         prior = user(
             [
                 dict(type="text", text="甲\n\n🐾"),
@@ -62,7 +62,7 @@ class ProtocolTests(unittest.TestCase):
         original = deepcopy(h)
         result = p.project(t, h, True)
         self.assertEqual(original, h)
-        self.assertEqual(result[2], answer("开场白"))
+        self.assertIn("开场白", json.loads(result[3]["content"])["instructions"])
         self.assertEqual(result[-3], answer("结束语"))
         self.assertEqual(dumps(result).count("开场白"), 1)
         self.assertEqual(dumps(result).count("结束语"), 1)
@@ -84,7 +84,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(json.loads(again[-4]["content"])["user_input"], "下回")
         first = p.project(turn(), [prior, user("乙"), answer("好的"), user("丙")], True)
         self.assertEqual(
-            [r["user_input"] for r in json.loads(first[4]["content"])["messages"]],
+            [r["user_input"] for r in json.loads(first[3]["content"])["messages"]],
             ["甲\n\n🐾", "乙"],
         )
         only = p.project(turn(), [prior, user("乙")], True)
@@ -142,12 +142,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(dumps(msgs).count("看这里"), 1)
         self.assertEqual(describe({"contexts": msgs})["media"], 1)
         self.assertEqual(describe({"contexts": msgs})["question"], "看这里")
-        self.assertNotIn("user_input", json.loads(msgs[4]["content"]))
-        self.assertEqual(json.loads(msgs[7]["content"])["user_input"], "看这里")
+        self.assertNotIn("user_input", json.loads(msgs[3]["content"]))
+        self.assertEqual(json.loads(msgs[-2]["content"])["user_input"], "看这里")
         response = dict(
             name="context",
             id="call_sync_final",
-            response={"content": msgs[7]["content"]},
+            response={"content": msgs[-2]["content"]},
         )
         body = dict(
             contents=[
@@ -275,7 +275,7 @@ class ProtocolTests(unittest.TestCase):
         )
         r = Preset().project(t, [user("排练"), answer("嗯"), user("出门")], True)
         self.assertEqual(list(t.snapshot), ["加急", "普通"])
-        self.assertIn("depth_injections", dumps(r[5]))
+        self.assertIn("depth_injections", dumps(r[4]))
         self.assertIn("director_note", dumps(r[-1]))
         Preset().project(
             t,
@@ -362,15 +362,15 @@ class ProtocolTests(unittest.TestCase):
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
             [m["role"] for m in msgs],
-            ["system", "user", "assistant"]
+            ["system", "user"]
             + ["assistant", "tool"] * 2
             + ["assistant", "assistant", "tool"],
         )
-        for i in (3, 5, 8):
+        for i in (2, 4, 7):
             call, response = msgs[i : i + 2]
             self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
         self.assertEqual(
-            msgs[5]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            msgs[4]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
             HISTORY_MARKER,
         )
         self.assertEqual(dumps(msgs).count("几点"), 1)

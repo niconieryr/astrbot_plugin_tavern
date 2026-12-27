@@ -44,25 +44,27 @@ class PresetTests(unittest.TestCase):
         ]
         original = deepcopy(history)
         a = Preset().project(turn(), history, True)
-        self.assertIn("当前人设", a[4]["content"])
-        self.assertNotIn("|友人|", a[2]["content"])
-        self.assertIn("|小猫之神|", a[2]["content"])
-        self.assertIn("小鱼干", a[-3]["content"])
-        self.assertIn("你就是夏目安安", a[4]["content"])
+        init = json.loads(a[3]["content"])
+        self.assertEqual(init["context"], "init_world")
+        self.assertIn("当前人设", init["instructions"])
+        self.assertIn("|小猫之神|", init["instructions"])
+        self.assertIn("小鱼干", init["guide_rules"])
+        self.assertIn("你就是夏目安安", init["instructions"])
+        self.assertIn("|夏目安安|", a[-3]["content"])
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
-            json.loads(a[5]["tool_calls"][0]["function"]["arguments"])["text"],
+            json.loads(a[4]["tool_calls"][0]["function"]["arguments"])["text"],
             "昨晚早睡了",
         )
-        self.assertEqual(json.loads(a[6]["content"])["user_input"], "独一份的新问题")
+        self.assertEqual(json.loads(a[5]["content"])["user_input"], "独一份的新问题")
         self.assertEqual(original, history)
 
     def test_custom_and_reset(self):
-        x = turn(guide_b="头部{{history}}尾部")
+        x = turn(b_edits='{"summon":{"text":"头部"},"return":{"text":"尾部"}}')
         r = Preset().project(x, [user("消息")], False)
         self.assertIn("头部", r[0]["content"])
         self.assertEqual(read(r[1], -1)["guide_end"], "尾部")
-        x.config["guide_b"] = ""
+        x.config["b_edits"] = "{}"
         self.assertIn(
             "|小猫之神|", Preset().project(x, [user("x")], False)[0]["content"]
         )
@@ -82,10 +84,10 @@ class PresetTests(unittest.TestCase):
         )
         r = Preset().project(x, [user("工作"), answer("行"), user("周五")], True)
         self.assertEqual(
-            json.loads(r[4]["content"])["activated_info"], {"开会": "周五见"}
+            json.loads(r[3]["content"])["activated_info"], {"开会": "周五见"}
         )
-        self.assertEqual(json.loads(r[6]["content"])["deactivated_info"], ["开会"])
-        self.assertNotIn("activated_rules", json.loads(r[6]["content"]))
+        self.assertEqual(json.loads(r[5]["content"])["deactivated_info"], ["开会"])
+        self.assertNotIn("activated_rules", json.loads(r[5]["content"]))
         self.assertEqual(
             json.loads(r[-1]["content"])["live_d0_directives"], ["确认日期"]
         )
@@ -105,12 +107,12 @@ class PresetTests(unittest.TestCase):
         for i in range(20):
             h.extend([user(f"问题{i}"), answer(f"回答{i}")])
         r = p.project(x, h + [user("现在")], True)
-        a = json.loads(r[4]["content"])["archived_chapters"]
+        a = json.loads(r[3]["content"])["archived_chapters"]
         self.assertEqual(len(a), 12)
         self.assertEqual(a[0]["answer"], "真实小总结")
         self.assertEqual(a[1]["answer"], "回答1")
-        self.assertEqual(json.loads(r[4]["content"])["user_input"], "问题12")
-        self.assertEqual(len(r), 24)
+        self.assertEqual(json.loads(r[3]["content"])["user_input"], "问题12")
+        self.assertEqual(len(r), 23)
         x.scope = "other"
         self.assertNotIn("真实小总结", dumps(p.project(x, h + [user("现在")], True)))
 
@@ -176,7 +178,7 @@ class Fake:
             return LLMResponse("assistant", completion_text=text)
         assert kwargs["func_tool"].get_tool(NAME)
         if kwargs["func_tool"].get_tool("context"):
-            text = contexts[2]["content"]
+            text = json.loads(contexts[3]["content"])["instructions"]
         return LLMResponse(
             "tool",
             tools_call_name=[NAME],
@@ -244,7 +246,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         b = Bridge()
         p = Fake()
         original = p.text_chat
-        a, c = turn(p, guide_b="自订对白"), turn(p)
+        a, c = turn(p, b_edits='{"summon":{"text":"自订对白"}}'), turn(p)
         self.assertTrue(b.start(a) and b.start(c))
         tools = ToolSet(
             tools=[

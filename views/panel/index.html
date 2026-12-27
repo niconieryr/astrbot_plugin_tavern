@@ -66,12 +66,10 @@
   <div id="loader">正在读取酒馆配置…</div>
   <div id="ready" hidden>
 <section id="guides">
-  <div class="row heading"><h1 tabindex="-1">猫神引导</h1><label class="inline">全局开启<input id="mode" data-key="mode" type="checkbox" role="switch"></label></div>
-  <div id="bMode" class="row">
-    <div class="actions bTabs" aria-label="猫神引导方式">
-      <button id="byModule">分模块</button><button id="byText">整段引导</button>
-    </div>
+  <div class="row heading">
+    <h1 tabindex="-1">猫神引导</h1>
     <span id="bTotal"></span>
+    <label class="inline">全局开启<input id="mode" data-key="mode" type="checkbox" role="switch"></label>
   </div>
   <div id="bPanel" hidden>
     <article class="bIndex">
@@ -104,18 +102,6 @@
       <textarea id="bText" aria-label="当前模块对白" maxlength="8000" spellcheck="false"></textarea>
       <div id="bChat" tabindex="0" hidden></div>
       <div class="foot"><span id="bNote"></span><span id="bCount"></span></div>
-    </article>
-  </div>
-  <div class="columns editors">
-    <article>
-      <div class="bar"><h3 data-icon="pen"><span id="editing">引导词</span></h3><button id="reset" class="link" data-icon="undo">恢复默认</button></div>
-      <textarea id="script" aria-label="引导词" spellcheck="false" maxlength="32000"></textarea>
-      <div class="foot"><span id="marker"></span><span id="count"></span></div>
-    </article>
-    <article>
-      <div class="bar"><h3 data-icon="chat">对话预览</h3><button class="link" id="goPreview">查看组装 →</button></div>
-      <div id="chat" tabindex="0" aria-label="引导对话预览"></div>
-      <div class="foot">仅作对白预览，保存后从下轮对话生效。</div>
     </article>
   </div>
 </section>

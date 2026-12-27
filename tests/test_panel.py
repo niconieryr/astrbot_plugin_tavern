@@ -18,12 +18,12 @@ class Config(dict):
 class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_upgrade_preserves_custom_cat_guide_and_disabled_routes(self):
         self.assertNotIn("guide_a", DEFAULTS)
-        self.assertTrue(DEFAULTS["b_modules"])
+        self.assertNotIn("b_modules", DEFAULTS)
+        self.assertNotIn("guide_b", DEFAULTS)
         config = self.config
         config.update(
             mode="B 猫神引导",
             routes="群:11=A\r\n私:22=B 猫神引导\r\n群:33=关闭",
-            guide_b="保留整段",
             b_edits='{"tools":{"enabled":false}}',
         )
         plugin = SimpleNamespace(config=config, panel=Mock())
@@ -32,7 +32,6 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             config.saved["routes"], "群:11=开启\r\n私:22=开启\r\n群:33=关闭"
         )
-        self.assertEqual(config.saved["guide_b"], "保留整段")
         self.assertEqual(config.saved["b_edits"], '{"tools":{"enabled":false}}')
         self.assertFalse(normalize_switches(config))
         self.assertEqual(validate(self.panel.snapshot()["values"]), config)
@@ -139,7 +138,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             {"routes": "私:123=B\n私:123=A"},
             {"routes": "群:123=C"},
             {"entries": "背景|||"},
-            {"guide_b": "{{history}}{{history}}"},
+            {"guide_b": "旧版引导"},
+            {"b_modules": False},
         ]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate({**DEFAULTS, **change})
@@ -148,25 +148,25 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
                 **DEFAULTS,
                 "entries": "规则|测试|*|示例",
                 "routes": "群:123=B\n私:123=关闭",
-                "guide_b": "",
             }
         )
 
     async def test_save_conflict(self):
         body = self.panel.snapshot()
-        body["values"].update(mode="开启", guide_b="自定义")
+        edits = '{"summon":{"text":"自定义"}}'
+        body["values"].update(mode="开启", b_edits=edits)
         result = await self.save(body)
         self.assertNotEqual(result["revision"], body["revision"])
-        self.assertEqual(self.config.saved["guide_b"], "自定义")
-        body["values"]["guide_b"] = "过期的编辑"
+        self.assertEqual(self.config.saved["b_edits"], edits)
+        body["values"]["b_edits"] = '{"summon":{"text":"过期的编辑"}}'
         self.assertEqual((await self.save(body))["status"], "error")
-        self.assertEqual(self.config["guide_b"], "自定义")
+        self.assertEqual(self.config["b_edits"], edits)
         self.panel.closed = True
         self.assertEqual((await self.save(result))["status"], "error")
 
     async def test_failed_save(self):
         body = self.panel.snapshot()
-        body["values"]["guide_b"] = "草稿"
+        body["values"]["b_edits"] = '{"summon":{"text":"草稿"}}'
         with patch.object(self.config, "save_config", side_effect=OSError):
             self.assertEqual((await self.save(body))["status"], "error")
         self.assertEqual(self.config, DEFAULTS)
@@ -175,8 +175,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         values = {
             **DEFAULTS,
             "entries": "背景|排练|吉他|周五见",
-            "b_modules": False,
-            "guide_b": "开场{{history}}结束",
+            "b_edits": '{"summon":{"text":"自定义开场"},"return":{"text":"结束"}}',
         }
         result = preview(
             {
@@ -188,7 +187,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["active"], ["排练"])
         self.assertEqual(result["text"], "桌上")
         self.assertEqual(result["summary"], "找到吉他")
-        self.assertEqual(result["messages"][2], dict(role="assistant", content="开场"))
+        init = json.loads(result["messages"][3]["content"])
+        self.assertEqual(init["context"], "init_world")
+        self.assertIn("自定义开场", init["instructions"])
         self.assertEqual(result["messages"][-3], dict(role="assistant", content="结束"))
         self.assertEqual(self.config, DEFAULTS)
         for messages in [[], [""], ["a", "b"], ["a"] * 67]:

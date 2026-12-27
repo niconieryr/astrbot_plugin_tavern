@@ -55,7 +55,7 @@ class Provider:
 def make(p, tools, **options):
     req = ProviderRequest(prompt="画一只猫", func_tool=tools)
     req.conversation = SimpleNamespace(cid="demo", token_usage=0)
-    config = dict(force_reply=True, inspect_body=True, b_modules=True, **options)
+    config = dict(force_reply=True, inspect_body=True, **options)
     return Turn(
         config,
         "demo",

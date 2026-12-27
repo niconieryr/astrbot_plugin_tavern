@@ -12,7 +12,7 @@ from astrbot_plugin_tavern.preset import Preset, Turn
 
 def turn():
     return Turn(
-        {"b_modules": True},
+        {},
         "test",
         {"name": "小雨", "chat": "群聊"},
         [],

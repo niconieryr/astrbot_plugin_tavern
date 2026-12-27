@@ -165,32 +165,6 @@ function archiveHelp(){
   const sizes={短:[2,4],标准:[4,8],高:[8,12],超高:[12,16]}[draft.archive];
   $("#archiveHelp").textContent=sizes?"归档时留出最近 "+sizes[0]+" 轮，更早的对话每 "+sizes[1]+" 轮归档一次。可发送的原文还受近期对话预算限制。":"不额外归档，仍按近期对话预算取舍。";
 }
-function chat(){
-  const panel=$("#chat"), text=draft.guide_b;
-  const script=text.trim()?text:server.defaults.guide_b;
-  const position=panel.scrollTop;
-  panel.replaceChildren();
-  $("#count").textContent=script.length+" 字";
-  const markers=script.split("{{history}}").length-1;
-  $("#marker").textContent=!text.trim()?"留空，使用内置引导":markers===1?"{{history}} 处插入聊天记录":markers?"只能有一个历史分界":"无分界，全文放在开头";
-  for(const line of script.replaceAll("{{history}}","\n{{history}}\n").split("\n")){
-    if(!line.trim())continue;
-    if(line.trim()==="{{history}}"){
-      panel.append(el("div","聊天记录","split"));
-      continue;
-    }
-    const match=line.match(/^\s*\|([^|]+)\|(.*)$/);
-    const who=match?match[1].trim():"引导";
-    const mine=who==="夏目安安";
-    const block=el("div","",mine?"bubble mine":"bubble");
-    const avatar=el("span",mine?"安":who==="小猫之神"?"喵":who.slice(0,1),"avatar");
-    avatar.title=who;
-    avatar.setAttribute("aria-label",who);
-    block.append(avatar,el("div",match?match[2]:line,"speech"));
-    panel.append(block);
-  }
-  panel.scrollTop=position;
-}
 let bId="summon", bView="edit", bChanges={}, bBroken=false;
 let habitField="text";
 const habitId="message_habits";
@@ -244,19 +218,18 @@ function habitGapText(){
 function guideStatus(){
   const m=server.modules.find(x=>x.id===habitId);
   $("#openHabit").disabled=bBroken||!m;
-  $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":!draft.b_modules?"当前使用整段引导":
-    !bOn(m)?"模块已关闭，仍可连续发送":"分模块 · "+(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
+  $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":
+    !bOn(m)?"模块已关闭，仍可连续发送":(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
   const media=server.modules.find(x=>x.id===mediaId);
   $("#openMedia").disabled=bBroken||!media;
-  $("#mediaStatus").textContent=bBroken||!media?"请重新载入引导模块":!draft.b_modules?"当前使用整段引导":
-    !bOn(media)?"已关闭感受记录，仍保留附件描述":"分模块 · 按图像和音视频片段分别记录所见所闻与感受";
+  $("#mediaStatus").textContent=bBroken||!media?"请重新载入引导模块":
+    !bOn(media)?"已关闭感受记录，仍保留附件描述":"按图像和音视频片段分别记录所见所闻与感受";
 }
 function openModule(id){
   bId=id;bView="edit";habitField="text";$("#bSearch").value="";
-  editGuide();tab("guides");
-  const target=draft.b_modules?$("#bList [data-id='"+id+"'] button"):$("#byModule");
+  showGuideEditor();invalidate();tab("guides");
+  const target=$("#bList [data-id='"+id+"'] button");
   target.scrollIntoView({block:"nearest"});target.focus({preventScroll:true});
-  if(!draft.b_modules)toast("选择「分模块」即可编辑。整段引导会保留。");
 }
 $("#openHabit").onclick=()=>openModule(habitId);
 $("#openMedia").onclick=()=>openModule(mediaId);
@@ -340,9 +313,7 @@ function bCatalogue(){
 }
 function bSummary(){
   const active=server.modules.filter(m=>bOn(m));
-  $("#bTotal").textContent=draft.b_modules?
-    "启用 "+active.length+" / "+server.modules.length+" · "+active.reduce((n,m)=>n+bDialogue(m).length,0).toLocaleString()+" 字":
-    "使用原有整段引导，分模块草稿保留";
+  $("#bTotal").textContent="已启用 "+active.length+" / "+server.modules.length+" 个模块 · "+active.reduce((n,m)=>n+bDialogue(m).length,0).toLocaleString()+" 字";
   for(const row of all("#bList .bItem")){
     const patch=bChanges[row.dataset.id];
     row.classList.toggle("bCustom",patch?.text!==undefined||patch?.before_tool!==undefined);
@@ -405,20 +376,13 @@ function drawB(reset=true){
 }
 function showGuideEditor(){
   guideStatus();
-  const modular=draft.b_modules&&!bBroken;
-  $("#bPanel").hidden=!modular;
-  $(".editors").hidden=modular;
-  $("#byModule").setAttribute("aria-pressed",String(draft.b_modules));
-  $("#byText").setAttribute("aria-pressed",String(!draft.b_modules));
+  $("#bPanel").hidden=bBroken;
   if(bBroken){
     $("#bTotal").textContent="模块记录损坏，需修复插件配置 b_edits。";
-    $("#byModule").disabled=true;return;
+    return;
   }
-  $("#byModule").disabled=false;
-  if(modular)drawB();else bSummary();
+  drawB();
 }
-$("#byModule").onclick=()=>{draft.b_modules=true;changed();showGuideEditor();};
-$("#byText").onclick=()=>{draft.b_modules=false;changed();showGuideEditor();};
 $("#bText").oninput=e=>{
   const m=server.modules.find(m=>m.id===bId);
   writeB(m,{[bField(m)]:e.target.value});bSummary();
@@ -440,23 +404,6 @@ $("#bEdit").onclick=()=>{bView="edit";drawB();};
 $("#bRead").onclick=()=>{bView="read";drawB();};
 $("#bFull").onclick=()=>{bView="full";drawB();};
 $("#bSim").onclick=()=>{tab("preview");simulate();};
-function editGuide(){
-  showGuideEditor();
-  $("#editing").textContent="整段引导词";
-  $("#script").value=draft.guide_b;
-  $("#script").scrollTop=0;
-  $("#chat").scrollTop=0;
-  chat();
-  invalidate();
-}
-$("#script").oninput=e=>{ draft.guide_b=e.target.value;chat();changed(); };
-$("#reset").onclick=async()=>{
-  if(await confirmAction("恢复猫神引导的默认整段文案？","只替换这一份草稿。保存后才会对聊天生效。")){
-    draft.guide_b=server.defaults.guide_b;
-    editGuide();
-    changed();
-  }
-};
 const compact=matchMedia("(max-width: 980px)");
 function menu(open){
   $("aside").classList.toggle("open",open);
@@ -568,7 +515,6 @@ function tab(id){
   updateWatch();
 }
 all("[data-tab]").forEach(b=>b.onclick=()=>tab(b.dataset.tab));
-$("#goPreview").onclick=()=>{tab("preview");simulate();};
 
 function removeButton(label,action){
   const b=el("button","","remove");
@@ -1618,7 +1564,8 @@ function render(snapshot){
   $("#toolOptions").hidden=!draft.structured;
   updateMode();archiveHelp();budgetSettings();rows("entries");rows("routes");
   for(const key of Object.keys(groupFields))groupRows(key);
-  editGuide();
+  showGuideEditor();
+  invalidate();
   $("#ready").hidden=false;
 }
 async function sync(save=false){

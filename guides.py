@@ -46,8 +46,6 @@ def overrides(raw):
 def assemble(turn, examples):
     """Never interpolate messages, memories or user data into guide dialogue."""
     config = turn.config
-    if not config.get("b_modules"):
-        return None
     edits = overrides(config.get("b_edits", "{}"))
     available = {
         "structured": turn.structured,

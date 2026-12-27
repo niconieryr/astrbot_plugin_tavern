@@ -10,7 +10,7 @@ from astrbot_plugin_tavern.visuals import MEDIA_RULE
 
 
 def config(**kw):
-    return {**DEFAULTS, "b_modules": True, "summaries": "必填", **kw}
+    return {**DEFAULTS, "summaries": "必填", **kw}
 
 
 def simulate(values, demo=False):
@@ -64,20 +64,22 @@ class GuideChecks(unittest.TestCase):
                 self.assertEqual(result["stats"]["b_skipped"], {key: "手动关闭"})
                 self.assertNotIn(m["text"], guide_text(result))
 
-    def test_full_text_and_modules_remain_independent(self):
-        legacy = config(b_modules=False, guide_b="旧开场{{history}}旧收尾")
-        modular = {
-            **legacy,
-            "b_modules": True,
-            "b_edits": dumps({"summon": {"text": "自定义段落"}}),
-        }
-        for values, yes, no in [
-            (legacy, "旧开场", "自定义段落"),
-            (modular, "自定义段落", "旧开场"),
-        ]:
-            text = dumps(simulate(values)["messages"])
-            self.assertIn(yes, text)
-            self.assertNotIn(no, text)
+    def test_legacy_text_cannot_override_modules(self):
+        values = config(b_edits=dumps({"summon": {"text": "自定义段落"}}))
+        legacy = dict(values, b_modules=False, guide_b="旧开场{{history}}旧收尾")
+        snapshot = Panel(SimpleNamespace(config=legacy)).snapshot()
+        self.assertEqual(snapshot["values"], values)
+        self.assertEqual(snapshot["defaults"], DEFAULTS)
+        with self.assertRaises(ValueError):
+            validate(legacy)
+        for structured in (True, False):
+            t = Turn(legacy, "demo", {}, [], "demo", None)
+            text = dumps(
+                Preset().project(t, [dict(role="user", content="测试")], structured)
+            )
+            self.assertIn("自定义段落", text)
+            self.assertNotIn("旧开场", text)
+            self.assertNotIn("旧收尾", text)
 
     def test_slots_and_conditional_prompts(self):
         messages = [
@@ -145,7 +147,6 @@ class GuideChecks(unittest.TestCase):
         self.assertEqual(active["schema"], off["schema"])
         for r in (
             off,
-            simulate(config(b_modules=False)),
             simulate(config(structured=False)),
         ):
             self.assertNotIn("media_guide", r["stats"])
@@ -186,7 +187,6 @@ class GuideChecks(unittest.TestCase):
         self.assertEqual(simulate(config())["schema"], off["schema"])
         for r in (
             off,
-            simulate({**values, "b_modules": False}),
             simulate({**values, "structured": False}),
         ):
             self.assertNotIn("message_habits", r["stats"])
