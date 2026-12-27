@@ -70,11 +70,13 @@ new MutationObserver(showTheme).observe(document.body,{attributes:true,attribute
 showTheme();
 
 const photoTitle=p=>({quote:"引用图片",history:"历史来图",history_quote:"历史引用",sent:"安安发送",
-  artwork:"画室作品",input:"用户来图",context:"上下文图片",tool:"工具图片",review:"主动重看",video:"视频"})[p.kind]||"上下文图片";
+  artwork:"画室作品",input:"用户来图",context:"上下文图片",tool:"工具图片",review:"主动重看",video:"视频",audio:"音频"})[p.kind]||"上下文图片";
+const timedMedia=r=>r.kind==="video"||r.kind==="audio";
+const missingCaption=r=>r.turn_summary?"缺少单段描述，可参考该轮工具摘要。":timedMedia(r)?"暂无片段描述":"暂无画面描述";
 function retention(p){
   if(p.status==="pending")return "尚未确认";
   if(p.status==="unavailable")return "原件不可用";
-  if(p.age>3)return "第 "+p.age+" 轮 · 仅摘要";
+  if(p.age>3)return "第 "+p.age+" 轮 · "+(p.summary?"仅摘要":p.turn_summary?"整轮摘要":"无摘要");
   return p.age?p.age+"/3"+(p.age===3?" · 下轮转摘要":""):"";
 }
 function photoSteps(steps){
@@ -130,16 +132,18 @@ function turnGallery(gallery,host,visuals=[]){
   }
   const groups=[
     ["video","历史视频回放",visuals.filter(r=>r.kind==="video"&&r.age>1&&r.status==="original")],
-    ["images","图片摘要",visuals.filter(r=>r.kind!=="video"&&r.status==="original")],
-    ["expired","仅保留摘要",visuals.filter(r=>["summary","legacy","unavailable"].includes(r.status))],
+    ["audio","历史音频回放",visuals.filter(r=>r.kind==="audio"&&r.age>1&&r.status==="original")],
+    ["images","图片摘要",visuals.filter(r=>!timedMedia(r)&&r.status==="original")],
+    ["expired","已停止回放的附件",visuals.filter(r=>["summary","legacy","unavailable"].includes(r.status))],
   ];
   for(const [key,title,rows] of groups){
     if(!rows.length)continue;
     const box=el("details","","turn-gallery retention-list");
     box.dataset.gallery=key;
-    box.open=host.querySelector('[data-gallery="'+key+'"]')?.open??(key==="video");
+    const timed=key==="video"||key==="audio";
+    box.open=host.querySelector('[data-gallery="'+key+'"]')?.open??timed;
     const head=el("summary");
-    head.append(icon(key==="video"?"play":"layers"),el("span",title),el("small",rows.length+" 项"),icon("next"));
+    head.append(icon(timed?"play":"layers"),el("span",title),el("small",rows.length+" 项"),icon("next"));
     box.append(head);
     for(const r of rows.slice().reverse()){
       const card=el("article","","clip-card"),line=el("div","","clip-title");
@@ -149,8 +153,8 @@ function turnGallery(gallery,host,visuals=[]){
       chip.dataset.status=r.status==="unavailable"?"missing":r.status;
       line.append(el("b",origin+" · "+name+(r.image?" "+r.image:"")),chip);
       card.append(line);
-      if(r.kind==="video"&&r.label)card.append(el("small",r.label.replace(r.id,"").trim().replace("已载入","片段").split("。")[0]));
-      card.append(el("p",(r.status==="legacy"&&r.summary?"当轮小结 · ":"")+(r.summary||"暂无画面描述")));
+      if(timedMedia(r)&&r.label)card.append(el("small",r.label.replace(r.id,"").trim().replace("已载入","片段").split("。")[0]));
+      card.append(el("p",(r.status==="legacy"&&r.summary?"当轮小结 · ":"")+(r.summary||missingCaption(r))));
       if(r.id)card.append(el("code",r.id));
       box.append(card);
     }
@@ -158,7 +162,7 @@ function turnGallery(gallery,host,visuals=[]){
   }
   return fragment;
 }
-function turnMedia(rows,host,visuals=[]){
+function turnMedia(rows,host,visuals=[],timeline=[]){
   rows=rows?.filter(r=>!r.id?.startsWith("image_"));
   if(!rows?.length)return document.createDocumentFragment();
   const box=el("details","","turn-gallery turn-media");
@@ -169,6 +173,7 @@ function turnMedia(rows,host,visuals=[]){
   const states={pending:"等待回复",off:"记录已关闭",saved:"已写入索引",kept:"保留原摘要",
     missing:"未提取到摘要",error:"写入失败",cancelled:"本轮未完成",expired:"媒体已清理"};
   const origins={input:"直接载入",bili_understand:"B 站",native_media_review:"重看"};
+  const fallback=rows.some(r=>r.status==="missing")&&timeline.at(-1)?.output?.tool_summary;
   for(const r of rows){
     const card=el("article","","clip-card");
     const title=el("div","","clip-title");
@@ -180,14 +185,20 @@ function turnMedia(rows,host,visuals=[]){
     title.append(badge);
     const range=r.label.slice(label.length).split("。")[0].trim();
     const clip=visuals.find(v=>v.age===1&&v.media===r.number);
-    card.append(title,el("small","第 "+r.step+" 次请求 · "+range+(clip?" · 原片 "+retention(clip):"")));
+    card.append(title,el("small","第 "+r.step+" 次请求 · "+range+(clip?" · 原件 "+retention(clip):"")));
     if(r.summary)card.append(el("p",r.summary));
-    if(r.status==="missing")card.append(el("p","工具摘要里没有可单独提取的对应描述，原记录未改动。"));
+    if(r.status==="missing"&&!fallback)card.append(el("p","未提取到这段媒体的独立描述，原记录未改动。"));
     if(r.status==="kept")card.append(el("small","本次只看了片段，未覆盖已有摘要。"));
     const id=el("code",r.id);
     id.title="媒体编号，双击可选中";
     card.append(id);
     box.append(card);
+  }
+  if(fallback){
+    const details=el("details","","clip-card turn-summary-ref");
+    details.open=host.querySelector(".turn-summary-ref")?.open??false;
+    details.append(el("summary","参考整轮工具摘要"),el("p",fallback));
+    box.append(details);
   }
   return box;
 }
@@ -437,7 +448,7 @@ function renderPeek(turn,data){
   const host=$("#peekContent"),steps=data.requests;
   const position=host.scrollTop;
   const photos=turnGallery(data.gallery,host,data.visuals);
-  const media=turnMedia(data.media,host,data.visuals);
+  const media=turnMedia(data.media,host,data.visuals,data.timeline);
   host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
   model.append(el("b",steps.at(-1).model||data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));

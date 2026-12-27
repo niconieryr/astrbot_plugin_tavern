@@ -85,6 +85,11 @@ def summarize(turn, summary):
             else ("媒体", str(row["media"]))
         )
         row["summary"] = found.get(key, "")
+        row.pop("turn_summary", None)
+        if "media" in row and not row["summary"] and summary:
+            # The whole tool record can include unrelated searches. Reference
+            # it in this turn only, never use its text as a clip description.
+            row["turn_summary"] = True
 
 
 def replace(turn, parts, source, age, short):
@@ -94,6 +99,9 @@ def replace(turn, parts, source, age, short):
 
     def slot(row):
         text = row.get("summary")
+        if "media" in row and not text:
+            # past_tools may have omitted the brief to respect the tool budget.
+            row = dict(row, turn_summary=bool(brief))
         return view.placeholder(row, age, bool(text and text in brief))
 
     direct = iter(r for r in rows if r["kind"] in ("input", "quote"))

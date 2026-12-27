@@ -7,6 +7,7 @@ from astrbot_plugin_tavern.visuals import (
     live_images,
     replace,
     report,
+    summarize,
 )
 
 
@@ -45,3 +46,19 @@ class WindowTests(unittest.TestCase):
             "【图像1】〔已隐藏〕【/图像1】",
         ]:
             self.assertFalse(captions(value))
+
+    def test_missing_audio_uses_only_a_reference_when_brief_is_replayed(self):
+        rows = [dict(kind="audio", media=i) for i in (1, 2)]
+        view = SimpleNamespace(current=rows, placeholder=lambda row, age, brief: row)
+        turn = SimpleNamespace(playback=view, media_notes=SimpleNamespace(enabled=True))
+        summary = "网页搜索结果。【媒体1】环境音【/媒体1】"
+        summarize(turn, summary)
+        self.assertEqual(rows[0]["summary"], "环境音")
+        self.assertEqual(rows[1]["summary"], "")
+        self.assertNotIn("网页搜索结果", str(rows))
+        self.assertTrue(replace(turn, [], (rows, summary), 4, "")[1]["turn_summary"])
+        self.assertFalse(replace(turn, [], (rows, ""), 4, "")[1]["turn_summary"])
+        self.assertTrue(rows[1]["turn_summary"])
+        summarize(turn, summary + "【媒体2】雨声【/媒体2】")
+        self.assertEqual(rows[1]["summary"], "雨声")
+        self.assertNotIn("turn_summary", rows[1])

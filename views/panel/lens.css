@@ -173,6 +173,7 @@
 .clip-card small,.clip-card code{display:block;color:var(--muted);font-size:12px;margin-top:6px}
 .clip-card code{font-size:11px;user-select:all;background:none;padding:0}
 .clip-card p{margin:8px 0 0;line-height:1.7}
+.turn-summary-ref p{white-space:pre-wrap}
 #peek .clip-card{padding:10px}
 #peek .clip-card code{font-size:10px}
 .turn-gallery .photo-strip{margin:4px 0 0 9px;padding:2px 4px 2px 14px;border-left:1px solid color-mix(in srgb,var(--muted) 33%,transparent);gap:8px;max-height:clamp(126px,34dvh,320px);overflow:auto}

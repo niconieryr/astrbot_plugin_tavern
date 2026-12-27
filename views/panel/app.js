@@ -1403,7 +1403,7 @@ function renderDetail(d,turn,state){
   search.value=state.query;
   controls.append(search,expand);
   const photos=turnGallery(d.gallery,host,d.visuals);
-  host.replaceChildren(first,turnMedia(d.media,host,d.visuals),photos,controls);
+  host.replaceChildren(first,turnMedia(d.media,host,d.visuals,d.timeline),photos,controls);
   const cards=[];
   for(const step of turn.steps){
     const s=timeline.get(step.step);
