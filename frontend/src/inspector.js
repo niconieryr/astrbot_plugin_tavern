@@ -777,6 +777,11 @@ export function attachInspector(go, modules) {
           }
           if (result) {
             returned(result.name, parsePart(result.response?.content ?? result.response), result.id)
+            for (const photo of images.filter(
+              (a) => a.msg === i && a.part < 0 && Math.floor((-a.part - 1) / 65536) === j,
+            )) {
+              card.fields.push([photoTitle(photo), '', photo])
+            }
             continue
           }
           if (
@@ -980,8 +985,11 @@ export function attachInspector(go, modules) {
     })
   }
   function toolTitle(name) {
-    if (name === 'native_media_review') return '重看音视频'
+    if (name === 'native_media_review') return '重看媒体'
     const titles = {
+      image_search: '搜狗搜图',
+      image_view: '放大查看',
+      image_send: '发送选图',
       artroom_draw: '画图',
       artroom_selfie: '自拍',
       artroom_edit: '改图',
@@ -2003,6 +2011,9 @@ export function attachInspector(go, modules) {
       input: '用户来图',
       context: '上下文图片',
       tool: '工具图片',
+      search_grid: '候选拼图',
+      search_view: '放大查看',
+      search_sent: '选图发送',
       review: '主动重看',
       video: '视频',
       audio: '音频',
@@ -2032,6 +2043,7 @@ export function attachInspector(go, modules) {
   }
   function photoInfo(p) {
     const labels = [photoTitle(p)]
+    if (p.kind === 'search_grid') labels.push('仅本轮，不回放')
     if (p.age) labels.push(retention(p))
     if (p.summary) labels.push(p.summary)
     if (p.steps?.length) labels.push(photoSteps(p.steps))
@@ -2044,6 +2056,8 @@ export function attachInspector(go, modules) {
       visuals.filter((v) => v.digest && v.status === 'original').map((v) => [v.digest, v]),
     )
     for (const [key, title] of [
+      ['grids', '搜图候选 · 仅本轮'],
+      ['selected', '搜图选中的图片'],
       ['viewed', '本轮新图'],
       ['review', '主动重看的图片'],
       ['history', '历史图片回放'],
@@ -2218,6 +2232,7 @@ export function attachInspector(go, modules) {
     const group = el('div', '', 'photo-strip' + (small ? ' compact' : ''))
     for (const [index, p] of images.entries()) {
       const button = el('button', '', 'photo-tile')
+      if (p.kind?.startsWith('search_')) button.classList.add('search-photo')
       button.title = '放大 · ' + photoInfo(p)
       button.setAttribute('aria-label', button.title)
       const ratio = Math.max(0.64, Math.min(2.1, p.width / p.height || 1))
@@ -2241,9 +2256,15 @@ export function attachInspector(go, modules) {
           })
           .catch(failed)
       button.append(img)
-      if (small || p.kind === 'quote') button.append(el('span', photoTitle(p), 'photo-caption'))
+      if (p.kind?.startsWith('search_')) {
+        const label = p.kind === 'search_grid'
+          ? (p.steps?.length ? '第 ' + p.steps[0] + ' 步 · 候选' : '候选拼图')
+          : p.sent_steps?.length ? '已发 QQ' : photoTitle(p)
+        button.append(el('span', label, 'photo-caption'))
+      } else if (small || p.kind === 'quote') button.append(el('span', photoTitle(p), 'photo-caption'))
       if (p.age) button.append(el('span', p.age + '/3', 'photo-age'))
-      if (p.steps && images.length > 1) button.append(el('span', String(index + 1), 'photo-num'))
+      if (p.steps && images.length > 1 && p.kind !== 'search_grid')
+        button.append(el('span', String(index + 1), 'photo-num'))
       button.onclick = () => {
         slides = images
         showPhoto(index)

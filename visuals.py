@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from .pictures import NOTICE
+from .pictures import NOTICE, SEARCH_KINDS
 
 ROUNDS = 3
 MEDIA_RULE = (
@@ -48,16 +48,16 @@ def live_images(groups):
             if msg["role"] != "user" or not isinstance(parts, list):
                 continue
             labels = [m[1] for p in parts if (m := NOTICE.fullmatch(p.get("text", "")))]
-            for n, p in enumerate(
-                part for part in parts if part.get("type") == "image_url"
-            ):
-                result.append(
-                    "tool"
-                    if i
-                    else "quote"
-                    if n < len(labels) and labels[n]
-                    else "input"
-                )
+            n = 0
+            for pos, part in enumerate(parts):
+                if part.get("type") != "image_url":
+                    continue
+                if i:
+                    label = parts[pos - 1].get("text", "") if pos else ""
+                    result.append(SEARCH_KINDS.get(label, "tool"))
+                else:
+                    result.append("quote" if n < len(labels) and labels[n] else "input")
+                n += 1
     return result
 
 

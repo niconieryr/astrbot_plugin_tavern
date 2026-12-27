@@ -251,6 +251,48 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r[2] for r in refs], ["quote", "tool", "tool"])
         self.assertEqual(len({r[1] for r in refs}), 3)
 
+    def test_search_gallery_receipts_flat_nested_and_history(self):
+        from astrbot_plugin_tavern.pictures import SEARCH_LABELS
+
+        body = dict(
+            contents=[
+                dict(
+                    role="user",
+                    parts=[
+                        dict(
+                            functionResponse=dict(
+                                name="image_search", parts=[inline("green")]
+                            )
+                        ),
+                        dict(text=SEARCH_LABELS["image_view"]),
+                        inline("blue"),
+                        dict(text=SEARCH_LABELS["image_send"]),
+                        inline("orange"),
+                    ],
+                )
+            ]
+        )
+        refs = request_pictures(body, self.store, [])
+        self.assertEqual(
+            [r[2] for r in refs], ["search_grid", "search_view", "search_sent"]
+        )
+        images = [
+            dict(id=x[5], msg=x[0], step=2, kind=x[2], width=200, height=200)
+            for x in refs
+        ]
+        images.append(dict(images[1], step=3, kind="sent", msg=-1))
+        gallery = turn_gallery(images, {2: "gemini", 3: "gemini"})
+        self.assertEqual(len(gallery["grids"]), 1)
+        self.assertEqual(len(gallery["selected"]), 2)
+        self.assertEqual(gallery["selected"][0]["sent_steps"], [3])
+        self.assertFalse(gallery["viewed"] or gallery["sent"])
+        old = turn_gallery(
+            [images[1]],
+            {2: "gemini"},
+            [dict(digest=refs[1][5], kind="search_view", status="original", age=2)],
+        )
+        self.assertEqual(old["history"][0]["age"], 2)
+
     async def test_restrict_local_files_and_handle_artroom(self):
         t = await self.capture()
         folder = self.path.parent.parent / "astrbot_plugin_artroom" / "media"

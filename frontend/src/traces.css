@@ -1955,6 +1955,29 @@ details[open] > summary > .msg-preview {
     aspect-ratio: 1.48;
   }
 }
+.photo-strip .photo-tile.search-photo img {
+  object-fit: contain;
+  height: calc(100% - 24px);
+  top: 0;
+  bottom: auto;
+}
+.photo-strip .search-photo .photo-caption {
+  height: 24px;
+  padding: 3px 5px;
+  background: #242437;
+  text-align: center;
+  font-size: 11px;
+}
+.turn-gallery[data-gallery] .photo-strip .photo-tile.search-photo,
+#peek .turn-gallery .photo-strip .photo-tile.search-photo {
+  width: min(46%, 159px);
+  aspect-ratio: .85;
+}
+.turn-gallery[data-gallery='grids'] .photo-strip .photo-tile.search-photo,
+#peek .turn-gallery[data-gallery='grids'] .photo-strip .photo-tile.search-photo {
+  width: min(100%, 230px, 26dvh);
+  aspect-ratio: .89;
+}
 #photoDialog {
   width: max-content;
   max-width: 96vw;

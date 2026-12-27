@@ -3,6 +3,64 @@
 import re
 
 SESSION = "astrbot_plugin_artroom:images:v1"
+SEARCH_LABELS = {
+    "image_search": "[搜图候选拼图 · 仅本轮，不计入图像编号]",
+    "image_view": "[搜图 · 放大查看]",
+    "image_send": "[搜图 · 已发送选图]",
+}
+SEARCH_KINDS = dict(
+    zip(SEARCH_LABELS.values(), ("search_grid", "search_view", "search_sent"))
+)
+
+
+def search_images(groups):
+    """Replace host resend hints only for a verified tool result and its own cache entry."""
+    for group in groups:
+        names = {}
+        paths = {}
+        for msg in group[1:]:
+            for call in msg.get("tool_calls") or []:
+                if isinstance(call, dict):
+                    names[call.get("id")] = (call.get("function") or {}).get("name")
+            if msg["role"] == "tool":
+                name = msg.get("name") or names.get(msg.get("tool_call_id"))
+                content = msg.get("content")
+                if name not in SEARCH_LABELS or not isinstance(content, str):
+                    continue
+                if match := CACHE_NOTICE.match(content):
+                    paths[match[1]] = name
+                    msg["content"] = content[match.end() :]
+            elif (
+                paths and msg["role"] == "user" and isinstance(msg.get("content"), list)
+            ):
+                clean = []
+                for part in msg["content"]:
+                    text = part.get("text") or ""
+                    image = part.get("image_url")
+                    if isinstance(image, dict) and image.get("id") in paths:
+                        name = paths[image["id"]]
+                        clean.append({"type": "text", "text": SEARCH_LABELS[name]})
+                        part = {
+                            **part,
+                            "image_url": {k: v for k, v in image.items() if k != "id"},
+                        }
+                    elif any(
+                        text.startswith(f"[Image from tool '{tool}', path='{p}'")
+                        for p, tool in paths.items()
+                    ):
+                        if "(omitted:" in text:
+                            clean.append(
+                                {
+                                    "type": "text",
+                                    "text": "搜图附件未载入，请勿猜测或盲选。",
+                                }
+                            )
+                        continue
+                    clean.append(part)
+                msg["content"] = clean
+                paths.clear()
+
+
 MODES = {"bot": "自拍", "text": "画图", "edit": "改图"}
 TOOLS = {"bot": "artroom_selfie", "text": "artroom_draw", "edit": "artroom_edit"}
 CACHE_NOTICE = re.compile(

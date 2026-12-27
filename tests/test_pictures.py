@@ -87,6 +87,25 @@ def delivery(tool="artroom_selfie", path="test-preview.png", index=0):
 
 
 class HistoryPictures(unittest.TestCase):
+    def test_search_grid_and_view_survive_projection_without_host_send_advice(self):
+        t = turn(1)
+        from unittest.mock import Mock
+
+        t.playback = Mock(current=[])
+        self.history = [
+            user("找图", "YWJk"),
+            *delivery("image_search", "grid.jpg"),
+            *delivery("image_view", "view.jpg"),
+        ]
+        text = self.project(t)
+        t.playback.reset.assert_called_with(["input", "search_grid", "search_view"])
+        self.assertEqual(t.playback.total, 3)
+        self.assertIn("搜图候选拼图", text)
+        self.assertIn("放大查看", text)
+        self.assertNotIn("grid.jpg", text)
+        self.assertNotIn("view.jpg", text)
+        self.assertNotIn("Use send_message_to_user", text)
+
     def setUp(self):
         self.bridge = Bridge()
         self.addCleanup(self.bridge.close)

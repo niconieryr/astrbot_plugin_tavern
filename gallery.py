@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .input_view import parts_of
-from .pictures import INLINE
+from .pictures import INLINE, SEARCH_KINDS, SEARCH_LABELS
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 24_000_000
@@ -133,7 +133,14 @@ def positions(body, active):
                     if isinstance(blob, dict) and not blob.get("thought"):
                         # Nested images share a parent; use distinct negative
                         # part ordinals without colliding with top-level parts.
-                        nested.append((i, -(offset + j * 65536), blob, ""))
+                        nested.append(
+                            (
+                                i,
+                                -(offset + j * 65536),
+                                blob,
+                                SEARCH_LABELS.get(response.get("name"), ""),
+                            )
+                        )
                 groups.append(dict(rows=[], role="response", images=nested))
             data = part.get("inlineData") or part.get("inline_data")
             if isinstance(data, dict) and not str(
@@ -146,7 +153,11 @@ def positions(body, active):
                 # AstrBot sometimes keeps the source label in its own part.
                 # Read only the origin marker, never the path within the caption.
                 anchor = (
-                    text if NUMBER.fullmatch(text) or CAPTION.fullmatch(text) else ""
+                    text
+                    if NUMBER.fullmatch(text)
+                    or CAPTION.fullmatch(text)
+                    or text in SEARCH_KINDS
+                    else ""
                 )
                 continue
             if current is None:
@@ -178,6 +189,9 @@ def positions(body, active):
                 if isinstance(s, dict)
             )
         for num, (i, j, part, label) in enumerate(images):
+            if label in SEARCH_KINDS and not rows:
+                yield i, j, part, SEARCH_KINDS[label], -1
+                continue
             slot = -1
             kind = "tool" if group["role"] == "response" else "context"
             if rows:
@@ -236,9 +250,13 @@ def turn_gallery(images, sources, visuals=()):
         item = group[key]
         if not item["steps"] or item["steps"][-1] != step:
             item["steps"].append(step)
-        if image["kind"] in ("input", "quote", "tool", "artwork") or (
-            item["kind"] == "context" and image["kind"].startswith("history")
-        ):
+        if image["kind"] in (
+            "input",
+            "quote",
+            "tool",
+            "artwork",
+            *SEARCH_KINDS.values(),
+        ) or (item["kind"] == "context" and image["kind"].startswith("history")):
             item["kind"] = image["kind"]
 
     # A delivered picture may reappear as model input in a later request.
@@ -274,7 +292,10 @@ def turn_gallery(images, sources, visuals=()):
                 kind = item["kind"]
             item["kind"] = kind
         kind = item["kind"]
-        if kind in ("input", "quote", "artwork", "tool"):
+        if kind in SEARCH_KINDS.values():
+            group = "grids" if kind == "search_grid" else "selected"
+            gallery.setdefault(group, [])
+        elif kind in ("input", "quote", "artwork", "tool"):
             group = "viewed"
         elif kind.startswith("history"):
             group = "history"

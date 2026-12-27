@@ -26,7 +26,7 @@ from .context_policy import (
     parse_result,
 )
 from .metrics import size
-from .pictures import GUIDE, PictureIndex, record_images
+from .pictures import GUIDE, PictureIndex, record_images, search_images
 from . import visuals
 from .guides import assemble
 from .speech import (
@@ -598,6 +598,7 @@ class Preset:
         turn.inputs = []
         keys, notes, replies = self.match_history(turn, rounds, fields)
         turn.legacy_images.clear()
+        search_images(rounds[active_start:])
         if turn.playback:
             turn.playback.reset(visuals.live_images(rounds[active_start:]))
         # The ledger and image references are keyed by the original final reply.
