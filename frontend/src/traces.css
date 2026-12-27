@@ -479,11 +479,11 @@
   color: var(--accent);
   border-bottom: 1px solid var(--line);
 }
+/* Long fields expand in place. The detail pane, search results or sidebar owns scrolling. */
 .trace-content pre {
   background: var(--paper);
   border-radius: 8px;
   line-height: 1.7;
-  max-height: 55vh;
   white-space: pre-wrap;
   word-break: break-word;
 }
