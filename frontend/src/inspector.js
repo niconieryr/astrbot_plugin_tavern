@@ -1,3 +1,4 @@
+import { requestGroups, orderedRows, resultSummary, pairLatest } from './request-groups.mjs'
 import { icon, el, bridge, budgetReport, chart } from './common'
 
 // Keep the incremental log viewer mounted. Histories can be long and contain
@@ -107,7 +108,18 @@ export function attachInspector(go, modules) {
     readId++
     selectedId = detailId = detailState = null
     if (drawer.open) drawer.close()
-    for (const selector of ['#turnStats', '#detailView', '#report']) $(selector).replaceChildren()
+    $('#turnSearch').value = ''
+    $('#turnHits').hidden = $('#requestReport').hidden = true
+    $('#drawerBody').hidden = false
+    for (const selector of [
+      '#turnStats',
+      '#detailView',
+      '#report',
+      '#requestRail',
+      '#turnCount',
+      '#turnHits',
+    ])
+      $(selector).replaceChildren()
   }
   $('#closeTurn').onclick = closeDetail
   drawer.oncancel = closeDetail
@@ -267,7 +279,7 @@ export function attachInspector(go, modules) {
     const name = row.sender || (row.steer ? '发言人未确认' : '用户')
     return (row.steer ? '补充发言 · ' : '') + name + (row.sender_id ? ' #' + row.sender_id : '')
   }
-  function inputContent(host, row, gallery = null) {
+  function inputContent(host, row, compact = false) {
     for (const quote of row.quotes || []) {
       const card = el('blockquote', '', 'quoted-message')
       card.append(el('b', quote.name ? '引用 · ' + quote.name : '引用消息'), el('div', quote.text))
@@ -282,8 +294,19 @@ export function attachInspector(go, modules) {
       } else body.textContent = question
       host.append(body)
     }
-    if (row.images?.length)
-      host.append(gallery ? photoLinks(row.images, gallery) : photoStrip(row.images))
+    let photos = row.images || []
+    if (compact) {
+      const quotes = host.querySelectorAll('blockquote')
+      const quoted = photos.filter((p) => p.kind === 'quote' && quotes.length === 1)
+      if (quoted.length) {
+        const text = quotes[0].querySelector('div')
+        text.textContent = text.textContent.replace(/\[Image\]/gi, '').trim()
+        quotes[0].prepend(photoStrip(quoted, true))
+        photos = photos.filter((p) => !quoted.includes(p))
+      }
+      for (const quote of quotes) host.append(quote)
+    }
+    if (photos.length) host.append(photoStrip(photos, compact))
     const hidden = (row.media || 0) - (row.images?.length || 0)
     if (hidden > 0) host.append(el('span', hidden + ' 个附件暂无预览', 'msg-meta'))
     if (!row.question && !row.media && !row.quotes?.length && !row.images?.length)
@@ -436,22 +459,22 @@ export function attachInspector(go, modules) {
     closeDetail()
     selectedId = id
     detailState = {
-      mode: '',
-      step: null,
+      mode: 'input',
+      ordered: false,
       stepId: row?.detail_id || null,
-      focus: row?.step,
-      query: '',
       questions: new Map(),
     }
     $('#detailView').replaceChildren(el('p', '正在读取本轮请求…'))
     drawer.showModal()
-    $('#drawerBody').scrollTop = 0
+    $('#requestMain').scrollTop = 0
     readDetail(detailState.stepId || feed.get(id).latest)
   }
   async function readDetail(key) {
+    const lastId = detailId
     const token = ++readId,
       uid = selectedId
     try {
+      $('#drawerBody').setAttribute('aria-busy', 'true')
       const d = await bridge.apiPost('detail', { id: key, room: selectedRoom })
       if (token !== readId || selectedId !== uid) return
       const turn = groupTurns(d.requests)[0]
@@ -473,23 +496,20 @@ export function attachInspector(go, modules) {
             { ...withUploads(t), more_inputs: (t.more_inputs || []).map(withUploads) },
           ]),
       )
-      $('#turnTitle').textContent = '本轮请求 · ' + turn.steps.length + ' 次'
+      $('#drawerBody').removeAttribute('aria-busy')
       renderDetail(d, turn, detailState)
-      showTrace(turn)
-      if (detailState.focus) {
-        const target = $('#detailView .focus-step')
-        if (target) target.scrollIntoView({ block: 'start' })
-        detailState.focus = null
-      }
+      if (lastId !== key) $('#requestMain').scrollTop = 0
     } catch (e) {
       if (token !== readId) return
+      $('#drawerBody').removeAttribute('aria-busy')
+      $('#requestReport').hidden = true
       $('#detailView').replaceChildren(el('p', e.message || '请求读取失败，请重新打开。'))
       $('#report').replaceChildren()
       $('#turnStats').replaceChildren()
     }
   }
   function parsePart(v) {
-    if (typeof v === 'string' && /^[\s]*[\[{]/.test(v)) {
+    if (typeof v === 'string' && /^\s*[\[{"]/.test(v)) {
       try {
         return JSON.parse(v)
       } catch {}
@@ -500,7 +520,7 @@ export function attachInspector(go, modules) {
     return typeof v === 'string' ? v : JSON.stringify(v, null, 2)
   }
   const CONTEXT_START = '请读取 context 中的设定，并继续当前对话。'
-  function segments(body, images = []) {
+  function segments(body = {}, images = [], inputCount = 1) {
     const rows = []
     const labels = {
       guide_rules: '猫神引导对白',
@@ -536,8 +556,10 @@ export function attachInspector(go, modules) {
       quoted_mentions: '引用中的提及',
       quoted_sender_ids: '引用作者账号',
       image_sources: '图片归属',
+      image_selection: '图片选择',
     })
-    const add = (title, value) => rows.push({ title, fields: [['', asText(value)]] })
+    const add = (title, value, kind = 'guide', msg = 0) =>
+      rows.push({ title, kind, msg, fields: [['', asText(value)]] })
     function system(p) {
       const text = p?.text ?? p
       const match =
@@ -547,8 +569,9 @@ export function attachInspector(go, modules) {
     }
     const sys = body.systemInstruction ?? body.system_instruction
     if (sys) for (const p of sys.parts || [sys]) system(p)
-    let latest
+    const inputs = []
     const messages = body.contents || body.contexts || body.messages || []
+    const lastModel = messages.findLastIndex((msg) => msg.role === 'model' || msg.role === 'assistant')
     messages.forEach((msg, i) => {
       const contextId =
         msg.parts?.find((p) => p?.functionCall)?.functionCall?.id ?? messages[i + 1]?.tool_calls?.[0]?.id
@@ -561,7 +584,7 @@ export function attachInspector(go, modules) {
       let card
       function field(label, value, role) {
         if (!card) {
-          card = { title: num + role, fields: [] }
+          card = { title: num + role, fields: [], msg: i + 1, kind: 'history' }
           rows.push(card)
         }
         card.fields.push([label, asText(value)])
@@ -574,6 +597,7 @@ export function attachInspector(go, modules) {
           }
           card = undefined
         }
+        let inputCard
         if (v.user_input !== undefined) {
           // Replayed input and a new steer can share one Gemini content.
           if (card) card = undefined
@@ -627,7 +651,10 @@ export function attachInspector(go, modules) {
           card.title = num + '用户消息'
           card.meta = who.join(' · ')
           card.preview = input
-          latest = card
+          inputCard = card
+          inputs.push(card)
+          card.actor = sender.name
+          card.stamp = v.time
           for (const q of quotes) field('引用' + (q.name ? ' · ' + q.name : ''), q.text ?? q)
           for (const h of v.tool_history || []) field('历史工具摘录 · ' + h.tool, h.excerpt)
           if (notes.length) field('附加提醒', notes.join('\n'))
@@ -648,6 +675,19 @@ export function attachInspector(go, modules) {
             ].includes(key)
           )
             continue
+          if (
+            inputCard &&
+            [
+              'mentions',
+              'bot_mentions',
+              'quoted_mentions',
+              'quoted_sender_ids',
+              'image_sources',
+            ].includes(key)
+          ) {
+            inputCard.fields.push([labels[key], asText(value)])
+            continue
+          }
           const prefix =
             v.context === 'sync' ? '末尾同步 · ' : v.context === 'init_world' ? '初始设定 · ' : ''
           if (
@@ -665,6 +705,7 @@ export function attachInspector(go, modules) {
                   prefix +
                   (start ? start[1] : chunk.startsWith('以下示例') ? '人设示例' : '人设与引导'),
                 chunk,
+                'module',
               ])
             }
             continue
@@ -674,6 +715,7 @@ export function attachInspector(go, modules) {
             Array.isArray(value) && value.every((x) => typeof x === 'string')
               ? value.join('\n\n')
               : value,
+            v.context === 'sync' ? 'inject' : v.context === 'init_world' ? 'guide' : 'history',
           ])
         }
       }
@@ -687,13 +729,22 @@ export function attachInspector(go, modules) {
         if (args?.chapter) field('阶段总结', args.chapter)
       }
       function invoke(name, args, id) {
+        card = undefined
         if (name === 'soliumbra_reply' || name === 'say') answer(args)
         else if (name === 'soliumbra_say') field('安安', args?.text || '空白或重复，已略过', '发言')
-        else if (name === 'context' && ['call_init_context_00', 'call_sync_final'].includes(id))
-          field(name, args.query, '上下文回放')
-        else field(name, args, '工具调用')
+        else if (name === 'context' && ['call_init_context_00', 'call_sync_final'].includes(id)) {
+          field(name, args?.query ?? args, '上下文回放')
+          card.kind = id === 'call_sync_final' ? 'inject' : 'guide'
+        } else {
+          field(name, args, '工具调用')
+          card.kind = 'call'
+          card.toolName = name
+          card.callKey = id || name
+          card.lastBatch = i === lastModel
+        }
       }
       function returned(name, value, id) {
+        card = undefined
         if (
           (name === 'soliumbra_reply' || name === 'say') &&
           (value?.user_input !== undefined || Array.isArray(value?.messages))
@@ -702,7 +753,14 @@ export function attachInspector(go, modules) {
         else if (name === 'soliumbra_say' || name === 'say') field('发送结果', value, '消息记录')
         else if (name === 'context' && ['call_init_context_00', 'call_sync_final'].includes(id))
           payload(value)
-        else field(name, value, '工具返回')
+        else {
+          field(name, value, '工具返回')
+          card.kind = 'return'
+          card.toolName = name
+          card.callKey = id || name
+          card.lastBatch = i > lastModel
+          Object.assign(card, resultSummary(name, value))
+        }
       }
       if (msg.role === 'tool') returned(msg.name, parsePart(parts), msg.tool_call_id)
       else
@@ -736,8 +794,8 @@ export function attachInspector(go, modules) {
             continue
           }
           const value = parsePart(p?.text ?? p)
-          if (guide) add(num + guide, value)
-          else if (value === CONTEXT_START) field('', value, '预设开场')
+          if (guide) add(num + guide, value, guide === '开场引导' ? 'guide' : 'inject', i + 1)
+          else if (value === CONTEXT_START) add(num + '预设开场', value, 'guide', i + 1)
           else if (value?.say || value?.soliumbra_reply) answer(value.say || value.soliumbra_reply)
           else if (
             value?.user_input !== undefined ||
@@ -746,15 +804,18 @@ export function attachInspector(go, modules) {
             value?.depth_injections
           )
             payload(value)
+          else if (card?.kind === 'return' && value !== '' && value != null)
+            add(num + '工具返回后的附加内容', value, i > lastModel ? 'inject' : 'history', i + 1)
           else if (value !== '' && value != null)
             field('', value, msg.role === 'user' ? '用户消息' : '模型消息')
         }
       for (const call of msg.tool_calls || [])
         invoke(call.function.name, parsePart(call.function.arguments), call.id)
-      for (const [title, value] of extras) add(title, value)
+      for (const [title, value, kind] of extras) add(title, value, kind, i + 1)
     })
-    if (latest) {
+    for (const latest of inputs.slice(-Math.max(1, inputCount))) {
       latest.title = latest.title.replace('用户消息', '本轮用户消息')
+      latest.kind = 'current'
       latest.open = true
     }
     for (const [key, val] of Object.entries(body)) {
@@ -768,15 +829,15 @@ export function attachInspector(go, modules) {
           'tools',
         ].includes(key)
       )
-        add('参数 · ' + key, val)
+        add('参数 · ' + key, val, 'param')
     }
     for (const t of body.tools || []) {
       for (const f of t.functionDeclarations ?? t.function_declarations ?? [t])
-        add('工具定义 · ' + (f.name || f.function?.name || Object.keys(f)[0]), f)
+        add('工具定义 · ' + (f.name || f.function?.name || Object.keys(f)[0]), f, 'tool')
     }
     return rows
   }
-  function outputRows(step, full) {
+  function outputRows(step) {
     const o = step.output,
       rows = []
     const add = (title, ...fields) => rows.push({ title, fields })
@@ -795,7 +856,7 @@ export function attachInspector(go, modules) {
               : ''),
       ])
     }
-    if (o.error_type && !full) add('请求失败', ['错误类型', o.error_type])
+    if (o.error_type) add('请求失败', ['错误类型', o.error_type])
     const delivered = o.deliveries || []
     for (const r of delivered) {
       const state =
@@ -819,14 +880,12 @@ export function attachInspector(go, modules) {
     const spoken = step.transport === '工具调用' && o.visible
     if (spoken && !delivered.length) {
       add(
-        !full && o.calls?.some((c) => c.reply && c.name === 'soliumbra_say')
-          ? '发言 · soliumbra_say'
-          : '发言',
+        o.calls?.some((c) => c.reply && c.name === 'soliumbra_say') ? '发言 · soliumbra_say' : '发言',
         ['正文', o.visible],
       )
       rows.at(-1).open = true
     }
-    if (o.text && (!full || (!spoken && o.text !== o.visible))) add('模型返回文本', ['', o.text])
+    if (o.text) add('模型返回文本', ['', o.text])
     let index = 0
     for (const call of o.calls || []) {
       if (call.blocked) {
@@ -838,7 +897,7 @@ export function attachInspector(go, modules) {
         continue
       }
       if (call.reply) {
-        if (!full && !(call.name === 'soliumbra_say' && call.args?.text === o.visible))
+        if (!(call.name === 'soliumbra_say' && call.args?.text === o.visible))
           add('回复参数 · ' + call.name, ['', asText(call.args)])
         continue
       }
@@ -877,6 +936,9 @@ export function attachInspector(go, modules) {
         source || '未确认',
       ].join(' · ')
       row.tool = true
+      row.toolName = call.name
+      row.status = label
+      row.args = call.args?.query ?? call.args?.keyword ?? asText(call.args)
     }
     if (
       !spoken &&
@@ -998,12 +1060,48 @@ export function attachInspector(go, modules) {
     box.append(summary, more)
     return box
   }
-  function drawRows(list, rows, query, mode = 'flow') {
-    const matches = rows.filter(
-      (row) =>
-        !query ||
-        [row.title, row.meta, row.preview, ...row.fields.flat()].join(' ').toLowerCase().includes(query),
-    )
+  function matchingRows(rows, query) {
+    return !query
+      ? rows
+      : rows.filter((row) =>
+          [
+            row.title,
+            row.meta,
+            row.preview,
+            row.toolName && toolTitle(row.toolName),
+            ...row.fields.flat(),
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(query),
+        )
+  }
+  function highlight(list, query) {
+    const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT)
+    const nodes = []
+    while (walker.nextNode()) nodes.push(walker.currentNode)
+    // Avoid creating thousands of new nodes for e.g. a single JSON quote.
+    let budget = 500
+    for (const node of nodes) {
+      if (!budget) break
+      const text = node.data,
+        lower = text.toLowerCase()
+      let pos = lower.indexOf(query),
+        from = 0
+      if (pos < 0) continue
+      const fragment = document.createDocumentFragment()
+      while (pos >= 0 && budget) {
+        budget--
+        fragment.append(text.slice(from, pos), el('mark', text.slice(pos, pos + query.length)))
+        from = pos + query.length
+        pos = lower.indexOf(query, from)
+      }
+      fragment.append(text.slice(from))
+      node.replaceWith(fragment)
+    }
+  }
+  function drawRows(list, rows, query, mode = 'input') {
+    const matches = matchingRows(rows, query)
     list.replaceChildren()
     let deliveries
     for (const row of matches) {
@@ -1023,7 +1121,7 @@ export function attachInspector(go, modules) {
         !!query ||
         !!row.open ||
         mode === 'json' ||
-        (mode === 'output' && !row.title.startsWith('回复参数'))
+        (mode === 'output' && !row.tool && !row.title.startsWith('回复参数'))
       if (row.tool) box.classList.add('tool-card')
       if (row.meta) heading.append(el('span', row.meta, 'msg-meta'))
       if (row.preview) heading.append(el('span', row.preview.slice(0, 160), 'msg-preview'))
@@ -1061,6 +1159,7 @@ export function attachInspector(go, modules) {
       list.append(box)
     }
     if (!matches.length) list.append(el('p', query ? '没有匹配的内容。' : '没有可显示的内容。'))
+    else if (query) highlight(list, query)
   }
   function rowBrowser(host, rows, mode) {
     const controls = el('div', '', 'inspect-tabs'),
@@ -1084,184 +1183,505 @@ export function attachInspector(go, modules) {
     host.append(controls, list)
     draw()
   }
-  function questionBox(row, label, gallery) {
-    const box = el('div', '', 'question')
-    box.append(el('strong', label))
-    const who = row && authorLabel(row)
-    if (who) box.append(el('span', who, 'msg-meta'))
-    inputContent(box, row || {}, gallery)
-    if (row?.steer) box.append(el('span', messageStamp(row), 'msg-meta'))
+  function previewText(row) {
+    return (row.preview || row.fields.find(([, value]) => value)?.[1] || '').slice(0, 100)
+  }
+  function sectionHead(title, hint) {
+    const head = el('div', '', 'rq-caption')
+    head.append(el('b', title))
+    if (hint) head.append(el('span', hint))
+    return head
+  }
+  function fold(title, hint, count, symbol, render) {
+    const box = el('details', '', 'rq-fold')
+    const head = el('summary')
+    if (symbol) head.append(icon(symbol))
+    head.append(el('b', title), el('span', hint, 'rq-hint'), el('small', count), icon('next'))
+    box.append(head)
+    box.ontoggle = () => {
+      if (box.open && !box.querySelector('.rq-inner')) {
+        const body = el('div', '', 'rq-inner')
+        box.append(body)
+        render(body)
+      }
+    }
     return box
   }
-  function renderDetail(d, turn, state) {
-    const host = $('#detailView')
-    const timeline = new Map(d.timeline.map((s) => [s.step, s]))
-    const source = {
-      gemini: 'Gemini 实际请求',
-      openai: '兼容接口实际请求',
-      projected: '发送前组装副本',
-      limited: '请求体超限',
-    }[d.source]
-    const [start] = state.questions.keys()
-    const initial = state.questions.get(start)
-    const first = questionBox(initial, start === 1 ? '用户发言' : '最早可查看的输入', d.gallery)
-    first.append(timingStrip(initial || {}))
-    for (const more of initial?.more_inputs || []) first.append(questionBox(more, '补充输入', d.gallery))
-    const controls = el('div', '', 'inspect-tabs'),
-      search = el('input'),
-      expand = el('button', '展开所有工具')
-    search.type = 'search'
-    search.placeholder = '搜索本轮工具、返回和回复'
-    search.setAttribute('aria-label', search.placeholder)
-    search.value = state.query
-    controls.append(search, expand)
-    const photos = turnGallery(d.gallery, host, d.visuals)
-    host.replaceChildren(first, turnMedia(d.media, host, d.visuals, d.timeline), photos, controls)
-    const cards = []
-    for (const step of turn.steps) {
-      const s = timeline.get(step.step)
-      const node = el('div', '', 'flow-step'),
-        heading = el('div', '', 'flow-head')
-      if (state.stepId === step.detail_id) node.classList.add('focus-step')
-      if (step.step !== start && state.questions.has(step.step)) {
-        const row = state.questions.get(step.step)
-        node.append(questionBox(row, '补充输入', d.gallery))
-        for (const more of row.more_inputs || []) node.append(questionBox(more, '补充输入', d.gallery))
+  const shortLabel = (row) =>
+    row.title.replace(/^\d+ · /, '').replace(/^(初始设定|末尾同步|工具定义|参数) · /, '')
+  function drawSubrows(body, rows) {
+    drawRows(
+      body,
+      rows.map((row) => ({
+        ...row,
+        title: row.actor || shortLabel(row),
+        open: false,
+        preview: previewText(row),
+      })),
+      '',
+      'input',
+    )
+  }
+  function drawGuide(body, rows) {
+    const chunks = rows.filter((r) => r.kind === 'module')
+    drawSubrows(
+      body,
+      rows.filter((r) => r.kind !== 'module'),
+    )
+    if (!chunks.length) return
+    const shortcuts = el('div', '', 'rq-modules')
+    const text = el('div')
+    for (const row of chunks) {
+      const btn = el('button', shortLabel(row).replace(/^(猫神|B) · /, ''))
+      btn.setAttribute('aria-pressed', 'false')
+      btn.onclick = () => {
+        for (const b of shortcuts.children) b.setAttribute('aria-pressed', String(b === btn))
+        drawRows(text, [{ ...row, title: shortLabel(row), open: true }], '', 'input')
       }
-      const title = el('strong', stepTitle(step))
-      const when = step.request_at
-        ? eventClock(step.request_at, initial?.sent_at || initial?.received_at) +
-          ' → ' +
-          eventClock(step.at, step.request_at)
-        : '返回 ' + clockText(step.at)
-      const time = el('span', when, 'step-time')
-      time.title = step.request_at ? '模型请求开始 → 返回 · 浏览器本地时间' : '模型返回 · 浏览器本地时间'
-      if (Number.isFinite(step.duration_ms)) time.append(el('b', elapsed(step.duration_ms)))
-      if (Number.isFinite(step.stream_ms)) time.append(el('span', '收流 ' + elapsed(step.stream_ms)))
-      heading.append(el('span', String(step.step), 'step-num'), title, time)
-      node.append(heading)
-      const meta = el(
-        'div',
-        (step.fallback ? '备用 · ' : '') +
-          (step.model || d.model) +
-          ' · 输入 ' +
-          amount(step.input) +
-          ' · 缓存 ' +
-          amount(step.cached) +
-          ' · 输出 ' +
-          amount(step.output) +
-          ' tokens',
-        'step-meta',
+      shortcuts.append(btn)
+    }
+    body.append(shortcuts, text)
+  }
+  function drawHistory(body, rows) {
+    for (const row of rows) {
+      const author = row.actor || (shortLabel(row) === '安安的回复' ? '安安' : shortLabel(row))
+      const box = fold(author, previewText(row), row.stamp || '', '', (part) =>
+        drawRows(part, [{ ...row, open: true }], '', 'input'),
       )
-      node.append(meta)
-      const actions = el('div', '', 'inspect-tabs step-actions'),
-        extra = el('div', '', 'step-data'),
-        list = el('div', '', 'step-results')
-      if (step.sse_comments) meta.textContent += ' · 已过滤 ' + step.sse_comments + ' 条流注释'
-      if (step.searches)
-        meta.textContent +=
-          ' · 网页搜索 ' +
-          step.searches +
-          ' 次' +
-          (step.search_reminder ? ' · 已提醒停止搜索' : '') +
-          (step.searches > 5 ? ' · 超出建议次数' : '')
-      const rows = outputRows(s || step, !step.error_type)
-      cards.push({ list, rows, node, step })
-      node.append(actions, extra, list)
-      if (s?.output && step.available) {
-        for (const [key, label] of [
-          ['input', '查看输入'],
-          ['output', '查看输出'],
-          ['json', 'JSON'],
-        ]) {
-          const button = el('button', label)
-          button.setAttribute('aria-label', '第 ' + step.step + ' 次请求 · ' + label)
-          const selected = state.step === step.step && state.mode === key
-          button.setAttribute('aria-pressed', String(selected))
-          button.onclick = () => {
-            state.mode = selected ? '' : key
-            state.step = selected ? null : step.step
-            state.stepId = state.step ? step.detail_id : null
-            if (!state.step || step.detail_id === detailId) {
-              readId++
-              renderDetail(d, turn, state)
-            } else readDetail(step.detail_id)
+      box.classList.add('rq-history')
+      body.append(box)
+    }
+  }
+  function drawInput(host, rows, step, data, ordered, showCurrent = true) {
+    const block = el('div', '', 'rq-groups')
+    host.append(block)
+    if (!rows.length) {
+      block.append(el('p', '这次请求没有可读的输入记录。'))
+      return
+    }
+    if (ordered) {
+      block.append(sectionHead('按发送顺序', '同一条消息的字段合并展示'))
+      for (const group of orderedRows(rows)) {
+        const first = group.rows[0]
+        const section = group.rows.find((row) => /^\d+ · (初始设定|末尾同步) · /.test(row.title))
+        const name = section
+          ? section.title.split(' · ').slice(0, 2).join(' · ')
+          : { guide: '系统指令', tool: '工具定义', param: '参数' }[group.key]
+        const title = name || first.title
+        const hint = first.actor || previewText(first)
+        block.append(
+          fold(title, hint, group.rows.length > 1 ? group.rows.length + ' 项' : '', '', (body) =>
+            drawSubrows(body, group.rows),
+          ),
+        )
+      }
+      return
+    }
+    const previous = data.timeline.find((t) => t.step === step.step - 1)
+    const g = requestGroups(rows, {
+      ...step,
+      previousCalls: previous?.output?.calls,
+      source: data.source,
+    })
+    const pairs = pairLatest(g.tools, g.returns)
+    if (g.returns.length) {
+      const head = sectionHead('上一步返回', '新增 ' + g.returns.length + ' 条')
+      head.classList.add('rq-new')
+      const results = el('div', '', 'rq-results')
+      for (const row of g.returns) {
+        const name = row.toolName || '工具返回'
+        const card = fold(
+          toolTitle(name).replace(/^查询/, ''),
+          previewText(row),
+          row.resultCount || '',
+          'undo',
+          (body) => {
+            const call = pairs.get(row)
+            const fields = []
+            if (call) fields.push(['调用参数', call.fields[0][1]], ...call.fields.slice(1))
+            fields.push(['工具返回', row.fields[0][1]], ...row.fields.slice(1))
+            drawRows(body, [{ title: name, fields, open: true }], '', 'input')
+          },
+        )
+        card.title = name
+        results.append(card)
+      }
+      block.append(head, results)
+    }
+    block.append(sectionHead(g.returns.length ? '其余上下文' : '本次输入', g.note))
+    function group(values, name, symbol, hint, count, render = drawSubrows, open = false) {
+      if (!values.length) return
+      const box = fold(name, hint, count || values.length + ' 项', symbol, (body) =>
+        render(body, values),
+      )
+      block.append(box)
+      box.open = open
+    }
+    if (showCurrent)
+      group(g.current, '本轮消息', 'users', g.current[0]?.preview, '', (body, rows) =>
+        drawRows(body, rows, '', 'input'),
+      )
+    const injections = g.inject.filter((r) => !/ · (末尾引导|上下文回放)$/.test(r.title))
+    group(
+      g.inject,
+      '本轮注入',
+      'layers',
+      (injections.length ? injections : g.inject).slice(0, 3).map(shortLabel).join('、'),
+      injections.length ? injections.length + ' 项' : '',
+      drawSubrows,
+      step.step === 1 && !showCurrent,
+    )
+    const paired = new Set(pairs.values())
+    const earlier = g.tools.filter((row) => !paired.has(row))
+    const tools = [...new Set(earlier.map((row) => row.toolName).filter(Boolean))]
+    const count = earlier.filter((r) => r.kind === 'call').length
+    group(
+      earlier,
+      g.returns.length ? '此前工具' : '工具调用与返回',
+      'refresh',
+      tools.map(toolTitle).join('、'),
+      count ? count + ' 次调用' : '',
+    )
+    const chat = g.history.filter((row) => row.preview)
+    group(
+      g.history,
+      '聊天历史',
+      'chat',
+      chat
+        .slice(-2)
+        .map((row) => (row.actor || shortLabel(row)) + '　' + previewText(row))
+        .join('　·　'),
+      chat.length ? chat.length + ' 条消息' : '',
+      drawHistory,
+    )
+    const n = g.guide.filter((row) => row.kind === 'module' && / · (猫神|B) · /.test(row.title)).length
+    group(
+      g.guide,
+      '系统与猫神引导',
+      'book',
+      '系统指令、角色设定、引导对白',
+      n ? n + ' 个模块' : '',
+      drawGuide,
+    )
+    const defs = g.params.filter((r) => r.kind === 'tool').length
+    group(
+      g.params,
+      '工具与参数',
+      'tools',
+      '工具定义和模型设置',
+      [defs && defs + ' 个工具', g.params.length > defs && g.params.length - defs + ' 组参数']
+        .filter(Boolean)
+        .join(' · '),
+    )
+  }
+
+  function drawOutput(pane, trace) {
+    const rows = outputRows(trace)
+    const messages = rows.filter((row) => row.delivery)
+    const calls = rows.filter((row) => row.tool)
+    if (messages.length) {
+      const sent = messages.filter((row) => row.delivery.status === 'sent').length
+      const head = sectionHead('夏目安安', '已发送 ' + sent + ' / ' + messages.length + ' 条')
+      head.prepend(avatar(botId(), '夏目安安', 'bot'))
+      const list = el('div')
+      drawRows(list, messages, '', 'output')
+      pane.append(head, list)
+    }
+    if (calls.length) {
+      const list = el('div', '', 'rq-groups')
+      const results = el('div', '', 'rq-results')
+      for (const row of calls) {
+        results.append(
+          fold(toolTitle(row.toolName), row.args, row.status, 'tools', (body) =>
+            drawRows(body, [{ ...row, open: true }], '', 'output'),
+          ),
+        )
+      }
+      list.append(sectionHead('调用与返回', '展开查看参数和结果'), results)
+      pane.append(list)
+    }
+    const rest = rows.filter((row) => !row.tool && !row.delivery)
+    if (rest.length || !rows.length) {
+      const other = el('div')
+      drawRows(other, rest, '', 'output')
+      pane.append(other)
+    }
+  }
+  function stepSource(data) {
+    return (
+      {
+        gemini: 'Gemini 实际请求',
+        openai: '兼容接口实际请求',
+        projected: '发送前组装副本',
+        limited: '请求体超限',
+      }[data.source] || '来源未记录'
+    )
+  }
+  function hero(row, current, isFollowUp) {
+    const wrap = el('section', '', 'rq-hero')
+    const name = row.sender || '发言人未确认'
+    wrap.append(avatar(row.sender_id, name, 'user'))
+    const main = el('div', '', 'rq-message')
+    const info = el('div', '', 'rq-info')
+    info.append(el('b', name), el('small', messageStamp(row)))
+    if (isFollowUp || row.steer) info.append(el('small', '补充发言'))
+    else if (selectedRoom.startsWith('group:')) info.append(el('small', '群聊', 'rq-type'))
+    else if (selectedRoom.startsWith('private:')) info.append(el('small', '私聊', 'rq-type'))
+    const btn = el('button', '消息详情', 'rq-metadata')
+    btn.append(icon('next'))
+    const facts = el('div', '', 'rq-facts')
+    facts.hidden = true
+    btn.setAttribute('aria-expanded', 'false')
+    btn.onclick = () => {
+      if (!facts.childElementCount) {
+        facts.append(el('b', authorLabel(row)), timingStrip(row))
+        const ids = new Set(row.images?.map((p) => p.id))
+        const visible = current.map((r) => ({
+          ...r,
+          fields: r.fields.filter(([, , photo]) => !photo || !ids.has(photo.id)),
+        }))
+        if (visible.length) drawRows(facts, visible, '', 'input')
+      }
+      facts.hidden = !facts.hidden
+      btn.setAttribute('aria-expanded', String(!facts.hidden))
+    }
+    info.append(btn)
+    main.append(info)
+    inputContent(main, row, true)
+    main.append(facts)
+    wrap.append(main)
+    return wrap
+  }
+
+  function railTitle(step) {
+    const names = [...new Set(step.tools || [])]
+    if (step.error_type || step.interrupted) return stepTitle(step)
+    if (step.transport === '结构化回复') return '生成回复'
+    if (step.transport !== '工具调用' || !names.length) return stepTitle(step)
+    const short = new Map([
+      ['get_group_message_history', '群聊'],
+      ['recall_long_term_memory', '记忆'],
+    ])
+    if (names.every((n) => short.has(n))) return '查' + names.map((n) => short.get(n)).join('和')
+    return names.map(toolTitle).join('、')
+  }
+
+  function drawRail(turn, step, state) {
+    const rail = $('#requestRail')
+    const seconds = turn.last.at - turn.steps[0].request_at
+    const head = sectionHead(
+      '请求过程',
+      seconds >= 0 && !turn.partial ? '共 ' + elapsed(seconds * 1000) : '',
+    )
+    const nav = el('nav', '', 'rq-steps')
+    nav.setAttribute('aria-label', '切换模型请求')
+    let selected
+    for (const s of turn.steps) {
+      const button = el('button', '', 'rq-step')
+      const title = stepTitle(s)
+      const label = el('span')
+      const length = !Number.isFinite(s.duration_ms)
+        ? ''
+        : s.duration_ms >= 1000 && s.duration_ms < 60000
+          ? (s.duration_ms / 1000).toFixed(1) + ' 秒'
+          : elapsed(s.duration_ms)
+      const count = [
+        s.say_count ? s.say_count + ' 条消息' : '',
+        s.tools?.length ? s.tools.length + ' 次工具' : '',
+        length,
+      ].filter(Boolean)
+      label.append(el('strong', railTitle(s)), el('small', count.join(' · ')))
+      button.title = '第 ' + s.step + ' 次请求 · ' + title
+      button.dataset.step = s.step
+      button.setAttribute('aria-pressed', String(step === s))
+      button.append(el('span', String(s.step), 'rq-n'), label)
+      button.onclick = () => {
+        if (s === step) return
+        state.stepId = s.detail_id
+        readDetail(s.detail_id)
+      }
+      nav.append(button)
+      if (s === step) selected = button
+    }
+    const stats = el('div', '', 'rq-stats')
+    stats.append(
+      el('strong', (step.fallback ? '备用 · ' : '') + (step.model || '模型未记录')),
+      el('small', '第 ' + step.step + ' 次请求 · Tokens'),
+    )
+    for (const [k, name] of [
+      ['input', '输入'],
+      ['cached', '命中缓存'],
+      ['output', '输出'],
+    ]) {
+      const row = el('div')
+      row.append(el('span', name), el('span', amount(step[k])))
+      stats.append(row)
+    }
+    rail.replaceChildren(head, nav, stats)
+    if (selected) {
+      nav.scrollTop = selected.offsetTop - (nav.clientHeight - selected.offsetHeight) / 2
+      nav.scrollLeft = selected.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2
+    }
+  }
+  const search = $('#turnSearch')
+  function searchTurn() {
+    const q = search.value.trim().toLowerCase()
+    const out = $('#turnHits')
+    out.hidden = !q
+    $('#drawerBody').hidden = !!q
+    out.replaceChildren()
+    if (!q || !detailState?.data) return
+    const { data, step, rows } = detailState
+    const hits = []
+    function match(label, list, mode) {
+      const results = matchingRows(list, q)
+      if (results.length) hits.push({ label, results, mode })
+    }
+    match('第 ' + step.step + ' 次输入', rows, 'input')
+    for (const trace of data.timeline) {
+      match('第 ' + trace.step + ' 次输出', outputRows(trace), 'output')
+    }
+    const count = hits.reduce((n, h) => n + h.results.length, 0)
+    out.append(sectionHead(count + ' 个匹配结果', '当前输入和本轮全部输出 · Esc 返回'))
+    for (const { label, results, mode } of hits) {
+      const list = el('div')
+      drawRows(list, results, q, mode)
+      out.append(sectionHead(label, results.length + ' 项'), list)
+    }
+  }
+  search.oninput = searchTurn
+  drawer.onkeydown = (e) => {
+    if (e.key === '/' && document.activeElement !== search) {
+      e.preventDefault()
+      search.focus()
+    } else if (e.key === 'Escape' && search.value) {
+      e.preventDefault()
+      search.value = ''
+      searchTurn()
+    }
+  }
+
+  function renderDetail(d, turn, state) {
+    const step = turn.steps.find((s) => s.detail_id === detailId)
+    if (!step) throw new Error('请求记录已更新，请重新打开。')
+    const trace = d.timeline.find((t) => t.step === step.step)
+    const rows = segments(d.request || {}, trace?.images, d.inputs?.length)
+    Object.assign(state, { data: d, step, rows, cacheStep: step.step })
+    $('#turnCount').textContent = turn.steps.length + ' 次请求 · ' + turn.tools.length + ' 次工具'
+    drawRail(turn, step, state)
+    const host = $('#detailView')
+    const current = rows.filter((r) => r.kind === 'current')
+    const speakers = [...state.questions]
+      .filter(([n]) => n <= step.step)
+      .flatMap(([, row]) => [row, ...(row.more_inputs || [])])
+    if (!speakers.length && feed.get(turn.id)) speakers.push(feed.get(turn.id))
+    const tabs = el('div', '', 'rq-tabs')
+    const pane = el('div', '', 'rq-pane')
+    host.replaceChildren(
+      ...speakers.map((r, i) => {
+        const details =
+          current.length === speakers.length ? [current[i]] : i === speakers.length - 1 ? current : []
+        return hero(r, details, i > 0)
+      }),
+      tabs,
+      pane,
+    )
+    const labels = { input: '输入', output: '输出', json: 'JSON', cache: '缓存', media: '媒体' }
+    function show() {
+      const mode = state.mode
+      $('#requestReport').hidden = mode !== 'cache'
+      for (const button of tabs.querySelectorAll('[data-mode]'))
+        button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+      order.hidden = mode !== 'input'
+      order.replaceChildren(
+        icon(state.ordered ? 'layers' : 'menu'),
+        state.ordered ? '返回概览' : '按发送顺序',
+      )
+      pane.replaceChildren()
+      if (mode === 'cache') {
+        showTrace(turn, (s) => {
+          if (s !== step) {
+            state.stepId = s.detail_id
+            readDetail(s.detail_id)
           }
-          actions.append(button)
-        }
-        if (state.step === step.step) {
-          const mode = state.mode
-          extra.append(
+        })
+      } else if (mode === 'media') {
+        pane.append(
+          turnMedia(d.media, host, d.visuals, d.timeline),
+          turnGallery(d.gallery, host, d.visuals),
+        )
+        if (!pane.childElementCount) pane.append(el('p', '本轮没有媒体记录。'))
+      } else if (mode === 'json') {
+        drawRows(
+          pane,
+          [
+            {
+              title: '已过滤的请求与输出',
+              fields: [
+                ['', asText({ source: d.source, model: d.model, request: d.request, output: d.output })],
+              ],
+            },
+          ],
+          '',
+          'json',
+        )
+      } else if (mode === 'output') {
+        drawOutput(pane, trace || step)
+      } else {
+        if (step.error_type || step.interrupted || d.source !== 'gemini')
+          pane.append(
             el(
               'div',
-              '第 ' +
-                step.step +
-                ' 次请求 · ' +
-                { input: source, output: '模型输出与工具返回', json: '过滤后的输入与输出' }[mode],
-              'info',
+              stepSource(d) + (step.error_type || step.interrupted ? ' · ' + stepTitle(step) : ''),
+              'rq-notice',
             ),
           )
-          const rows =
-            mode === 'input'
-              ? segments(d.request, s.images)
-              : mode === 'output'
-                ? outputRows(s, false)
-                : [
-                    {
-                      title: '请求与输出 JSON',
-                      fields: [
-                        [
-                          '',
-                          asText({
-                            source: d.source,
-                            model: d.model,
-                            request: d.request,
-                            output: d.output,
-                          }),
-                        ],
-                      ],
-                    },
-                  ]
-          rowBrowser(extra, rows, mode)
-        }
+        drawInput(pane, rows, step, d, state.ordered, !speakers.length)
       }
-      host.append(node)
+      const meta = el('details', '', 'rq-times')
+      const when =
+        (step.request_at ? eventClock(step.request_at, step.at) + ' → ' : '') + clockText(step.at)
+      const summary = el('summary', stepSource(d) + ' · ' + when)
+      meta.append(summary)
+      const extra = [
+        step.model,
+        step.fallback ? '备用模型' : '',
+        Number.isFinite(step.duration_ms) ? '耗时 ' + elapsed(step.duration_ms) : '',
+        Number.isFinite(step.stream_ms) ? '收流 ' + elapsed(step.stream_ms) : '',
+        step.sse_comments ? '已过滤 ' + step.sse_comments + ' 条流注释' : '',
+        step.searches
+          ? '网页搜索 ' + step.searches + ' 次' + (step.search_reminder ? ' · 已提醒停止搜索' : '')
+          : '',
+        '输入 ' + amount(step.input),
+        '缓存 ' + amount(step.cached),
+        '输出 ' + amount(step.output),
+      ]
+      meta.append(
+        el('p', extra.filter(Boolean).join(' · ')),
+        el('p', '图片为静态预览，JSON 已过滤媒体原文、签名和常见凭据。'),
+      )
+      if (mode !== 'cache') pane.append(meta)
+      discardOldPhotos()
     }
-    function drawFlow() {
-      const q = state.query.trim().toLowerCase()
-      for (const { list, rows, node, step } of cards) {
-        if (step.error_type && !q) list.replaceChildren()
-        else drawRows(list, rows, q)
-        list.hidden = state.stepId === step.detail_id && state.mode === 'output' && !q
-        node.hidden = !!q && !list.querySelector('details')
+    for (const [key, label] of Object.entries(labels)) {
+      const b = el('button', label)
+      b.dataset.mode = key
+      b.onclick = () => {
+        state.mode = key
+        show()
+        $('#requestMain').scrollTop = 0
       }
-      expand.textContent = q ? '收起所有工具' : '展开所有工具'
-      expand.disabled = !turn.tools.length
-      empty.hidden = cards.some((c) => !c.node.hidden)
+      tabs.append(b)
     }
-    const empty = el('p', '本轮没有匹配的工具或回复。')
-    host.append(
-      empty,
-      el(
-        'p',
-        '接收、排队和发送完成按每条消息记录。图片为静态预览，JSON 已过滤媒体原文、签名和常见凭据。',
-        'flow-note',
-      ),
-    )
-    search.oninput = () => {
-      state.query = search.value
-      drawFlow()
+    const order = el('button', '', 'rq-order')
+    order.onclick = () => {
+      state.ordered = !state.ordered
+      show()
+      $('#requestMain').scrollTop = 0
     }
-    expand.onclick = () => {
-      const items = cards
-        .filter((c) => !c.node.hidden)
-        .flatMap((c) => [...c.list.querySelectorAll('.tool-card')])
-      const open = items.some((n) => !n.open)
-      items.forEach((n) => (n.open = open))
-      expand.textContent = open ? '收起所有工具' : '展开所有工具'
-    }
-    drawFlow()
-    discardOldPhotos()
+    tabs.append(order)
+    show()
+    searchTurn()
   }
   function hitRate(rows) {
     if (!rows.length || rows.some((r) => !Number.isFinite(r.input) || !Number.isFinite(r.cached)))
@@ -1398,7 +1818,7 @@ export function attachInspector(go, modules) {
     )
     return box
   }
-  function showTrace(turn) {
+  function showTrace(turn, onPick) {
     const out = $('#report'),
       top = $('#turnStats'),
       r = turn.last
@@ -1427,7 +1847,7 @@ export function attachInspector(go, modules) {
           : '本轮 ' + steps.length + ' 次模型请求的 token 合计，缺少用量时显示 —。',
       ),
     )
-    top.append(cachePanel(turn))
+    top.append(cachePanel(turn, detailState, onPick))
     if (!r.stats || !r.sizes) {
       out.append(el('p', '本轮未记录上下文统计。'))
       return
@@ -1617,22 +2037,6 @@ export function attachInspector(go, modules) {
     if (p.steps?.length) labels.push(photoSteps(p.steps))
     if (p.sent_steps?.length) labels.push(photoSteps(p.sent_steps) + '已发给 QQ')
     return labels.join(' · ')
-  }
-  // Keep attribution beside the speaker, with one set of thumbnails per turn.
-  function photoLinks(images, gallery) {
-    const links = el('div', '', 'photo-links')
-    for (const [id, p] of new Map(images.map((p) => [p.id, p]))) {
-      const group = Object.values(gallery).find((list) => list.some((item) => item.id === id)) || images
-      const index = group.findIndex((item) => item.id === id)
-      const link = el('button', photoTitle(p) + (group.length > 1 ? ' · 图 ' + (index + 1) : ''))
-      link.prepend(icon('photo'))
-      link.onclick = () => {
-        slides = group
-        showPhoto(index)
-      }
-      links.append(link)
-    }
-    return links
   }
   function turnGallery(gallery, host, visuals = []) {
     const fragment = document.createDocumentFragment()
@@ -2124,7 +2528,9 @@ export function attachInspector(go, modules) {
       ['output', '输出'],
       ['cached', '缓存命中'],
     ]) {
-      const total = steps.every((s) => Number.isFinite(s[k])) ? steps.reduce((a, s) => a + s[k], 0) : null
+      const total = steps.every((s) => Number.isFinite(s[k]))
+        ? steps.reduce((a, s) => a + s[k], 0)
+        : null
       const cell = el('div')
       cell.append(el('span', l), el('b', k === 'cached' ? percentHit(hitRate(steps)) : amount(total)))
       cell.title = l + '  ' + amount(total) + ' tokens'
@@ -2177,10 +2583,7 @@ export function attachInspector(go, modules) {
     const tabBar = el('div', '', 'switches peek-tabs'),
       content = el('div', '', 'trace-content')
     const grouped = groupTurns(steps)[0]
-    let picked =
-      steps.find((v) => v.step === stepNumber) ||
-      steps.find((v) => v.comparison?.status === 'changed') ||
-      steps[0]
+    let picked = steps.find((v) => v.step === stepNumber) || steps.at(-1)
     const modeButtons = []
     const jump = el('button', '猫神引导', 'link')
     jump.onclick = () => go('guide')
@@ -2228,20 +2631,14 @@ export function attachInspector(go, modules) {
             : await bridge.apiPost('detail', { id: step.detail_id, room: selectedRoom })
         if (req !== pending || !content.isConnected || peekId !== turn.turn_id) return
         const trace = current.timeline.find((n) => n.step === step.step)
-        const label =
-          {
-            gemini: 'Gemini 实际请求',
-            openai: '兼容接口实际请求',
-            projected: '发送前组装副本',
-            limited: '请求体超限',
-          }[current.source] || '来源未记录'
+        const label = stepSource(current)
         content.replaceChildren(el('div', '第 ' + step.step + ' 次 · ' + label, 'hint'))
         const rows =
           mode === 'input'
-            ? segments(current.request, trace?.images)
+            ? segments(current.request || {}, trace?.images, current.inputs?.length)
             : mode === 'output'
               ? trace
-                ? outputRows(trace, false)
+                ? outputRows(trace)
                 : []
               : [
                   {
@@ -2258,7 +2655,32 @@ export function attachInspector(go, modules) {
                     ],
                   },
                 ]
-        rowBrowser(content, rows, mode)
+        if (mode === 'input') {
+          const field = el('input')
+          field.type = 'search'
+          field.placeholder = '搜索这次输入'
+          field.setAttribute('aria-label', field.placeholder)
+          const controls = el('div', '', 'inspect-tabs')
+          const toggle = el('button', '按发送顺序')
+          const list = el('div')
+          let ordered = false
+          function display() {
+            const q = field.value.trim().toLowerCase()
+            toggle.disabled = !!q
+            toggle.textContent = ordered ? '返回概览' : '按发送顺序'
+            list.replaceChildren()
+            if (q) drawRows(list, rows, q, 'input')
+            else drawInput(list, rows, step, current, ordered)
+          }
+          toggle.onclick = () => {
+            ordered = !ordered
+            display()
+          }
+          field.oninput = display
+          controls.append(field, toggle)
+          content.append(controls, list)
+          display()
+        } else rowBrowser(content, rows, mode)
       } catch {
         if (req === pending) content.replaceChildren(el('p', '无法读取，点击标签重试。'))
       }
@@ -2294,7 +2716,7 @@ export function attachInspector(go, modules) {
     heading.append(follow)
     const more = el('button', '完整请求与输出', 'peek-more')
     more.append(icon('next'))
-    more.onclick = () => openTurn(turn.turn_id)
+    more.onclick = () => openTurn(turn.turn_id, picked)
     host.append(more)
     host.scrollTop = position
   }

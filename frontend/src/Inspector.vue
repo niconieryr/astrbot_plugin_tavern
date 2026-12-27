@@ -121,15 +121,32 @@ function drag(e) {
       </article>
     </section>
     <dialog id="turnDialog" aria-labelledby="turnTitle">
-      <div class="row drawer-head">
-        <h2 id="turnTitle">本轮请求</h2>
-        <button id="closeTurn" aria-label="关闭本轮请求">关闭 ×</button>
+      <div class="drawer-head">
+        <h2 id="turnTitle"><Ico name="orbit" />本轮透视</h2>
+        <span id="turnCount"></span>
+        <label class="request-search">
+          <Ico name="search" />
+          <input
+            id="turnSearch"
+            type="search"
+            placeholder="搜索消息、引导、工具"
+            aria-label="搜索本轮"
+          />
+          <kbd>/</kbd>
+        </label>
+        <button id="closeTurn" aria-label="关闭本轮请求" autofocus><Ico name="close" /></button>
       </div>
       <div id="drawerBody">
-        <div id="turnStats"></div>
-        <div id="detailView" class="trace-content"></div>
-        <div id="report"></div>
+        <aside id="requestRail"></aside>
+        <section id="requestMain">
+          <div id="detailView" class="trace-content"></div>
+          <div id="requestReport" hidden>
+            <div id="turnStats"></div>
+            <div id="report"></div>
+          </div>
+        </section>
       </div>
+      <section id="turnHits" class="trace-content" hidden></section>
     </dialog>
     <dialog id="photoDialog" aria-labelledby="photoLabel">
       <div class="row">
