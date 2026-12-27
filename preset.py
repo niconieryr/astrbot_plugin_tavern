@@ -990,7 +990,7 @@ class Preset:
                                     "role": "tool",
                                     "name": SAY,
                                     "tool_call_id": key,
-                                    "content": "消息已发送，无需重复。",
+                                    "content": "",
                                 },
                             ]
                         )

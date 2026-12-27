@@ -467,6 +467,23 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             if c["function"]["name"] == "say"
         ]
         self.assertEqual(parts, [t for t, _ in self.sent])
+        wire = await provider._prepare_conversation(
+            {"messages": replay, "model": provider.get_model()}
+        )
+        calls = []
+        results = []
+        for message in wire:
+            for part in message.parts:
+                if (call := part.function_call) and call.name == "say":
+                    calls.append(call.id)
+                if (result := part.function_response) and result.name == "say":
+                    results.append(result)
+        self.assertEqual(len(calls), len(parts))
+        self.assertEqual([r.id for r in results], calls)
+        self.assertEqual([r.response["content"] for r in results[:-1]], ["", "", ""])
+        self.assertEqual(
+            json.loads(results[-1].response["content"])["user_input"], "知道了"
+        )
         bridge.close()
         self.assertEqual(before, provider.client.models.generate_content_stream)
         self.assertNotIn(filter_comments, provider._http_client.event_hooks["response"])
