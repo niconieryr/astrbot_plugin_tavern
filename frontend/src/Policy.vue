@@ -1,0 +1,317 @@
+<script setup>
+import { ref, computed } from 'vue'
+import Desk from './Desk.vue'
+import Rows from './Rows.vue'
+import Report from './Report.vue'
+import {
+  go,
+  lab,
+  ui,
+  draft,
+  fields,
+  snapshot,
+  edits,
+  run,
+  runError,
+  running,
+  test,
+  simulate,
+} from './store'
+const pages = { reply: '回复与工具', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const info = {
+  structured: '启用后由 say 逐条发言，只有正文会发到 QQ。关闭后允许纯文本回复。',
+  force_reply: '强制模式要求 Gemini 每步选择工具，允许先执行搜索等操作。',
+  intermediate_reply: '等待耗时工具时可以先发一句，最终回复仍按顺序发送。',
+  say_interval_ms: '每个会话独立排队，取值 500–60000 毫秒。',
+  summaries: '最终回复可附留言。小总结参与归档，工具调用单独记摘要。',
+  chapters: '归档前一轮生成阶段总结。缺失时保留逐轮摘要。',
+  replay: '保留消息首次入账时的时间和群名。',
+  ledger: '通过消息指纹校验历史。每个会话最多 128 条，有效期 30 天。关闭后暂停读写，保留已有记录。',
+  split_memory: '将临时记忆和规则分开，重复内容只保留一份。',
+  delta: '仅同步背景与规则变化。关闭后在末尾再次附上全部生效内容。',
+  director: '放在同步区，不进入历史快照。',
+}
+const quotas = ['history_budget', 'tool_budget', 'memory_budget']
+const archiveInfo = computed(() => {
+  const sizes = { 短: [2, 4], 标准: [4, 8], 高: [8, 12], 超高: [12, 16] }[draft.archive]
+  return sizes
+    ? '归档时保留最近 ' + sizes[0] + ' 轮，更早的对话每 ' + sizes[1] + ' 轮归档一次。'
+    : '不额外归档，仍按近期对话预算取舍。'
+})
+const target = ref('群'),
+  number = ref(''),
+  override = ref('跟随')
+const route = computed(() => {
+  const key = target.value + ':' + number.value
+  for (const l of draft.routes.split('\n')) {
+    const [name, mode] = l.replace('：', ':').split('=')
+    if (number.value && name?.trim() === key) return mode?.trim()
+  }
+  return '跟随'
+})
+const order = computed(() => [
+  ['管理员命令', override.value],
+  ['会话指定', route.value],
+  ['全局开关', draft.mode],
+])
+const toggles = computed(() =>
+  ui.policy === 'history'
+    ? ['archive', 'ledger', 'split_memory', 'delta', 'director']
+    : draft.structured
+      ? [
+          'structured',
+          'force_reply',
+          'intermediate_reply',
+          'say_interval_ms',
+          'summaries',
+          'chapters',
+          'replay',
+        ]
+      : ['structured'],
+)
+const commands = {
+  状态: '查看开关和最近统计',
+  开启: '当前聊天开启',
+  关闭: '当前聊天关闭',
+  跟随: '恢复后台设置',
+  重建账本: '刷新设定与时间快照',
+  清除归档: '清除酒馆摘要、话题快照和回放缓存',
+}
+function budget() {
+  test.demo = true
+  simulate()
+}
+</script>
+<template>
+  <Desk name="policy" left="配置" right="检查">
+    <template #compact
+      ><select aria-label="策略" v-model="ui.policy">
+        <option v-for="(n, k) of pages" :key="k" :value="k">{{ n }}</option>
+      </select></template
+    >
+    <template #rail>
+      <div class="rail-top"><h2>运行策略</h2></div>
+      <div class="rail-list">
+        <button
+          class="item"
+          v-for="(name, k) in pages"
+          :key="k"
+          :aria-current="ui.policy === k ? 'page' : null"
+          @click="ui.policy = k"
+        >
+          <Ico :name="{ reply: 'chat', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
+            name
+          }}
+        </button>
+      </div>
+      <div class="rail-bottom stack">
+        <h3>当前已保存</h3>
+        <p>
+          全局{{ snapshot.values.mode }} · {{ snapshot.values.structured ? '结构化回复' : '普通回复' }}
+        </p>
+      </div>
+    </template>
+    <template #head
+      ><h2>{{ pages[ui.policy] }}</h2></template
+    >
+    <div class="pad stack" :key="ui.policy">
+      <template v-if="ui.policy === 'sessions'">
+        <label class="row"
+          >全局开启猫神引导<input
+            type="checkbox"
+            role="switch"
+            v-model="draft.mode"
+            true-value="开启"
+            false-value="关闭"
+        /></label>
+        <p>命令优先，其次使用指定规则。其他会话跟随全局。</p>
+        <Rows name="routes" />
+      </template>
+      <template v-else-if="ui.policy === 'budget'">
+        <h3>历史清洗</h3>
+        <div class="switches">
+          <button
+            v-for="v in ['轻度', '标准', '深度']"
+            :key="v"
+            @click="draft.history_clean = v"
+            :aria-pressed="draft.history_clean === v"
+          >
+            {{ v }}
+          </button>
+        </div>
+        <p>
+          {{
+            { 轻度: '保留小总结、选项与留言。', 标准: '附注只保留留言。', 深度: '移除全部附注。' }[
+              draft.history_clean
+            ]
+          }}各档均保留近期发言人、引用、图片归属和预算内的工具摘要。
+        </p>
+        <div class="row">
+          <h3>分段额度 · tokens</h3>
+          <button class="link" @click="quotas.forEach((k) => (draft[k] = snapshot.defaults[k]))">
+            恢复默认
+          </button>
+        </div>
+        <label v-for="k of quotas" class="row" :key="k"
+          >{{ fields[k]
+          }}<input
+            type="number"
+            min="0"
+            max="131072"
+            :disabled="k === 'memory_budget' && !draft.split_memory"
+            v-model="draft[k]"
+        /></label>
+        <p>
+          按完整条目从近到远保留。0 表示该段不限额。当轮工具、当前消息、固定设定和归档独立保留。每 3
+          字节约 1 token。
+        </p>
+        <button v-if="!draft.split_memory" class="link" @click="ui.policy = 'history'">
+          记忆分离已关，前往历史与记忆 ↗
+        </button>
+        <label class="row"
+          >核对共享记忆中的人物<input type="checkbox" role="switch" v-model="draft.attribute_memory"
+        /></label>
+        <p>按账号和昵称优先保留相关条目，不修改记忆插件的共享范围。</p>
+      </template>
+      <template v-else>
+        <div class="setting" v-for="k in toggles" :key="k">
+          <label class="row"
+            >{{ fields[k] }}
+            <select v-if="k === 'archive' || k === 'summaries'" v-model="draft[k]">
+              <option
+                v-for="v in k === 'archive'
+                  ? ['关闭', '短', '标准', '高', '超高']
+                  : ['关闭', '可选', '必填']"
+                :key="v"
+              >
+                {{ v }}
+              </option>
+            </select>
+            <select v-else-if="k === 'force_reply'" v-model="draft[k]">
+              <option :value="false">自动选择</option>
+              <option :value="true">强制调用</option>
+            </select>
+            <input
+              v-else-if="k === 'say_interval_ms'"
+              v-model="draft[k]"
+              type="number"
+              min="500"
+              max="60000"
+            />
+            <input v-else-if="k !== 'director'" type="checkbox" role="switch" v-model="draft[k]" />
+          </label>
+          <p>{{ k === 'archive' ? archiveInfo : info[k] }}</p>
+          <textarea v-if="k === 'director'" v-model="draft.director" aria-label="当轮指令" />
+        </div>
+      </template>
+    </div>
+    <template #result>
+      <div class="pane-bar">
+        <h2>
+          {{
+            { sessions: '开关优先级', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
+              ui.policy
+            ]
+          }}
+        </h2>
+        <button v-if="ui.policy !== 'sessions'" @click="lab()" class="link end">组装预览 ↗</button>
+      </div>
+      <div class="pad stack" :key="ui.policy">
+        <template v-if="ui.policy === 'sessions'">
+          <p>模拟指定聊天的生效规则。管理员命令为手动假设，不读取或执行真实命令。</p>
+          <div class="line">
+            <select v-model="target" aria-label="模拟对象">
+              <option>群</option>
+              <option>私</option></select
+            ><input v-model="number" aria-label="模拟号码" placeholder="测试号码" inputmode="numeric" />
+          </div>
+          <label class="row"
+            >模拟命令<select v-model="override">
+              <option>跟随</option>
+              <option>开启</option>
+              <option>关闭</option>
+            </select></label
+          >
+          <div class="result-box stack">
+            <div v-for="([label, value], i) in order" :key="label" class="row">
+              {{ label
+              }}<span :class="{ tag: i === order.findIndex((x) => x[1] !== '跟随') }"
+                >{{ i === order.findIndex((x) => x[1] !== '跟随') ? '生效 · ' : '' }}{{ value }}</span
+              >
+            </div>
+          </div>
+          <h3>管理员命令</h3>
+          <div v-for="(name, k) of commands" :key="k" class="row wrap">
+            <code>/酒馆 {{ k }}</code
+            ><small>{{ name }}</small>
+          </div>
+        </template>
+        <template v-else-if="ui.policy === 'budget'">
+          <p>使用组装预览里的模拟消息，并加入引用、示例和历史工具测试数据。</p>
+          <button class="primary" @click="budget" :disabled="running">试算草稿</button>
+          <p v-if="runError" class="warning">{{ runError }}</p>
+          <template v-if="run"
+            ><h3>QQ 显示</h3>
+            <pre>{{ run.text }}</pre>
+            <h3>模型回放</h3>
+            <pre>{{ run.replay }}</pre>
+            <Report :result="run"
+          /></template>
+        </template>
+        <template v-else-if="ui.policy === 'reply'">
+          <div class="result-box stack">
+            <h3>{{ draft.structured ? '结构化回复' : '普通回复' }}</h3>
+            <p>
+              {{
+                draft.structured
+                  ? (draft.intermediate_reply ? '允许先接话，再等待工具。' : '工具结束后再回复。') +
+                    '连续发送至少间隔 ' +
+                    draft.say_interval_ms +
+                    ' ms。'
+                  : '分条、工具前接话及结构化提交说明将跳过。'
+              }}
+            </p>
+          </div>
+          <h3>关联的猫神引导</h3>
+          <button
+            v-for="[id, name] of [
+              ['message_habits', '发消息的习惯'],
+              ['media_guide', '安安的眼睛和耳朵'],
+              ['summary', '小总结'],
+              ['tool_note', '工具调用摘要'],
+            ]"
+            :key="id"
+            class="jump-link"
+            @click="go('guide', id)"
+          >
+            {{ name
+            }}<span class="end hint">{{ edits?.[id]?.enabled === false ? '模块已关' : '编辑引导' }}</span
+            ><Ico name="next" />
+          </button>
+          <p>引导影响模型看到的提示。工具权限与发言队列仍由运行策略控制。</p>
+        </template>
+        <template v-else>
+          <div class="result-box stack">
+            <h3>历史快照</h3>
+            <p>{{ archiveInfo }}</p>
+            <p>
+              {{
+                draft.ledger
+                  ? '账本已启用，设定和引导改变后会重新建立基线。'
+                  : '保存后不再读写持久化账本。'
+              }}
+            </p>
+          </div>
+          <button class="jump-link" @click="ui.policy = 'budget'">清洗与预算<Ico name="next" /></button>
+          <button class="jump-link" @click="go('data', 'world')">
+            常驻背景与注入<Ico name="next" />
+          </button>
+          <button class="jump-link" @click="go('guide', 'chapter')">
+            阶段总结引导<Ico name="next" />
+          </button>
+          <button class="jump-link" @click="lab('parts')">检查组装后的同步区<Ico name="next" /></button>
+        </template>
+      </div>
+    </template>
+  </Desk>
+</template>
