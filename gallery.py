@@ -123,6 +123,21 @@ def positions(body, active):
                     current = None
             if not isinstance(part, dict):
                 continue
+            response = part.get("functionResponse") or part.get("function_response")
+            if isinstance(response, dict) and response.get("parts"):
+                nested = []
+                for offset, blob in enumerate(response.get("parts") or [], 1):
+                    if isinstance(blob, dict) and not blob.get("thought"):
+                        # Nested images share a parent; use distinct negative
+                        # part ordinals without colliding with top-level parts.
+                        nested.append((i, -(offset + j * 65536), blob, ""))
+                groups.append(dict(rows=[], role="response", images=nested))
+            data = part.get("inlineData") or part.get("inline_data")
+            if isinstance(data, dict) and not str(
+                data.get("mimeType") or data.get("mime_type") or ""
+            ).startswith("image/"):
+                anchor = ""
+                continue
             if not any(k in part for k in ("inlineData", "inline_data", "image_url")):
                 text = str(part.get("text") or "")
                 # AstrBot sometimes keeps the source label in its own part.
@@ -161,7 +176,7 @@ def positions(body, active):
             )
         for num, (i, j, part, label) in enumerate(images):
             slot = -1
-            kind = "context"
+            kind = "tool" if group["role"] == "response" else "context"
             if rows:
                 kind = "history"
                 if sources and len(sources) == len(images):
@@ -201,7 +216,7 @@ def request_pictures(body, store, active, command=False):
     return result
 
 
-def turn_gallery(images, sources):
+def turn_gallery(images, sources, visuals=()):
     """Group the turn's ordered picture links without changing per-step inputs."""
     viewed, projected, sent = {}, {}, {}
     for image in images:
@@ -218,7 +233,9 @@ def turn_gallery(images, sources):
         item = group[key]
         if not item["steps"] or item["steps"][-1] != step:
             item["steps"].append(step)
-        if image["kind"] in ("input", "quote"):
+        if image["kind"] in ("input", "quote", "tool", "artwork") or (
+            item["kind"] == "context" and image["kind"].startswith("history")
+        ):
             item["kind"] = image["kind"]
 
     # A delivered picture may reappear as model input in a later request.
@@ -229,11 +246,39 @@ def turn_gallery(images, sources):
         for key, item in group.items():
             if key in sent:
                 item["sent_steps"] = sent.pop(key)["steps"]
-    return {
-        "viewed": list(viewed.values()),
-        "projected": list(projected.values()),
-        "sent": list(sent.values()),
+    # Byte identity alone does not imply a new input. Older traces already
+    # distinguish historical attachments, but have no playback ledger.
+    gallery = dict(
+        viewed=[],
+        history=[],
+        context=[],
+        review=[],
+        projected=list(projected.values()),
+        sent=list(sent.values()),
+    )
+    confirmed = {
+        r["digest"]: r
+        for r in visuals
+        if r.get("digest") and r.get("status") == "original"
     }
+    for key, item in viewed.items():
+        if row := confirmed.get(key):
+            item["age"] = row["age"]
+            kind = row["kind"]
+            if row["age"] > 1:
+                kind = "history_quote" if kind == "quote" else "history"
+            elif kind == "input" and item["kind"] in ("artwork", "quote"):
+                kind = item["kind"]
+            item["kind"] = kind
+        kind = item["kind"]
+        if kind in ("input", "quote", "artwork", "tool"):
+            group = "viewed"
+        elif kind.startswith("history"):
+            group = "history"
+        else:
+            group = "review" if kind == "review" else "context"
+        gallery[group].append(item)
+    return gallery
 
 
 def local_picture(path, root):

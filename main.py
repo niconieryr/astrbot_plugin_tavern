@@ -205,6 +205,7 @@ class Tavern(Star):
         if turn.strict and getattr(notes, "claimed", None) is False:
             notes.claimed = True
             turn.media_notes = notes
+            turn.playback = getattr(notes, "playback", None)
         if cid and config.get("ledger", True):
             try:
                 async with self.lock:

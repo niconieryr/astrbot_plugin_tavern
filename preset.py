@@ -27,6 +27,7 @@ from .context_policy import (
 )
 from .metrics import size
 from .pictures import GUIDE, PictureIndex, record_images
+from . import visuals
 from .guides import assemble
 from .speech import SAY, SAY_RULE, drop_echo
 from .followups import mark_batches, bind_batches, entries_for
@@ -376,6 +377,8 @@ class Turn:
     runtime_context: object | None = field(default=None, repr=False)
     media_notes: object | None = field(default=None, repr=False)
     media_summary: str = field(default="", repr=False)
+    playback: object | None = field(default=None, repr=False)
+    legacy_images: list = field(default_factory=list, repr=False)
 
     @property
     def strict(self):
@@ -463,6 +466,8 @@ class Preset:
                 scope=turn.scope,
             )
             record_images(turn, note)
+            if turn.playback and turn.playback.current:
+                note["visuals"] = [dict(r) for r in turn.playback.current]
             turn.pending = (k, note)
             self.notes[k] = note
             self.notes.move_to_end(k)
@@ -568,6 +573,9 @@ class Preset:
         bind_batches(rounds, active_start, turn)
         turn.inputs = []
         keys, notes, replies = self.match_history(turn, rounds, fields)
+        turn.legacy_images.clear()
+        if turn.playback:
+            turn.playback.reset(visuals.live_images(rounds[active_start:]))
         # The ledger and image references are keyed by the original final reply.
         speech = separate_speech(rounds, active_start, replies)
         for group in rounds[active_start:]:
@@ -663,6 +671,7 @@ class Preset:
             if intro and not modules:
                 result.append({"role": "assistant", "content": intro})
         briefs = past_tools(rounds, cutoff, active_start, notes, stats, config)
+        ages, sources = visuals.age_map(replies, active_start, notes, briefs)
         recalled = 0
         for item in current:
             if item["role"] == "tool" and isinstance(item.get("content"), str):
@@ -806,6 +815,8 @@ class Preset:
                 else (saved or {}).get("upload_key")
             )
             rest, labels = pictures.annotate(rest, saved, i == active_start, upload_key)
+            if i < active_start:
+                rest = visuals.replace(turn, rest, sources.get(i), ages[i], summary)
             # Fold only adjacent inputs on the wire. Keep original indices for
             # history lookup, budgets, archives and the current trigger.
             entry = {"user_input": user, **fields[i]}
@@ -1077,4 +1088,6 @@ class Preset:
         }
         if turn.artroom:
             turn.artroom.targets = pictures.targets
+        if turn.playback:
+            turn.playback.total = len(visuals.live_images([result + history]))
         return result + history

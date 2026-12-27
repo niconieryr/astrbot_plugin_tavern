@@ -1283,8 +1283,8 @@ function renderDetail(d,turn,state){
   search.type="search";search.placeholder="搜索本轮工具、返回和回复";search.setAttribute("aria-label",search.placeholder);
   search.value=state.query;
   controls.append(search,expand);
-  const photos=turnGallery(d.gallery,host);
-  host.replaceChildren(first,turnMedia(d.media,host),photos,controls);
+  const photos=turnGallery(d.gallery,host,d.visuals);
+  host.replaceChildren(first,turnMedia(d.media,host,d.visuals),photos,controls);
   const cards=[];
   for(const step of turn.steps){
     const s=timeline.get(step.step);

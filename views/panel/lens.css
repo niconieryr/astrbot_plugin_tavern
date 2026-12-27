@@ -160,6 +160,11 @@
 .turn-gallery>summary svg:last-child{color:var(--muted);width:14px;height:14px;transition:transform .15s}
 .turn-gallery[open]>summary svg:last-child{transform:rotate(90deg)}
 .turn-gallery>summary:hover span{color:var(--accent)}
+.turn-gallery[data-gallery=history]>summary svg:first-child{color:var(--muted)}
+.photo-age{position:absolute;right:5px;top:5px;font-size:10px;line-height:17px;font-variant-numeric:tabular-nums;color:#fff;background:#191929bf;backdrop-filter:blur(4px);border-radius:6px;padding:0 5px}
+.retention-list .clip-title span{font-variant-numeric:tabular-nums}
+.retention-list .clip-title span[data-status=summary]{color:var(--muted);background:var(--window)}
+.retention-list .clip-card p{font-size:12px;margin-top:5px}
 .clip-card{border-radius:12px;margin:7px 0;padding:12px 14px;background:var(--soft);border:1px solid var(--line);font-size:13px;overflow-wrap:anywhere;color:var(--ink)}
 .clip-title{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
 .clip-title span{font-size:11px;padding:2px 8px;border-radius:8px;color:var(--accent);background:var(--tint)}

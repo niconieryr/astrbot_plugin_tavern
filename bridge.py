@@ -15,6 +15,7 @@ from .clean import visible, collect_extras
 from .metrics import metrics, record
 from .followups import restore_flags
 from .inspection import Inspector, clean
+from .visuals import summarize
 from .preset import Preset
 from .speech import SAY, SayTool, install, arguments
 
@@ -103,7 +104,7 @@ def reply_tool(turn):
     # Keep the declaration identical before and after a tool returns.
     props["tool_summary"] = {
         "type": "string",
-        "description": "本轮没有真实工具返回、画室成图或带编号的音视频时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。带编号的音视频按本轮要求各写一次【媒体1】所见所闻【/媒体1】，替换为实际编号。画室成图按实际所见简述主体、场景、显著细节与变化，不写图片编号。忽略历史轮次和回复工具，不含隐私、凭据、推理和原始数据。",
+        "description": "本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。",
     }
     required.append("tool_summary")
     props["chapter"] = {
@@ -298,7 +299,8 @@ class Bridge:
         summary = chapter = tool_summary = ""
         artwork = turn.artroom.delivered if turn.artroom else {}
         media = turn.media_notes and turn.media_notes.rows
-        has_results = bool(turn.tool_names or artwork or media)
+        images = turn.playback and turn.playback.current
+        has_results = bool(turn.tool_names or artwork or media or images)
         names = reply.tools_call_name
         speaking = turn.structured and turn.say is not None and SAY in names
         output = None
@@ -339,9 +341,9 @@ class Bridge:
                     value = answer.get("game_content")
                     if not isinstance(value, str):
                         continue
-                    if media:
+                    if media or images:
                         value = re.sub(
-                            r"【媒体(\d+)】.*?(?:【/媒体\1】|$)|【/媒体\d+】",
+                            r"【((?:媒体|图像)\d+)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+】",
                             "",
                             value,
                             flags=re.S,
@@ -390,6 +392,8 @@ class Bridge:
                 summary = short = ""
             if media and transport == "结构化回复":
                 turn.media_summary = tool_summary
+            if images:
+                summarize(turn, tool_summary)
             self.preset.remember(
                 turn,
                 body,

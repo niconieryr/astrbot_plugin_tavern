@@ -213,7 +213,8 @@ class TraceStore:
                 SELECT detail_id,step,msg,part,kind,slot,at,picture AS id,width,height
                 FROM picture_links JOIN requests USING(detail_id)
                 JOIN pictures ON picture=pictures.id WHERE turn_id=?
-                ORDER BY step,msg,part""",
+                ORDER BY step,msg,
+                    CASE WHEN part<0 THEN (-part)/65536 ELSE part END,abs(part)""",
                     (uid,),
                 )
             ]

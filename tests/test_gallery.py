@@ -126,8 +126,10 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         gallery = detail["gallery"]
         self.assertEqual(
             [(p["kind"], p["steps"]) for p in gallery["viewed"]],
-            [("history", [1, 2]), ("quote", [1, 2]), ("context", [1, 2])],
+            [("quote", [1, 2])],
         )
+        self.assertEqual(gallery["history"][0]["kind"], "history")
+        self.assertEqual(gallery["context"][0]["steps"], [1, 2])
         self.assertFalse(gallery["sent"] or gallery["projected"])
         first = self.bridge.inspector.detail(t.steps[0]["detail_id"], self.room)
         self.assertEqual(gallery, first["gallery"])
@@ -175,10 +177,10 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             [(p["id"], p["steps"]) for p in gallery["viewed"]],
-            [("b", [1, 3]), ("a", [3])],
+            [("b", [1, 3])],
         )
         self.assertEqual(gallery["viewed"][0]["kind"], "quote")
-        self.assertEqual(gallery["viewed"][1]["sent_steps"], [1])
+        self.assertEqual(gallery["context"][0]["sent_steps"], [1])
         self.assertEqual([p["id"] for p in gallery["sent"]], ["d"])
         self.assertEqual([p["id"] for p in gallery["projected"]], ["c"])
         self.assertFalse(any(turn_gallery([], {}).values()))
@@ -202,10 +204,52 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(feed()["revision"], rev)
         self.assertEqual(len(feed()["sent_images"]), 1)
         gallery = self.bridge.inspector.detail(t.steps[-1]["detail_id"])["gallery"]
-        self.assertEqual(len(gallery["viewed"]), 3)
+        self.assertEqual(len(gallery["viewed"]), 1)
         self.assertEqual(gallery["sent"][0]["id"], feed()["sent_images"][0]["id"])
         self.bridge.finish(t)
         self.assertIs(event.send, orig)
+
+    def test_history_is_not_a_new_image_even_if_the_step_is_repeated(self):
+        def item(key, step, kind):
+            return dict(id=key, step=step, kind=kind, msg=2, width=1, height=1)
+
+        images = [
+            item("a", 1, "history_quote"),
+            item("b", 1, "context"),
+            item("c", 1, "context"),
+            item("a", 2, "context"),
+            item("d", 2, "quote"),
+            item("e", 2, "context"),
+        ]
+        visuals = [
+            dict(digest="b", status="original", age=3, kind="tool"),
+            dict(digest="c", status="original", age=1, kind="review"),
+        ]
+        result = turn_gallery(images, {1: "gemini", 2: "gemini"}, visuals)
+        self.assertEqual([r["id"] for r in result["viewed"]], ["d"])
+        self.assertEqual([r["id"] for r in result["history"]], ["a", "b"])
+        self.assertEqual(result["history"][0]["steps"], [1, 2])
+        self.assertEqual(result["history"][1]["age"], 3)
+        self.assertEqual(result["review"][0]["id"], "c")
+        self.assertEqual(result["context"][0]["id"], "e")
+        self.assertFalse(turn_gallery(images[:3], {1: "gemini"})["viewed"])
+
+    def test_tool_images_and_mixed_video(self):
+        row = dict(user_input="hi", image_sources=[dict(source="quote")])
+        parts = [
+            envelope(row),
+            dict(inlineData=dict(mimeType="video/mp4", data="aaaa")),
+            inline("orange"),
+            dict(
+                functionResponse=dict(
+                    name="draw", parts=[inline("blue"), inline("green")]
+                )
+            ),
+        ]
+        body = dict(contents=[dict(role="user", parts=parts)])
+        refs = request_pictures(body, self.store, [row])
+        self.assertEqual([r[2] for r in refs], ["quote", "tool", "tool"])
+        self.assertEqual(len({r[1] for r in refs}), 3)
 
     async def test_restrict_local_files_and_handle_artroom(self):
         t = await self.capture()

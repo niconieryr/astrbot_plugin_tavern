@@ -70,7 +70,13 @@ new MutationObserver(showTheme).observe(document.body,{attributes:true,attribute
 showTheme();
 
 const photoTitle=p=>({quote:"引用图片",history:"历史来图",history_quote:"历史引用",sent:"安安发送",
-  artwork:"画室作品",input:"用户来图",context:"上下文图片"})[p.kind]||"上下文图片";
+  artwork:"画室作品",input:"用户来图",context:"上下文图片",tool:"工具图片",review:"主动重看",video:"视频"})[p.kind]||"上下文图片";
+function retention(p){
+  if(p.status==="pending")return "尚未确认";
+  if(p.status==="unavailable")return "原件不可用";
+  if(p.age>3)return "第 "+p.age+" 轮 · 仅摘要";
+  return p.age?p.age+"/3"+(p.age===3?" · 下轮转摘要":""):"";
+}
 function photoSteps(steps){
   const ranges=[];
   for(let i=0;i<steps.length;i++){
@@ -82,6 +88,8 @@ function photoSteps(steps){
 }
 function photoInfo(p){
   const labels=[photoTitle(p)];
+  if(p.age)labels.push(retention(p));
+  if(p.summary)labels.push(p.summary);
   if(p.steps?.length)labels.push(photoSteps(p.steps));
   if(p.sent_steps?.length)labels.push(photoSteps(p.sent_steps)+"已发给 QQ");
   return labels.join(" · ");
@@ -90,7 +98,7 @@ function photoInfo(p){
 function photoLinks(images,gallery){
   const links=el("div","","photo-links");
   for(const [id,p] of new Map(images.map(p=>[p.id,p]))){
-    const group=[gallery.viewed,gallery.projected].find(list=>list.some(item=>item.id===id))||images;
+    const group=Object.values(gallery).find(list=>list.some(item=>item.id===id))||images;
     const index=group.findIndex(item=>item.id===id);
     const link=el("button",photoTitle(p)+(group.length>1?" · 图 "+(index+1):""));
     link.prepend(icon("photo"));
@@ -99,10 +107,11 @@ function photoLinks(images,gallery){
   }
   return links;
 }
-function turnGallery(gallery,host){
+function turnGallery(gallery,host,visuals=[]){
   const fragment=document.createDocumentFragment();
-  for(const [key,title] of [["viewed","本轮查看的图片"],["projected","仅在组装副本中出现"],["sent","安安发送的图片"]]){
-    const items=gallery?.[key];
+  const notes=new Map(visuals.filter(v=>v.digest&&v.status==="original").map(v=>[v.digest,v]));
+  for(const [key,title] of [["viewed","本轮新图"],["review","主动重看的图片"],["history","历史图片回放"],["context","来源未确认的图片"],["projected","仅在组装副本中出现"],["sent","安安发送的图片"]]){
+    const items=gallery?.[key]?.map(p=>({...p,summary:notes.get(p.id)?.summary}));
     if(!items?.length)continue;
     const previous=host.querySelector('[data-gallery="'+key+'"]');
     const signature=JSON.stringify(items);
@@ -113,15 +122,44 @@ function turnGallery(gallery,host){
     const box=el("details","","turn-gallery");
     box.galleryKey=signature;
     box.dataset.gallery=key;
-    box.open=previous?.open??true;
+    box.open=previous?.open??(key!=="context");
     const summary=el("summary");
     summary.append(icon("photo"),el("span",title),el("small",items.length+" 张"),icon("next"));
     box.append(summary,photoStrip(items,true));
     fragment.append(box);
   }
+  const groups=[
+    ["video","历史视频回放",visuals.filter(r=>r.kind==="video"&&r.age>1&&r.status==="original")],
+    ["images","图片摘要",visuals.filter(r=>r.kind!=="video"&&r.status==="original")],
+    ["expired","仅保留摘要",visuals.filter(r=>["summary","legacy","unavailable"].includes(r.status))],
+  ];
+  for(const [key,title,rows] of groups){
+    if(!rows.length)continue;
+    const box=el("details","","turn-gallery retention-list");
+    box.dataset.gallery=key;
+    box.open=host.querySelector('[data-gallery="'+key+'"]')?.open??(key==="video");
+    const head=el("summary");
+    head.append(icon(key==="video"?"play":"layers"),el("span",title),el("small",rows.length+" 项"),icon("next"));
+    box.append(head);
+    for(const r of rows.slice().reverse()){
+      const card=el("article","","clip-card"),line=el("div","","clip-title");
+      const origin=r.age===1?"本轮":r.age===2?"上一轮":(r.age-1)+" 轮前";
+      const name=r.status==="legacy"?"旧版图片":photoTitle(r);
+      const chip=el("span",retention(r));
+      chip.dataset.status=r.status==="unavailable"?"missing":r.status;
+      line.append(el("b",origin+" · "+name+(r.image?" "+r.image:"")),chip);
+      card.append(line);
+      if(r.kind==="video"&&r.label)card.append(el("small",r.label.replace(r.id,"").trim().replace("已载入","片段").split("。")[0]));
+      card.append(el("p",(r.status==="legacy"&&r.summary?"当轮小结 · ":"")+(r.summary||"暂无画面描述")));
+      if(r.id)card.append(el("code",r.id));
+      box.append(card);
+    }
+    fragment.append(box);
+  }
   return fragment;
 }
-function turnMedia(rows,host){
+function turnMedia(rows,host,visuals=[]){
+  rows=rows?.filter(r=>!r.id?.startsWith("image_"));
   if(!rows?.length)return document.createDocumentFragment();
   const box=el("details","","turn-gallery turn-media");
   box.open=host.querySelector(".turn-media")?.open??true;
@@ -141,7 +179,8 @@ function turnMedia(rows,host){
     badge.dataset.status=r.status;
     title.append(badge);
     const range=r.label.slice(label.length).split("。")[0].trim();
-    card.append(title,el("small","第 "+r.step+" 次请求 · "+range));
+    const clip=visuals.find(v=>v.age===1&&v.media===r.number);
+    card.append(title,el("small","第 "+r.step+" 次请求 · "+range+(clip?" · 原片 "+retention(clip):"")));
     if(r.summary)card.append(el("p",r.summary));
     if(r.status==="missing")card.append(el("p","工具摘要里没有可单独提取的对应描述，原记录未改动。"));
     if(r.status==="kept")card.append(el("small","本次只看了片段，未覆盖已有摘要。"));
@@ -200,6 +239,7 @@ function photoStrip(images,small=false){
     button.loadPicture=()=>loadPhoto(p).then(url=>{if(button.isConnected)img.src=url;}).catch(failed);
     button.append(img);
     if(small||p.kind==="quote")button.append(el("span",photoTitle(p),"photo-caption"));
+    if(p.age)button.append(el("span",p.age+"/3","photo-age"));
     if(p.steps&&images.length>1)button.append(el("span",String(index+1),"photo-num"));
     button.onclick=()=>{slides=images;showPhoto(index);};
     group.append(button);
@@ -385,8 +425,8 @@ async function selectPeek(turn){
 function renderPeek(turn,data){
   const host=$("#peekContent"),steps=data.requests;
   const position=host.scrollTop;
-  const photos=turnGallery(data.gallery,host);
-  const media=turnMedia(data.media,host);
+  const photos=turnGallery(data.gallery,host,data.visuals);
+  const media=turnMedia(data.media,host,data.visuals);
   host.replaceChildren();
   const heading=el("div","","peek-model"),model=el("div");
   model.append(el("b",data.model||"模型未记录"),el("small","第 "+(turn.room_seq||turn.seq)+" 轮  ·  "+clockText(turn.answer_at||turn.at)));

@@ -5,7 +5,7 @@ import json
 import re
 import secrets
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
@@ -13,6 +13,7 @@ from .gallery import request_pictures, turn_gallery
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
+from .visuals import report as visual_report
 
 _CURRENT = ContextVar("tavern_request", default=None)
 HIDDEN = "〔已隐藏〕"
@@ -179,7 +180,8 @@ class Inspector:
             (turn.provider, turn.capture) if turn and turn.capture is not None else None
         )
         try:
-            yield
+            with turn.playback.bind() if turn and turn.playback else nullcontext():
+                yield
         finally:
             _CURRENT.reset(token)
 
@@ -250,6 +252,8 @@ class Inspector:
             extra = list(continuations(request.get("contexts", [])))
             if turn.media_notes and turn.media_notes.rows:
                 data["media"] = clean(turn.media_notes.rows)
+            if visuals := visual_report(turn):
+                data["visuals"] = clean(visuals)
             if len(turn.inputs) > 1:
                 data["inputs"] = clean(live_inputs(turn))
                 step["followup_count"] = len(data["inputs"]) - 1
@@ -309,10 +313,12 @@ class Inspector:
         previous, at, seq, ref = self.store.previous_start(key)
         images = self.store.images(steps[0]["turn_id"])
         media = []
+        visuals = []
         sources = {}
         for step in steps:
             data = self.get(step["detail_id"])
             media = data.get("media", media)
+            visuals = data.get("visuals", visuals)
             sources[step["step"]] = data.get("source")
             if step["step"] == 1:
                 if ref and step.get("scope_ref") and ref != step["scope_ref"]:
@@ -352,8 +358,9 @@ class Inspector:
             **selected,
             "requests": steps,
             "timeline": timeline,
-            "gallery": turn_gallery(images, sources),
+            "gallery": turn_gallery(images, sources, visuals),
             "media": media,
+            "visuals": visuals,
         }
 
     def pause(self):
