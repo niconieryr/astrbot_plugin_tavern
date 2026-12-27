@@ -267,7 +267,7 @@ def separate_speech(rounds, current, replies, notes=()):
             # Older versions also sent unmarked provider text alongside tools.
             # Only replay speeches backed by the original, matching call.
             allowed = [
-                spoken_text(f.get("arguments"))
+                spoken_text(f.get("arguments"), replay=True)
                 for call in msg["tool_calls"]
                 if (f := call.get("function") or {}).get("name")
                 in (SAY, "soliumbra_say")

@@ -159,9 +159,9 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             calls = []
             for i, args in enumerate(
                 [
-                    dict(text="开门啦"),
+                    dict(text="开门啦。"),
                     dict(
-                        text="去北门",
+                        text="去北门。",
                         summary="问了时间",
                         tool_summary="查到开放时间与路线",
                         chapter="",
@@ -212,16 +212,16 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         blocks = (
             [
                 [{"text": "private", "thought": True}, {"text": "hidden"}],
-                [chat("稍等<comment>note</comment>")],
-                [chat("我来看看")],
+                [chat("稍等。<comment>note</comment>")],
+                [chat("我来看看。")],
                 [job("lookup"), job("route")],
             ]
             if len(self.seen) == 1
             else [
-                [chat("开门啦")],
+                [chat("开门啦。")],
                 [
                     chat(
-                        "去北门",
+                        "去北门。",
                         summary="问了时间",
                         tool_summary="查到开放时间与路线",
                         comment="备用",

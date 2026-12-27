@@ -256,7 +256,7 @@ class ToolSummaryTests(unittest.TestCase):
         r = final(tool_summary=brief)
         r.tools_call_args[0]["text"] = "下雨了。" + brief
         self.b.complete(t, r)
-        self.assertEqual(r.completion_text, "下雨了。")
+        self.assertEqual(r.completion_text, "下雨了")
         self.assertEqual(t.pending[1]["tool_summary"], brief)
         self.assertEqual(t.media_summary, brief)
         self.assertNotIn(brief, dumps(t.steps))

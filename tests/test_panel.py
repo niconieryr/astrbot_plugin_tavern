@@ -181,12 +181,13 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             {
                 "messages": ["早上好", "早呀", "吉他在哪"],
                 "values": values,
-                "output": "<game>桌上</game><summary>找到吉他</summary>",
+                "output": "<game>桌上。</game><summary>找到吉他。</summary>",
             }
         )
         self.assertEqual(result["active"], ["排练"])
         self.assertEqual(result["text"], "桌上")
-        self.assertEqual(result["summary"], "找到吉他")
+        self.assertEqual(result["replay"]["text"], "桌上")
+        self.assertEqual(result["summary"], "找到吉他。")
         init = json.loads(result["messages"][3]["content"])
         self.assertEqual(init["context"], "init_world")
         self.assertIn("自定义开场", init["instructions"])

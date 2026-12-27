@@ -18,7 +18,12 @@ def arguments(value):
     return value if isinstance(value, dict) else {}
 
 
-def spoken_text(value):
+def strip_final_period(text):
+    """Trim a chat bubble's ending without eating ASCII ellipses."""
+    return re.sub(r"(?:[。．]+|(?<!\.)\.)\Z", "", text).rstrip()
+
+
+def spoken_text(value, *, replay=False):
     raw = arguments(value).get("text")
     if not isinstance(raw, str):
         return ""
@@ -28,7 +33,9 @@ def spoken_text(value):
         raw,
         flags=re.S,
     )
-    return visible(raw)[0].strip()
+    text = visible(raw)[0].strip()
+    # Historical calls must still match the exact text sent by older versions.
+    return text if replay else strip_final_period(text)
 
 
 SAY = "say"

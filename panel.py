@@ -14,7 +14,7 @@ from .inspection import chat_identity, clean
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
-from .speech import SayTool
+from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
@@ -118,6 +118,8 @@ def preview(body):
     extras = {}
     tools = []
     text, summary = visible(output, extras=extras, tool_notes=tools)
+    if turn.structured:
+        text = strip_final_period(text)
     replay = {"text": text, **history_extras(config, summary, extras)}
     if tools and body.get("demo") is True:
         replay["tool_summary"] = "\n".join(dict.fromkeys(tools))

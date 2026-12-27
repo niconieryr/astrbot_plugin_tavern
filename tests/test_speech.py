@@ -15,7 +15,7 @@ from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 
 from astrbot_plugin_tavern.bridge import Bridge, NAME, dump_message
 from astrbot_plugin_tavern.preset import Turn, dumps
-from astrbot_plugin_tavern.speech import SAY, SayTool
+from astrbot_plugin_tavern.speech import SAY, SayTool, spoken_text
 
 
 def calls(*batch):
@@ -68,6 +68,22 @@ def make(p, tools, **options):
 
 
 class SpeechTests(unittest.IsolatedAsyncioTestCase):
+    def test_bubble_punctuation(self):
+        for raw, expected in [
+            ("等一下。我找找。  \n", "等一下。我找找"),
+            ("第一行。\n第二行。<comment>留言。</comment>", "第一行。\n第二行"),
+            ("看完了。【图像1】小猫。【/图像1】", "看完了"),
+            ("版本 1.2.3.", "版本 1.2.3"),
+            ("好．", "好"),
+            ("真的？！", "真的？！"),
+            ("嗯……", "嗯……"),
+            ("嗯...", "嗯..."),
+            ("。", ""),
+        ]:
+            with self.subTest(raw=raw):
+                self.assertEqual(spoken_text({"text": raw}), expected)
+        self.assertEqual(spoken_text({"text": "旧消息。"}, replay=True), "旧消息。")
+
     async def run_case(self, reverse=False, error=False, stream=False, steer=False):
         events = []
 
@@ -96,14 +112,14 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         ]
         if reverse:
             batch.reverse()
-        end = "没画成。" if error else "画好啦。"
+        end = "没画成" if error else "画好啦"
         p = Provider(
             calls(*batch),
             calls(
                 (
                     NAME,
                     {
-                        "text": end,
+                        "text": end + "。",
                         "summary": "画猫",
                         "tool_summary": "绘图失败" if error else "绘图成功",
                         "comment": "仅后台",
@@ -132,7 +148,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
                 events.extend(
                     part.text for part in payload.content if hasattr(part, "text")
                 )
-        self.assertEqual(events, ["我先找支笔。", "白猫", end])
+        self.assertEqual(events, ["我先找支笔", "白猫", end])
         self.assertEqual(len(p.requests), 2)
         first, second = p.requests
         self.assertEqual(first["func_tool"].names(), second["func_tool"].names())
@@ -145,7 +161,8 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         wire = await p._prepare_conversation(
             {"messages": second["contexts"], "model": p.get_model()}
         )
-        self.assertEqual(dumps(second["contexts"]).count("我先找支笔。"), 1)
+        self.assertEqual(dumps(second["contexts"]).count("我先找支笔"), 1)
+        self.assertNotIn("我先找支笔。", dumps(second["contexts"]))
         self.assertNotIn("仅后台", dumps(second["contexts"]))
         parts = [part for msg in wire for part in msg.parts]
         fc = [part for part in parts if part.function_call][-2:]
@@ -162,7 +179,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         b.finish(t)
         row = b.inspector.store.feed()["turns"][0]
         self.assertEqual((row["steps"], row["tools"], row["answer"]), (2, 1, end))
-        self.assertEqual([x["text"] for x in row["speech"]], ["我先找支笔。"])
+        self.assertEqual([x["text"] for x in row["speech"]], ["我先找支笔"])
         self.assertEqual(row["summary"], "画猫")
         if steer:
             self.assertEqual(row["followups"][0]["step"], 2)
@@ -177,11 +194,11 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         nxt.say = SayTool()
         replay = b.preset.project(nxt, h, True)
         text = dumps(replay)
-        self.assertEqual(text.count("我先找支笔。"), 1)
+        self.assertEqual(text.count("我先找支笔"), 1)
         self.assertEqual(text.count(end), 1)
-        self.assertLess(text.index("我先找支笔。"), text.index(end))
+        self.assertLess(text.index("我先找支笔"), text.index(end))
         if steer:
-            self.assertLess(text.index("我先找支笔。"), text.index("发到这里就好"))
+            self.assertLess(text.index("我先找支笔"), text.index("发到这里就好"))
             self.assertLess(text.index("发到这里就好"), text.index(end))
         self.assertNotIn("picture-ready", text)
         self.assertNotIn("仅后台", text)
@@ -227,7 +244,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         t.structured = True
         t.say = SayTool()
         for text, expected in [
-            ("先等等", "先等等"),
+            ("先等等。", "先等等"),
             ("先等等", ""),
             ("<think>旁白</think>", ""),
         ]:
