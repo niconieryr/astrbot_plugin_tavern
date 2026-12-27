@@ -85,13 +85,19 @@
     <article class="bPage">
       <div class="bar">
         <div class="actions bTabs" aria-label="模块视图">
-          <button id="bEdit">编辑</button><button id="bRead">本段预览</button><button id="bFull">完整预览</button>
+          <button id="bEdit">编辑</button><button id="bRead">本段预览</button><button id="bDemo" hidden>分条示例</button><button id="bFull">完整预览</button>
         </div>
         <button id="bSim" class="link">查看组装 →</button>
       </div>
       <div class="row bTitle">
         <div><h3 id="bName"></h3><p id="bHint"></p></div>
         <button id="bReset" class="link">恢复本段</button>
+      </div>
+      <div class="row habitBar" id="habitBar" hidden>
+        <div class="actions bTabs" aria-label="发消息的习惯场景">
+          <button id="habitChat">日常分条</button><button id="habitTool">工具前接话</button>
+        </div>
+        <button id="habitGap" class="link" title="前往上下文与回复设置"></button>
       </div>
       <textarea id="bText" aria-label="当前模块对白" maxlength="8000" spellcheck="false"></textarea>
       <div id="bChat" tabindex="0" hidden></div>
@@ -187,6 +193,10 @@
       <p>强制模式让 Gemini 每一步都选择工具。允许先搜索、点播，最后通过回复工具提交正文。</p>
       <div class="row divided"><label for="intermediate">允许中途发言</label><input id="intermediate" type="checkbox" role="switch" data-key="intermediate_reply"></div>
       <p>安安可在画图、搜索等操作前先说一句，也可以直接执行。中途发言独立保留，最后统一总结。关闭后等工具调用结束再发送最终回复。</p>
+      <div class="row habitLink">
+        <div><h3>发消息的习惯</h3><p id="habitStatus"></p></div>
+        <button id="openHabit" class="link">编辑 B 引导 →</button>
+      </div>
       <div class="row divided"><label for="sayGap">连续发言最短间隔（毫秒）</label><input id="sayGap" type="number" min="500" max="60000" step="1" data-key="say_interval_ms"></div>
       <p>同一会话按顺序发送，默认 500 毫秒。间隔已满足就立即发送，各群和私聊独立排队。</p>
       <div class="row divided"><label for="summaries">每轮小总结</label><select id="summaries" data-key="summaries"><option>关闭</option><option>可选</option><option>必填</option></select></div>

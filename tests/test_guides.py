@@ -5,6 +5,7 @@ import unittest
 from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
+from astrbot_plugin_tavern.speech import BEFORE_TOOL_RULE, HABIT_RULE, SAY_RULE, SayTool
 
 
 def config(**kw):
@@ -130,6 +131,70 @@ class GuideChecks(unittest.TestCase):
         self.assertNotIn("guide_rules", dumps(r["messages"]))
         self.assertIn("唯一测试输入", dumps(r["messages"]))
 
+    def test_message_habits(self):
+        m = INDEX["message_habits"]
+        result = simulate(config())
+        text = guide_text(result)
+        self.assertLess(text.index(INDEX["length"]["text"]), text.index(m["text"]))
+        self.assertLess(text.index(m["text"]), text.index(INDEX["end"]["text"]))
+        self.assertEqual(result["stats"]["message_habits"], "mixed")
+        self.assertNotIn("也可静默查", text)
+        for part in (m["text"], m["before_tool"], HABIT_RULE, BEFORE_TOOL_RULE):
+            self.assertEqual(text.count(part), 1)
+        # Turning off tool chatter keeps the final QQ bubbles.
+        quiet = simulate(config(intermediate_reply=False))
+        self.assertEqual(quiet["stats"]["message_habits"], "final")
+        self.assertIn(HABIT_RULE, guide_text(quiet))
+        self.assertIn(m["text"], guide_text(quiet))
+        self.assertNotIn(BEFORE_TOOL_RULE, guide_text(quiet))
+        self.assertNotIn(m["before_tool"], guide_text(quiet))
+        self.assertEqual(quiet["schema"], result["schema"])
+
+    def test_habits_scope_and_overrides(self):
+        edits = {"message_habits": {"text": "自订节奏", "before_tool": "自订接话"}}
+        values = config(b_edits=dumps(edits))
+        text = guide_text(simulate(validate(values)))
+        self.assertIn("自订节奏", text)
+        self.assertIn("自订接话", text)
+        self.assertNotIn(INDEX["message_habits"]["before_tool"], text)
+        edits["message_habits"]["enabled"] = False
+        off = simulate(config(b_edits=dumps(edits)))
+        self.assertIn(SAY_RULE, guide_text(off))
+        self.assertIn("也可静默查", guide_text(off))
+        self.assertEqual(simulate(config())["schema"], off["schema"])
+        for r in (
+            off,
+            simulate(values, "A"),
+            simulate({**values, "b_modules": False}),
+            simulate({**values, "structured": False}),
+        ):
+            self.assertNotIn("message_habits", r["stats"])
+            for s in ("自订节奏", "自订接话", HABIT_RULE, BEFORE_TOOL_RULE):
+                self.assertNotIn(s, dumps(r["messages"]))
+
+    def test_habits_follow_request_and_frozen_prefix(self):
+        turn = Turn(config(), "B", "demo", {"chat": "私聊"}, [], "test", None)
+        p = Preset()
+        msg = [dict(role="user", content="好久不见")]
+        # A request without a runnable say acknowledgement can only speak at the end.
+        quiet = p.project(turn, msg, True)
+        old = turn.base_key
+        self.assertIn(HABIT_RULE, dumps(quiet))
+        self.assertNotIn(BEFORE_TOOL_RULE, dumps(quiet))
+        turn.say = SayTool()
+        first = p.project(turn, msg, True)
+        self.assertNotEqual(old, turn.base_key)
+        self.assertIn(BEFORE_TOOL_RULE, dumps(first))
+        self.assertEqual(first, p.project(turn, msg, True))
+        self.assertEqual(turn.stats["baseline"], "reused")
+        fallback = p.project(turn, msg, True, context_tools=False)
+        self.assertIn("发消息的习惯", fallback[0]["content"])
+        turn.config["b_edits"] = dumps({"message_habits": {"enabled": False}})
+        disabled = p.project(turn, msg, True)
+        self.assertEqual(turn.stats["baseline"], "changed")
+        self.assertNotIn(HABIT_RULE, dumps(disabled))
+        self.assertNotIn("发消息的习惯", dumps(disabled))
+
     def test_bad_drafts(self):
         for v in [
             "[",
@@ -137,6 +202,10 @@ class GuideChecks(unittest.TestCase):
             "[]",
             '{"unknown":{}}',
             '{"gift":false}',
+            '{"gift":{"before_tool":"越界"}}',
+            '{"message_habits":{"before_tool":" "}}',
+            '{"message_habits":{"before_tool":"{{history}}"}}',
+            '{"message_habits":{"before_tool":true}}',
             '{"gift":{"enabled":0}}',
             '{"gift":{"text":" "}}',
             '{"gift":{"text":"{{history}}"}}',

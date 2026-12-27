@@ -194,7 +194,13 @@ function chat(){
   panel.scrollTop=position;
 }
 let bId="summon", bView="edit", bChanges={}, bBroken=false;
-const bSource=m=>bChanges[m.id]?.text??m.text;
+let habitField="text";
+const habitId="message_habits";
+const bField=m=>m.before_tool?habitField:"text";
+const bSource=(m,field="text")=>bChanges[m.id]?.[field]??m[field];
+function bDialogue(m,includeTool=draft.intermediate_reply){
+  return bSource(m)+(m.before_tool&&includeTool?"\n\n"+bSource(m,"before_tool"):"");
+}
 const bOn=m=>bChanges[m.id]?.enabled!==false;
 function bConditions(){
   const reasons=new Map();
@@ -209,11 +215,12 @@ function bConditions(){
 }
 function writeB(m,data){
   const patch={...bChanges[m.id],...data};
-  if(patch.text===m.text)delete patch.text;
+  for(const field of ["text","before_tool"])if(patch[field]===m[field])delete patch[field];
   if(patch.enabled)delete patch.enabled;
   if(Object.keys(patch).length)bChanges[m.id]=patch;
   else delete bChanges[m.id];
   draft.b_edits=JSON.stringify(bChanges);
+  habitStatus();
   changed();
 }
 function bBubbles(target,text){
@@ -230,13 +237,54 @@ function bBubbles(target,text){
     block.append(avatar,speech);target.append(block);
   }
 }
+function habitGapText(){
+  const n=draft.say_interval_ms;
+  return Number.isInteger(n)&&n>=500&&n<=60000?"最短间隔 "+n+" ms":"检查发送间隔";
+}
+function habitStatus(){
+  const m=server.modules.find(x=>x.id===habitId);
+  $("#openHabit").disabled=bBroken||!m;
+  $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":!draft.b_modules?"B 正使用整段引导":
+    !bOn(m)?"B 模块已关闭，仍可连续发送":"B 分模块 · "+(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
+}
+$("#openHabit").onclick=()=>{
+  bId=habitId;bView="edit";habitField="text";$("#bSearch").value="";
+  editGuide("B");tab("guides");
+  const target=draft.b_modules?$("#bList [data-id='"+habitId+"'] button"):$("#byModule");
+  target.scrollIntoView({block:"nearest"});target.focus({preventScroll:true});
+  if(!draft.b_modules)toast("选择「分模块」即可编辑。整段引导会保留。");
+};
+$("#habitGap").onclick=()=>{
+  tab("engine");
+  const target=draft.structured?$("#sayGap"):$("#structured");
+  target.scrollIntoView({block:"center"});target.focus({preventScroll:true});
+};
+function habitExample(chat,reason){
+  const tool=habitField==="before_tool";
+  const bubble=(text,mine=false)=>bBubbles(chat,(mine?"|夏目安安|":"|群友|")+text);
+  const tag=(name,text)=>{
+    const mark=el("div",text,"habitTag");
+    mark.prepend(icon(name));chat.append(mark);
+  };
+  if(reason)tag("note",reason+" · 仅展示开启后的示例");
+  bubble(tool?"安安，今晚维护到几点啊？":"我刚刚十连出了三个金");
+  if(tool){
+    if(draft.intermediate_reply)bubble("等下，吾辈翻下公告",true);
+    tag("search",draft.intermediate_reply?"同时查询公告 · 等待结果":"静默查询公告 · 等待结果");
+  }
+  const lines=tool?["九点","补偿倒是比上回多了点"]:["？","你再说一遍？","滚出去"];
+  lines.forEach((text,i)=>{
+    if(i)tag("timer",habitGapText());
+    bubble(text,true);
+  });
+}
 function bCatalogue(){
   const list=$("#bList"),pos=list.scrollTop, q=$("#bSearch").value.trim().toLowerCase();
   const reasons=bConditions();
   let group;
   list.replaceChildren();
   for(const [i,m] of server.modules.entries()){
-    if(q&&!(m.group+m.title+bSource(m)).toLowerCase().includes(q))continue;
+    if(q&&!(m.group+m.title+bDialogue(m,true)+(m.before_tool?"分条 工具前接话 流式 气泡":"")).toLowerCase().includes(q))continue;
     if(group!==m.group){
       group=m.group;
       list.append(el("h4",group));
@@ -245,7 +293,10 @@ function bCatalogue(){
     row.dataset.id=m.id;
     select.append(el("span",String(i+1).padStart(2,"0")),el("span",m.title));
     select.setAttribute("aria-pressed",String(m.id===bId&&bView!=="full"));
-    select.onclick=()=>{bId=m.id;if(bView==="full")bView="edit";drawB();};
+    select.onclick=()=>{
+      if(m.id!==bId){habitField="text";if(bView==="demo")bView="edit";}
+      bId=m.id;if(bView==="full")bView="edit";drawB();
+    };
     toggle.type="checkbox";toggle.checked=bOn(m);toggle.setAttribute("role","switch");
     toggle.setAttribute("aria-label","启用"+m.title);
     toggle.onchange=()=>{
@@ -263,30 +314,43 @@ function bCatalogue(){
 function bSummary(){
   const active=server.modules.filter(m=>bOn(m));
   $("#bTotal").textContent=draft.b_modules?
-    "启用 "+active.length+" / "+server.modules.length+" · "+active.reduce((n,m)=>n+bSource(m).length,0).toLocaleString()+" 字":
+    "启用 "+active.length+" / "+server.modules.length+" · "+active.reduce((n,m)=>n+bDialogue(m).length,0).toLocaleString()+" 字":
     "使用原有整段引导，分模块草稿保留";
   for(const row of all("#bList .bItem")){
-    row.classList.toggle("bCustom",bChanges[row.dataset.id]?.text!==undefined);
+    const patch=bChanges[row.dataset.id];
+    row.classList.toggle("bCustom",patch?.text!==undefined||patch?.before_tool!==undefined);
   }
   const m=server.modules.find(x=>x.id===bId);
-  $("#bReset").disabled=bChanges[m.id]?.text===undefined;
-  $("#bCount").textContent=bView==="full"?"模拟群聊":bSource(m).length+" / 8000";
+  $("#bReset").disabled=bChanges[m.id]?.[bField(m)]===undefined;
+  $("#bCount").textContent=bView==="full"?"模拟群聊":bView==="demo"?"仅示例":bSource(m,bField(m)).length+" / 8000";
 }
 function drawB(reset=true){
   const m=server.modules.find(x=>x.id===bId),full=bView==="full",editing=bView==="edit";
   bCatalogue();bSummary();
-  for(const [id,mode] of [["bEdit","edit"],["bRead","read"],["bFull","full"]]){
+  const demo=bView==="demo",hasScenes=!!m.before_tool&&!full;
+  $("#bDemo").hidden=!hasScenes;
+  $("#habitBar").hidden=!hasScenes;
+  $("#habitChat").setAttribute("aria-pressed",String(habitField==="text"));
+  $("#habitTool").setAttribute("aria-pressed",String(habitField==="before_tool"));
+  $("#habitGap").replaceChildren(icon("timer"),habitGapText());
+  for(const [id,mode] of [["bEdit","edit"],["bRead","read"],["bDemo","demo"],["bFull","full"]]){
     $("#"+id).setAttribute("aria-pressed",String(bView===mode));
   }
   const reasons=bConditions(),chat=$("#bChat"),input=$("#bText");
   $("#bName").textContent=full?"完整引导":m.title;
   const condition=({group:"仅群聊",examples:"有人设示例时",structured:"结构化回复",summary:"启用小总结时",chapter:"启用阶段总结时"})[m.need];
   $("#bHint").textContent=full?"含人设示例的群聊，实际内容以组装预览为准":[server.slots[m.slot],condition,reasons.get(m.id)].filter(Boolean).join(" · ");
-  $("#bReset").hidden=full;
+  const quiet=hasScenes&&habitField==="before_tool"&&!draft.intermediate_reply;
+  if(quiet)$("#bHint").textContent+=" · 中途发言已关闭";
+  $("#bReset").hidden=full||demo;
   $("#bNote").textContent=full?"只显示生效的对白，资料用位置标记代替":editing?"用 |角色名| 开始一段对白。关闭后保留文字。":reasons.get(m.id)?"此段不会注入，仍可预览":"此段将按条件注入";
+  if(quiet)$("#bNote").textContent="工具前对白保留，等待结果时不发言。";
+  if(demo)$("#bNote").textContent="固定示例，不调用模型或发送 QQ 消息。";
   input.hidden=!editing;chat.hidden=editing;
   if(editing){
-    if(input.value!==bSource(m))input.value=bSource(m);
+    const text=bSource(m,bField(m));
+    input.setAttribute("aria-label",hasScenes?(habitField==="text"?"日常分条对白":"工具前接话对白"):"当前模块对白");
+    if(input.value!==text)input.value=text;
     if(reset)input.scrollTop=0;
     return;
   }
@@ -298,14 +362,16 @@ function drawB(reset=true){
       for(const part of server.modules.filter(v=>v.slot===slot&&!reasons.has(v.id))){
         const label=el("button",part.title+"  ↗","link bJump");
         label.onclick=()=>{bId=part.id;bView="edit";$("#bSearch").value="";drawB();$("#bList [data-id='"+bId+"']")?.scrollIntoView({block:"nearest"});};
-        chat.append(label);bBubbles(chat,bSource(part));
+        chat.append(label);bBubbles(chat,bDialogue(part));
       }
       chat.append(el("div",markers[slot],"split"));
     }
-  }else bBubbles(chat,bSource(m));
+  }else if(demo)habitExample(chat,reasons.get(m.id));
+  else bBubbles(chat,bSource(m,bField(m)));
   chat.scrollTop=reset?0:pos;
 }
 function showB(){
+  habitStatus();
   const isB=guide==="B", modular=isB&&draft.b_modules&&!bBroken;
   $("#bMode").hidden=!isB;$("#bPanel").hidden=!modular;
   $(".editors").hidden=modular;
@@ -322,15 +388,21 @@ function showB(){
 $("#byModule").onclick=()=>{draft.b_modules=true;changed();showB();};
 $("#byText").onclick=()=>{draft.b_modules=false;changed();showB();};
 $("#bText").oninput=e=>{
-  writeB(server.modules.find(m=>m.id===bId),{text:e.target.value});bSummary();
+  const m=server.modules.find(m=>m.id===bId);
+  writeB(m,{[bField(m)]:e.target.value});bSummary();
 };
 $("#bSearch").oninput=bCatalogue;
 $("#bReset").onclick=async()=>{
   const m=server.modules.find(v=>v.id===bId);
-  if(await confirmAction("恢复「"+m.title+"」的默认对白？","保留本段开关和其他草稿。保存后生效。")){
-    writeB(m,{text:m.text});drawB();
+  const field=bField(m);
+  const title=m.before_tool?(field==="text"?"日常分条":"工具前接话"):m.title;
+  if(await confirmAction("恢复「"+title+"」的默认对白？","保留本段开关和其他草稿。保存后生效。")){
+    writeB(m,{[field]:m[field]});drawB();
   }
 };
+$("#bDemo").onclick=()=>{bView="demo";drawB();};
+$("#habitChat").onclick=()=>{habitField="text";drawB();};
+$("#habitTool").onclick=()=>{habitField="before_tool";drawB();};
 $("#bEdit").onclick=()=>{bView="edit";drawB();};
 $("#bRead").onclick=()=>{bView="read";drawB();};
 $("#bFull").onclick=()=>{bView="full";drawB();};
@@ -618,7 +690,7 @@ all("[data-key]").forEach(node=>{
     draft[k]=k==="force_reply"?node.value==="true":node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
     if(k==="structured")$("#toolOptions").hidden=!draft.structured;
     if(k==="mode")updateMode();
-    if(["structured","summaries","archive","chapters"].includes(k))showB();
+    if(["structured","summaries","archive","chapters","intermediate_reply","say_interval_ms"].includes(k))showB();
     if(k==="archive")archiveHelp();
     if(["entries","routes"].includes(k)||groupFields[k])rows(k);
     changed();
@@ -674,6 +746,7 @@ async function simulate(){
     if($("#testGroup").value)out.append(el("p","群背景 "+(r.stats.group_background?"已注入":"未填写")+" · 群友 "+r.stats.member_profiles+" 人 · 生效状态 "+r.stats.group_states+" 条"));
     detail("QQ 显示",r.text||"（空）",true);
     detail("模型历史回放 · "+r.stats.history_clean,JSON.stringify(r.replay,null,2),true);
+    if(r.stats.message_habits)chips.append(el("span",r.stats.message_habits==="mixed"?"分条发言 · 可在工具前接话":"分条发言 · 仅最终回复"));
     if(r.stats.b_skipped){
       const omitted=server.modules.filter(m=>r.stats.b_skipped[m.id]);
       out.append(el("p","猫神引导 · 实际组装 "+(server.modules.length-omitted.length)+" / "+server.modules.length+" 段"));
@@ -1465,7 +1538,7 @@ function render(snapshot,initial){
   try{
     bChanges=JSON.parse(draft.b_edits);
     bBroken=!bChanges||Array.isArray(bChanges)||typeof bChanges!=="object"||
-      Object.entries(bChanges).some(([id,v])=>!server.modules.some(m=>m.id===id)||!v||typeof v!=="object"||typeof (v.text??"")!=="string");
+      Object.entries(bChanges).some(([id,v])=>!server.modules.some(m=>m.id===id)||!v||typeof v!=="object"||typeof (v.text??"")!=="string"||typeof (v.before_tool??"")!=="string");
   }catch{bChanges={};bBroken=true;}
   $("#liveMode").textContent="全局 · "+draft.mode;
   $("#liveTool").textContent=draft.structured?(draft.force_reply?"强制调用":"自动选择"):"纯文本";

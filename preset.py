@@ -29,7 +29,15 @@ from .metrics import size
 from .pictures import GUIDE, PictureIndex, record_images
 from . import visuals
 from .guides import assemble
-from .speech import SAY, SAY_RULE, MIX_RULE, drop_echo
+from .speech import (
+    BEFORE_TOOL_RULE,
+    HABIT_RULE,
+    MIX_RULE,
+    OPTIONAL_SPEECH,
+    SAY,
+    SAY_RULE,
+    drop_echo,
+)
 from .followups import mark_batches, bind_batches, entries_for
 
 SCHEMA = json.loads(
@@ -586,11 +594,16 @@ class Preset:
                     drop_echo(msg)
         cutoff = plan(rounds, archive_end, fields, stats, active_start, replies)
         group_base, states = group_context(config, turn.group_id)
+        modules = assemble(turn, examples)
+        habits = modules is not None and "message_habits" not in modules[1]
         fmt = PLAIN
         if turn.structured:
             fmt = SAY_RULE
+            if habits:
+                fmt += HABIT_RULE
+                stats["message_habits"] = "mixed" if turn.say else "final"
             if turn.say:
-                fmt += MIX_RULE
+                fmt += (BEFORE_TOOL_RULE if habits else OPTIONAL_SPEECH) + MIX_RULE
             else:
                 fmt += "本次若还要执行实际工具，就不发言，等执行结束再调用 say。"
             if config.get("summaries") == "必填":
@@ -608,7 +621,6 @@ class Preset:
             else ""
         )
         base = next((m for m in head if m["role"] == "system"), None)
-        modules = assemble(turn, examples)
         if modules:
             slots, skipped = modules
             # Keep the rule dialogue in the existing baseline fingerprint. It

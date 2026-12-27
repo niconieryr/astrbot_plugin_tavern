@@ -23,22 +23,23 @@ def overrides(raw):
     if not isinstance(edits, dict) or set(edits) - INDEX.keys():
         raise ValueError("B 模块列表已变化，请检查插件版本和配置。")
     for key, patch in edits.items():
-        title = INDEX[key]["title"]
+        module = INDEX[key]
+        title = module["title"]
+        fields = {"text", "before_tool"} & module.keys()
         if (
             not isinstance(patch, dict)
-            or set(patch) - {"enabled", "text"}
+            or set(patch) - fields - {"enabled"}
             or type(patch.get("enabled", True)) is not bool
         ):
             raise ValueError(f"请检查「{title}」的模块开关与字段。")
-        text = patch.get("text", "")
-        if (
-            not isinstance(text, str)
-            or len(text) > 8000
-            or ("text" in patch and not text.strip())
-        ):
-            raise ValueError(f"「{title}」需要 1 至 8000 字，停用请关闭开关。")
-        if "{{" in text or "}}" in text:
-            raise ValueError(f"「{title}」不接受模板变量，资料和历史由插件自动插入。")
+        for field in fields & patch.keys():
+            text = patch[field]
+            if not isinstance(text, str) or len(text) > 8000 or not text.strip():
+                raise ValueError(f"「{title}」每段需要 1 至 8000 字，停用请关闭开关。")
+            if "{{" in text or "}}" in text:
+                raise ValueError(
+                    f"「{title}」不接受模板变量，资料和历史由插件自动插入。"
+                )
     return edits
 
 
@@ -72,7 +73,10 @@ def assemble(turn, examples):
         key = m["id"]
         if key in skipped:
             continue
-        text = edits.get(key, {}).get("text", m["text"]).strip()
+        patch = edits.get(key, {})
+        text = patch.get("text", m["text"]).strip()
+        if "before_tool" in m and turn.say:
+            text += "\n\n" + patch.get("before_tool", m["before_tool"]).strip()
         if m.get("need") == "structured":
             text = (
                 text.replace("soliumbra_reply", "say")

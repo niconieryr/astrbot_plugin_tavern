@@ -236,7 +236,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         req = ProviderRequest(prompt="问一下", func_tool=tools)
         req.conversation = SimpleNamespace(cid="demo", token_usage=0)
         turn = Turn(
-            dict(force_reply=True, inspect_body=True, summaries="必填"),
+            dict(force_reply=True, inspect_body=True, summaries="必填", b_modules=True),
             "B",
             "demo",
             {"name": "小雨"},
@@ -275,6 +275,10 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                 self.event.clear_result.assert_called_once()
         self.assertFalse(turn.echoes)
         self.assertEqual(len(self.seen), 2)
+        for wire in self.seen:
+            self.assertEqual(str(wire["contents"]).count("【B · 发消息的习惯】"), 1)
+            self.assertIn("同一次响应先调 say", str(wire["contents"]))
+        self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
         self.assertCountEqual(self.executed, ["lookup", "route"])
         self.assertEqual(
             [x[0] for x in self.sent], ["稍等", "我来看看", "开门啦", "去北门"]
