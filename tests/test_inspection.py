@@ -13,7 +13,7 @@ from astrbot_plugin_tavern.inspection import clean, attach_returns
 
 
 def turn(p, scope="demo", active=True):
-    return Turn(dict(inspect_body=active), "A", scope, {}, [], "cid", p)
+    return Turn(dict(inspect_body=active), scope, {}, [], "cid", p)
 
 
 class Provider:

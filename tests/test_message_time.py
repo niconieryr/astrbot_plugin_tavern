@@ -66,7 +66,7 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
             "provider_settings": {"datetime_system_prompt": enabled},
         }
         plugin = SimpleNamespace(
-            current=AsyncMock(return_value=("B", "")),
+            current=AsyncMock(return_value=("开启", "")),
             bridge=bridge,
             context=context,
             config={"ledger": False, "inspect_body": True},
@@ -106,7 +106,7 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = Ledger(Path(tmp) / "test.db")
             ledger.save(t.scope, *t.pending)
-            later = Turn({}, "B", t.scope, t.sender, [], t.cid, None)
+            later = Turn({}, t.scope, t.sender, [], t.cid, None)
             later.records = ledger.read(t.scope)
             history = [
                 user(),

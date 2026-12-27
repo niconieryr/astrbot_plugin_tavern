@@ -16,7 +16,6 @@ from astrbot_plugin_tavern.preset import Preset, Turn, dumps, digest
 def turn(**config):
     return Turn(
         {"history_budget": 0, "tool_budget": 0, **config},
-        "B",
         "sample",
         {"id": "42", "name": "雨"},
         [],

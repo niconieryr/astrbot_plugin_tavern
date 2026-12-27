@@ -21,7 +21,7 @@ from astrbot_plugin_tavern.preset import HISTORY_MARKER, Preset, Turn, dumps, en
 
 
 def turn(**config):
-    return Turn(config, "A", "demo", {"name": "小雨"}, [], "abc", None)
+    return Turn(config, "demo", {"name": "小雨"}, [], "abc", None)
 
 
 def user(s):
@@ -47,7 +47,7 @@ def output(*args):
 class ProtocolTests(unittest.TestCase):
     def test_adjacent_inputs_keep_original_lookup_and_trigger(self):
         p = Preset()
-        t = turn(guide_a="开场白{{history}}结束语")
+        t = turn(guide_b="开场白{{history}}结束语")
         prior = user(
             [
                 dict(type="text", text="甲\n\n🐾"),

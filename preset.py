@@ -44,7 +44,6 @@ SCHEMA = json.loads(
     Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
 )
 DEFAULTS = {k: v["default"] for k, v in SCHEMA.items()}
-MODES = {"A": "A 友人引导", "B": "B 猫神引导", "关闭": "关闭"}
 LEVELS = {"短": (2, 4), "标准": (4, 8), "高": (8, 12), "超高": (12, 16)}
 MEDIA = re.compile(r"\[nm:[0-9a-f]{32}\]")
 KINDS = {"背景": "info", "规则": "rules", "提醒": "d0"}
@@ -111,12 +110,32 @@ def digest(*parts):
 
 
 def mode_name(value):
-    for k, v in MODES.items():
-        if str(value).strip().upper() in (k, v) or (
-            k != "关闭" and str(value).strip() == v[2:]
-        ):
-            return k
+    # Old global settings, route text and per-session KV overrides used the
+    # selected guide as an implicit on switch. No transcript rewrite is needed.
+    value = str(value).strip().upper()
+    if value in ("开启", "A", "B", "A 友人引导", "B 猫神引导", "友人引导", "猫神引导"):
+        return "开启"
+    if value == "关闭":
+        return "关闭"
     return None
+
+
+def normalize_switches(config):
+    """Return only changed settings. Preserve unrelated lines in raw routes."""
+    changes = {}
+    mode = mode_name(config.get("mode"))
+    if mode and mode != config.get("mode"):
+        changes["mode"] = mode
+    routes = config.get("routes", "")
+    normalized = re.sub(
+        r"^([ \t]*(?:群|私)[:：][0-9]{1,20}[ \t]*=[ \t]*)([^\r\n]+)",
+        lambda m: m[1] + (mode_name(m[2]) or m[2]),
+        routes,
+        flags=re.M,
+    )
+    if routes != normalized:
+        changes["routes"] = normalized
+    return changes
 
 
 def route(config, group, sender):
@@ -336,7 +355,6 @@ def archive_count(completed, level):
 @dataclass
 class Turn:
     config: dict
-    mode: str
     scope: str
     sender: dict
     parts: list
@@ -419,7 +437,7 @@ class Preset:
         # current configuration against the durable fingerprint, never store
         # the persona, signatures or live plugin material in the notes DB.
         value = (instructions, intro, tail)
-        turn.base_key = digest("base2", turn.mode, *value)
+        turn.base_key = digest("base2", *value)
         if group_base:
             turn.base_key = digest(turn.base_key, group_base)
         cached = self.bases.get(turn.scope)
@@ -546,10 +564,7 @@ class Preset:
 
     def project(self, turn, messages, allow_tool, *, context_tools=True):
         config = turn.config
-        script = (
-            config.get("guide_" + turn.mode.lower(), "").strip()
-            or DEFAULTS["guide_" + turn.mode.lower()]
-        )
+        script = config.get("guide_b", "").strip() or DEFAULTS["guide_b"]
         intro, _, tail = script.partition("{{history}}")
         rules = entries(config.get("entries", ""))
         scan = max(1, min(12, int(config.get("scan", 2))))

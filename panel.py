@@ -17,7 +17,7 @@ from .bridge import CONTEXT, reply_tool
 from .speech import SayTool
 from .metrics import metrics
 from .message_time import user_time
-from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, mode_name
+from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
 
 
 def validate(values):
@@ -41,20 +41,23 @@ def validate(values):
             raise ValueError(
                 f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
             )
-    for key in ("guide_a", "guide_b"):
-        if values[key].count("{{history}}") > 1:
-            raise ValueError(f"方案 {key[-1].upper()} 只能放置一个历史分界。")
+    if values["guide_b"].count("{{history}}") > 1:
+        raise ValueError("猫神引导只能放置一个历史分界。")
     overrides(values["b_edits"])
     for key in GROUP_FIELDS:
         list(group_rows(key, values[key]))
+    values = {**values, **normalize_switches(values)}
     seen = set()
     for i, line in enumerate(values["routes"].splitlines(), 1):
         if not line.strip():
             continue
         target, _, mode = line.replace("：", ":").partition("=")
         target = target.strip()
-        if not re.fullmatch(r"(群|私):[0-9]{1,20}", target) or not mode_name(mode):
-            raise ValueError(f"会话规则第 {i} 行无效，请检查对象、号码及方案。")
+        if not re.fullmatch(r"(群|私):[0-9]{1,20}", target) or mode.strip() not in (
+            "开启",
+            "关闭",
+        ):
+            raise ValueError(f"会话规则第 {i} 行无效，请检查对象、号码和开关。")
         if target in seen:
             raise ValueError(f"会话规则第 {i} 行重复指定同一个聊天。")
         seen.add(target)
@@ -67,16 +70,10 @@ def validate(values):
 
 def preview(body):
     config = validate(body.get("values"))
-    mode = body.get("mode")
     lines = body.get("messages")
     output = body.get("output", "")
-    if (
-        mode not in ("A", "B")
-        or not isinstance(lines, list)
-        or not 1 <= len(lines) <= 65
-        or len(lines) % 2 == 0
-    ):
-        raise ValueError("请选择引导方案，最多填写 32 轮历史对话。")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 65 or len(lines) % 2 == 0:
+        raise ValueError("请填写当前消息，最多附带 32 轮历史对话。")
     if not all(
         isinstance(line, str) and line.strip() and len(line) <= 2000 for line in lines
     ):
@@ -93,7 +90,6 @@ def preview(body):
         raise ValueError("模拟群号和 QQ 号需为 1 到 20 位正整数。")
     turn = Turn(
         config,
-        mode,
         "preview",
         {"name": "小雨", "id": sender_id, "chat": "模拟群聊"},
         [],
@@ -218,6 +214,7 @@ class Panel:
 
     def snapshot(self):
         values = {k: self.plugin.config.get(k, v) for k, v in DEFAULTS.items()}
+        values.update(normalize_switches(values))
         return {
             "values": values,
             "defaults": DEFAULTS,

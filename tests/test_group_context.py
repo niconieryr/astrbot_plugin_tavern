@@ -18,7 +18,6 @@ from astrbot_plugin_tavern.qq_context import provenance
 def turn(group="100", **config):
     return Turn(
         {**DEFAULTS, "scan": 1, "history_budget": 0, **config},
-        "B",
         "test",
         {"id": "12", "name": "小雨", "chat": "群聊"},
         [],
@@ -121,7 +120,6 @@ class GroupTests(unittest.TestCase):
     def test_preview(self):
         result = preview(
             dict(
-                mode="B",
                 values=turn(group_states="100|琴房|练习|东楼").config,
                 group_id="100",
                 sender_id="12",

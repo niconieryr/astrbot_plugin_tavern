@@ -1,4 +1,4 @@
-"""A pair of independently editable conversational guides for AstrBot."""
+"""Cat-guided conversation for AstrBot."""
 
 import asyncio
 import json
@@ -21,7 +21,7 @@ from .message_time import event_timing, message_clock
 from .guides import overrides
 from .followups import observe
 from .qq_context import GROUP_FIELDS, group_rows, provenance
-from .preset import MODES, Turn, digest, entries, mode_name, route
+from .preset import Turn, digest, entries, mode_name, normalize_switches, route
 
 TURN = "astrbot_plugin_tavern:turn"
 ECHOES = "astrbot_plugin_tavern:delivered"
@@ -76,16 +76,26 @@ class Tavern(Star):
         self.lock = asyncio.Lock()
 
     async def initialize(self):
+        changes = normalize_switches(self.config)
+        if changes:
+            self.config.update(changes)
+            if hasattr(self.config, "save_config"):
+                try:
+                    self.config.save_config()
+                except OSError as exc:
+                    logger.warning(
+                        "猫神引导开关迁移仅在本次加载生效 (%s)", type(exc).__name__
+                    )
         self.panel.register()
         try:
             entries(self.config.get("entries", ""))
         except ValueError as exc:
             logger.warning("安安酒馆已暂停话题注入，%s", exc)
-        logger.info("安安酒馆就绪，全局方案 %s", self.config.get("mode", "关闭"))
+        logger.info("安安酒馆就绪，猫神引导全局%s", self.config.get("mode", "关闭"))
 
     async def current(self, event):
-        override = await self.get_kv_data(session(event), None)
-        if override in MODES:
+        override = mode_name(await self.get_kv_data(session(event), None))
+        if override:
             return override, "会话指定"
         return route(
             self.config, event.get_group_id(), event.get_sender_id()
@@ -94,7 +104,7 @@ class Tavern(Star):
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("酒馆")
     async def choose(self, event: AstrMessageEvent, option: str = "状态"):
-        """切换当前聊天的引导方案，可填 A、B、关闭、跟随、状态、重建账本、清除归档。"""
+        """管理当前聊天的猫神引导，可填 开启、关闭、跟随、状态、重建账本、清除归档。"""
         key = session(event)
         option = option.strip()
         if option in ("清除归档", "重建账本"):
@@ -133,18 +143,18 @@ class Tavern(Star):
             return
         if option == "跟随":
             await self.delete_kv_data(key)
-        elif name := mode_name(option):
-            await self.put_kv_data(key, name)
+        elif option in ("开启", "关闭"):
+            await self.put_kv_data(key, option)
         elif option not in ("", "状态"):
             yield event.plain_result(
-                "用法 /酒馆 A、B、关闭、跟随、状态、重建账本、清除归档"
+                "用法 /酒馆 开启、关闭、跟随、状态、重建账本、清除归档"
             )
             return
         mode, source = await self.current(event)
-        status = f"安安酒馆 · {MODES[mode]}（{source}）"
+        status = f"猫神引导 · 已{mode}（{source}）"
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
-            status += "\n/酒馆 A 或 B 切换，关闭停用，跟随恢复后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
+            status += "\n/酒馆 开启、关闭或跟随后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
         else:
             self.stats.pop(key, None)
             status += "\n从下一条消息生效，原聊天记录保留。"
@@ -213,11 +223,11 @@ class Tavern(Star):
             entries(config.get("entries", ""))
         except ValueError:
             config["entries"] = ""
-        if mode == "B" and config.get("b_modules"):
+        if config.get("b_modules"):
             try:
                 overrides(config.get("b_edits", "{}"))
             except ValueError as exc:
-                logger.warning("B 模块配置无效，本轮使用整段引导。%s", exc)
+                logger.warning("猫神引导模块配置无效，本轮使用整段引导。%s", exc)
                 config["b_modules"] = False
         sender = {
             "name": event.get_sender_name(),
@@ -232,7 +242,6 @@ class Tavern(Star):
                 qq["time"] = clock
         turn = Turn(
             config,
-            mode,
             digest(key, cid),
             sender,
             req.extra_user_content_parts,
@@ -423,7 +432,7 @@ class Tavern(Star):
             self.bridge.finish(turn)
             s = turn.stats
             if s:
-                info = f"最近请求 {turn.mode} · 原文 {s['recent']} 轮 · 归档 {s['archived']} 轮 · 注入 {s['active']} 条"
+                info = f"最近请求 · 原文 {s['recent']} 轮 · 归档 {s['archived']} 轮 · 注入 {s['active']} 条"
                 if s["media"]:
                     info += " · 原生媒体"
                 if "summary_chars" in last:

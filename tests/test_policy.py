@@ -9,7 +9,7 @@ from astrbot_plugin_tavern.preset import DEFAULTS
 
 
 def turn(**cfg):
-    return Turn(cfg, "A", "scope", {"name": "小雨", "id": "321"}, [], "cid", None)
+    return Turn(cfg, "scope", {"name": "小雨", "id": "321"}, [], "cid", None)
 
 
 def text(s, **flags):
@@ -199,7 +199,7 @@ class PolicyTests(unittest.TestCase):
             for value in (-1, True, 1.25, 131073):
                 with self.assertRaises(ValueError):
                     validate({**DEFAULTS, key: value})
-        data = preview(dict(mode="A", values=DEFAULTS, demo=True, messages=["谁来？"]))
+        data = preview(dict(values=DEFAULTS, demo=True, messages=["谁来？"]))
         stats = data["stats"]
         self.assertEqual(stats["quotes"], 1)
         self.assertEqual(stats["examples"], 1)

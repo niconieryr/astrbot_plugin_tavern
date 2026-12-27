@@ -58,7 +58,6 @@ def make(p, tools, **options):
     config = dict(force_reply=True, inspect_body=True, b_modules=True, **options)
     return Turn(
         config,
-        "B",
         "demo",
         {"name": "测试"},
         req.extra_user_content_parts,

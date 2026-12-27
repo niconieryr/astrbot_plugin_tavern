@@ -18,10 +18,8 @@ from astrbot_plugin_tavern.preset import (
 )
 
 
-def turn(mode="A", provider=None, **config):
-    return Turn(
-        config, mode, "session", {"name": "小雨", "id": "123"}, [], "cid", provider
-    )
+def turn(provider=None, **config):
+    return Turn(config, "session", {"name": "小雨", "id": "123"}, [], "cid", provider)
 
 
 def user(text):
@@ -45,13 +43,12 @@ class PresetTests(unittest.TestCase):
             user("独一份的新问题"),
         ]
         original = deepcopy(history)
-        a, b = [Preset().project(turn(k), history, True) for k in "AB"]
+        a = Preset().project(turn(), history, True)
         self.assertIn("当前人设", a[4]["content"])
-        self.assertIn("|友人|", a[2]["content"])
-        self.assertIn("|小猫之神|", b[2]["content"])
-        self.assertEqual(a[3:-3], b[3:-3])
-        self.assertIn("小鱼干", b[-3]["content"])
-        self.assertIn("你就是夏目安安", b[4]["content"])
+        self.assertNotIn("|友人|", a[2]["content"])
+        self.assertIn("|小猫之神|", a[2]["content"])
+        self.assertIn("小鱼干", a[-3]["content"])
+        self.assertIn("你就是夏目安安", a[4]["content"])
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
             json.loads(a[5]["tool_calls"][0]["function"]["arguments"])["text"],
@@ -61,7 +58,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(original, history)
 
     def test_custom_and_reset(self):
-        x = turn("B", guide_b="头部{{history}}尾部")
+        x = turn(guide_b="头部{{history}}尾部")
         r = Preset().project(x, [user("消息")], False)
         self.assertIn("头部", r[0]["content"])
         self.assertEqual(read(r[1], -1)["guide_end"], "尾部")
@@ -72,10 +69,10 @@ class PresetTests(unittest.TestCase):
 
     def test_modes(self):
         cfg = {"routes": "群:111=A\n私:111=B\n群:222=关闭", "mode": "B 猫神引导"}
-        self.assertEqual(route(cfg, "111", "888"), "A")
-        self.assertEqual(route(cfg, "", "111"), "B")
+        self.assertEqual(route(cfg, "111", "888"), "开启")
+        self.assertEqual(route(cfg, "", "111"), "开启")
         self.assertEqual(route(cfg, "222", "111"), "关闭")
-        self.assertEqual(route(cfg, "333", "111"), "B")
+        self.assertEqual(route(cfg, "333", "111"), "开启")
         self.assertEqual(route({}, "123", "111"), "关闭")
 
     def test_entries(self):
@@ -184,7 +181,11 @@ class Fake:
             "tool",
             tools_call_name=[NAME],
             tools_call_args=[
-                {"text": "<game>" + ("A" if "|友人|" in text else "B") + "</game>"}
+                {
+                    "text": "<game>"
+                    + ("自订" if "自订对白" in text else "默认")
+                    + "</game>"
+                }
             ],
             tools_call_ids=["t"],
         )
@@ -199,7 +200,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_request_parts_rebuilt_after_hook(self):
         b = Bridge()
         p = Fake()
-        a, c = turn("A", p, force_reply=True, summaries="必填"), turn("B", p)
+        a, c = turn(p, force_reply=True, summaries="必填"), turn(p)
         for t in (a, c):
             t.request = ProviderRequest(prompt="原样", extra_user_content_parts=t.parts)
             self.assertTrue(b.start(t))
@@ -243,7 +244,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         b = Bridge()
         p = Fake()
         original = p.text_chat
-        a, c = turn("A", p), turn("B", p)
+        a, c = turn(p, guide_b="自订对白"), turn(p)
         self.assertTrue(b.start(a) and b.start(c))
         tools = ToolSet(
             tools=[
@@ -267,7 +268,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(
                 ask(a.parts), ask(c.parts), ask([]), ask(c.parts, "other")
             ),
-            ["A", "B", "原样", "原样"],
+            ["自订", "默认", "原样", "原样"],
         )
         self.assertEqual(len(tools.tools), 1)
         b.finish(a)
@@ -278,7 +279,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream(self):
         b = Bridge()
         p = Fake()
-        t = turn("B", p, structured=False)
+        t = turn(p, structured=False)
         b.start(t)
         chunks = [
             i

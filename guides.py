@@ -1,4 +1,4 @@
-"""B guide: immutable catalogue, per-install overrides and fixed insertion points."""
+"""Cat guide with per-install overrides and fixed insertion points."""
 
 import json
 from pathlib import Path
@@ -19,9 +19,9 @@ def overrides(raw):
     try:
         edits = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
-        raise ValueError("B 模块修改记录无法解析，请检查插件配置。") from None
+        raise ValueError("猫神引导修改记录无法解析，请检查插件配置。") from None
     if not isinstance(edits, dict) or set(edits) - INDEX.keys():
-        raise ValueError("B 模块列表已变化，请检查插件版本和配置。")
+        raise ValueError("猫神引导模块列表已变化，请检查插件版本和配置。")
     for key, patch in edits.items():
         module = INDEX[key]
         title = module["title"]
@@ -46,7 +46,7 @@ def overrides(raw):
 def assemble(turn, examples):
     """Never interpolate messages, memories or user data into guide dialogue."""
     config = turn.config
-    if turn.mode != "B" or not config.get("b_modules"):
+    if not config.get("b_modules"):
         return None
     edits = overrides(config.get("b_edits", "{}"))
     available = {
@@ -84,6 +84,6 @@ def assemble(turn, examples):
                 .replace("game_content", "text")
             )
         if m["slot"] != "tail":
-            text = f"【B · {m['title']}】\n{text}"
+            text = f"【猫神 · {m['title']}】\n{text}"
         slots[m["slot"]].append(text)
     return {k: "\n\n".join(v) for k, v in slots.items()}, skipped

@@ -51,8 +51,7 @@ function el(tag, text="", cls=""){
   node.className=cls;
   return node;
 }
-let server, draft, guide="A", busy=false, previewId=0, toastTimer;
-const guideKey=()=>guide==="A"?"guide_a":"guide_b";
+let server, draft, busy=false, previewId=0, toastTimer;
 const dirty=()=>server && Object.keys(draft).some(k=>draft[k]!==server.values[k]);
 function toast(message){
   $("#toast").textContent=message;
@@ -124,7 +123,7 @@ $("#testBudget").onclick=async()=>{
   const id=++budgetId,target=$("#budgetPreview");
   $("#testBudget").disabled=true;notice();
   try{
-    const data=await bridge.apiPost("preview",{mode:guide,values:draft,demo:true,messages:["那天排练谁带吉他？"]});
+    const data=await bridge.apiPost("preview",{values:draft,demo:true,messages:["那天排练谁带吉他？"]});
     if(id!==budgetId)return;
     target.hidden=false;
     target.replaceChildren(el("h3","虚构群聊试算"),el("p","含一轮人设示例、一次引用、重复工具结果、空查询和两条共享记忆。不会保存配置或发起模型请求。"),budgetReport(data.stats));
@@ -160,16 +159,15 @@ function budgetReport(s){
   return box;
 }
 function updateMode(){
-  all('[data-key="mode"]').forEach(select=>select.value=draft.mode);
-  all(".card").forEach(b=>b.querySelector(".badge").hidden=!draft.mode.startsWith(b.dataset.guide));
+  all('[data-key="mode"]').forEach(node=>node.checked=draft.mode==="开启");
 }
 function archiveHelp(){
   const sizes={短:[2,4],标准:[4,8],高:[8,12],超高:[12,16]}[draft.archive];
   $("#archiveHelp").textContent=sizes?"归档时留出最近 "+sizes[0]+" 轮，更早的对话每 "+sizes[1]+" 轮归档一次。可发送的原文还受近期对话预算限制。":"不额外归档，仍按近期对话预算取舍。";
 }
 function chat(){
-  const panel=$("#chat"), text=draft[guideKey()];
-  const script=text.trim()?text:server.defaults[guideKey()];
+  const panel=$("#chat"), text=draft.guide_b;
+  const script=text.trim()?text:server.defaults.guide_b;
   const position=panel.scrollTop;
   panel.replaceChildren();
   $("#count").textContent=script.length+" 字";
@@ -246,16 +244,16 @@ function habitGapText(){
 function guideStatus(){
   const m=server.modules.find(x=>x.id===habitId);
   $("#openHabit").disabled=bBroken||!m;
-  $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":!draft.b_modules?"B 正使用整段引导":
-    !bOn(m)?"B 模块已关闭，仍可连续发送":"B 分模块 · "+(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
+  $("#habitStatus").textContent=bBroken||!m?"请重新载入引导模块":!draft.b_modules?"当前使用整段引导":
+    !bOn(m)?"模块已关闭，仍可连续发送":"分模块 · "+(draft.intermediate_reply?"自然分条，等工具时可先接话":"仅引导最终回复分条");
   const media=server.modules.find(x=>x.id===mediaId);
   $("#openMedia").disabled=bBroken||!media;
-  $("#mediaStatus").textContent=bBroken||!media?"请重新载入引导模块":!draft.b_modules?"B 正使用整段引导":
-    !bOn(media)?"已关闭感受记录，仍保留附件描述":"B 分模块 · 按图像和音视频片段分别记录所见所闻与感受";
+  $("#mediaStatus").textContent=bBroken||!media?"请重新载入引导模块":!draft.b_modules?"当前使用整段引导":
+    !bOn(media)?"已关闭感受记录，仍保留附件描述":"分模块 · 按图像和音视频片段分别记录所见所闻与感受";
 }
 function openModule(id){
   bId=id;bView="edit";habitField="text";$("#bSearch").value="";
-  editGuide("B");tab("guides");
+  editGuide();tab("guides");
   const target=draft.b_modules?$("#bList [data-id='"+id+"'] button"):$("#byModule");
   target.scrollIntoView({block:"nearest"});target.focus({preventScroll:true});
   if(!draft.b_modules)toast("选择「分模块」即可编辑。整段引导会保留。");
@@ -405,14 +403,13 @@ function drawB(reset=true){
   else bBubbles(chat,bSource(m,bField(m)));
   chat.scrollTop=reset?0:pos;
 }
-function showB(){
+function showGuideEditor(){
   guideStatus();
-  const isB=guide==="B", modular=isB&&draft.b_modules&&!bBroken;
-  $("#bMode").hidden=!isB;$("#bPanel").hidden=!modular;
+  const modular=draft.b_modules&&!bBroken;
+  $("#bPanel").hidden=!modular;
   $(".editors").hidden=modular;
   $("#byModule").setAttribute("aria-pressed",String(draft.b_modules));
   $("#byText").setAttribute("aria-pressed",String(!draft.b_modules));
-  if(!isB)return;
   if(bBroken){
     $("#bTotal").textContent="模块记录损坏，需修复插件配置 b_edits。";
     $("#byModule").disabled=true;return;
@@ -420,8 +417,8 @@ function showB(){
   $("#byModule").disabled=false;
   if(modular)drawB();else bSummary();
 }
-$("#byModule").onclick=()=>{draft.b_modules=true;changed();showB();};
-$("#byText").onclick=()=>{draft.b_modules=false;changed();showB();};
+$("#byModule").onclick=()=>{draft.b_modules=true;changed();showGuideEditor();};
+$("#byText").onclick=()=>{draft.b_modules=false;changed();showGuideEditor();};
 $("#bText").oninput=e=>{
   const m=server.modules.find(m=>m.id===bId);
   writeB(m,{[bField(m)]:e.target.value});bSummary();
@@ -442,27 +439,24 @@ $("#habitTool").onclick=()=>{habitField="before_tool";drawB();};
 $("#bEdit").onclick=()=>{bView="edit";drawB();};
 $("#bRead").onclick=()=>{bView="read";drawB();};
 $("#bFull").onclick=()=>{bView="full";drawB();};
-$("#bSim").onclick=()=>{$("#testMode").value="B";tab("preview");simulate();};
-function editGuide(name){
-  guide=name;showB();
-  $("#editing").textContent=guide+" · 引导词";
-  all(".card").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.guide===guide)));
-  $("#script").value=draft[guideKey()];
+$("#bSim").onclick=()=>{tab("preview");simulate();};
+function editGuide(){
+  showGuideEditor();
+  $("#editing").textContent="整段引导词";
+  $("#script").value=draft.guide_b;
   $("#script").scrollTop=0;
   $("#chat").scrollTop=0;
   chat();
-  $("#testMode").value=guide;
   invalidate();
 }
-$("#script").oninput=e=>{ draft[guideKey()]=e.target.value;chat();changed(); };
+$("#script").oninput=e=>{ draft.guide_b=e.target.value;chat();changed(); };
 $("#reset").onclick=async()=>{
-  if(await confirmAction("恢复方案 "+guide+" 的默认引导？","只替换这一份草稿。保存后才会对聊天生效。")){
-    draft[guideKey()]=server.defaults[guideKey()];
-    editGuide(guide);
+  if(await confirmAction("恢复猫神引导的默认整段文案？","只替换这一份草稿。保存后才会对聊天生效。")){
+    draft.guide_b=server.defaults.guide_b;
+    editGuide();
     changed();
   }
 };
-all(".card").forEach(b=>b.onclick=()=>editGuide(b.dataset.guide));
 const compact=matchMedia("(max-width: 980px)");
 function menu(open){
   $("aside").classList.toggle("open",open);
@@ -600,9 +594,9 @@ function parseLine(line,topic){
     if(!["规则","提醒","背景"].includes(kind)||!body.length)return null;
     return [kind,name,keys,body.join("|"),...(parameters||"0,1,0").split(",")];
   }
-  const m=line.trim().match(/^(群|私)[:：](\d*)\s*=\s*(A|B|A 友人引导|B 猫神引导|友人引导|猫神引导|关闭)$/i);
+  const m=line.trim().match(/^(群|私)[:：](\d*)\s*=\s*(开启|关闭)$/i);
   if(!m)return null;
-  return [m[1],m[2],m[3]==="关闭"?"关闭":/^(a|友)/i.test(m[3])?"A":"B"];
+  return [m[1],m[2],m[3]];
 }
 const groupFields={
   group_backgrounds:["群号","背景"],
@@ -666,7 +660,7 @@ function rows(key,focus=false){
       field("条目名称",vals[1]),field("关键词",vals[2]),field("注入内容",vals[3])
     ]:[
       field("对象",vals[0],{群:"群聊",私:"私聊"}),field("QQ 号码",vals[1]),
-      field("指定方案",vals[2],{A:"A 友人引导",B:"B 猫神引导",关闭:"关闭"})
+      field("猫神引导",vals[2],{开启:"开启",关闭:"关闭"})
     ];
     if(!topic)fields[1].inputMode="numeric";
     const advanced=el("details","","advanced");
@@ -707,7 +701,7 @@ function rows(key,focus=false){
   });
   if(focus)container.lastElementChild?.querySelector("input")?.focus();
   if(invalid)container.append(el("p","有无法识别的行，请展开下方原文修正。"));
-  if(!container.children.length)container.append(el("div",topic?"尚无话题条目。添加条目后可在组装预览中测试关键词。":"没有单独指定的会话，默认使用全局方案。","empty"));
+  if(!container.children.length)container.append(el("div",topic?"尚无话题条目。添加条目后可在组装预览中测试关键词。":"没有单独指定的会话，默认跟随全局开关。","empty"));
 }
 function appendRow(key,text){
   draft[key]=[draft[key].trimEnd(),text].filter(Boolean).join("\n");
@@ -715,7 +709,7 @@ function appendRow(key,text){
   rows(key,true);changed();
 }
 $("#addTopic").onclick=()=>appendRow("entries","背景|||");
-$("#addRoute").onclick=()=>appendRow("routes","群:=A");
+$("#addRoute").onclick=()=>appendRow("routes","群:=开启");
 for(const choice of all("[data-level]"))choice.onclick=()=>{
   $("#historyClean").value=choice.dataset.level;
   $("#historyClean").dispatchEvent(new Event("input"));
@@ -723,10 +717,10 @@ for(const choice of all("[data-level]"))choice.onclick=()=>{
 all("[data-key]").forEach(node=>{
   const k=node.dataset.key;
   node.oninput=()=>{
-    draft[k]=k==="force_reply"?node.value==="true":node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
+    draft[k]=k==="mode"?(node.checked?"开启":"关闭"):k==="force_reply"?node.value==="true":node.type==="checkbox"?node.checked:node.type==="number"?Number(node.value):node.value;
     if(k==="structured")$("#toolOptions").hidden=!draft.structured;
     if(k==="mode")updateMode();
-    if(["structured","summaries","archive","chapters","intermediate_reply","say_interval_ms"].includes(k))showB();
+    if(["structured","summaries","archive","chapters","intermediate_reply","say_interval_ms"].includes(k))showGuideEditor();
     if(k==="archive")archiveHelp();
     if(["entries","routes"].includes(k)||groupFields[k])rows(k);
     changed();
@@ -764,16 +758,15 @@ function pretty(text){
 }
 async function simulate(){
   const id=++previewId;
-  const mode=$("#testMode").value;
   const messages=[...all("#turns textarea").map(n=>n.value),$("#latest").value];
   notice();
   $("#run").disabled=true;
   const out=$("#results");
   out.replaceChildren(el("p","正在组装…"));
   try{
-    const r=await bridge.apiPost("preview",{mode,values:draft,messages,group_id:$("#testGroup").value.trim(),sender_id:$("#testSender").value.trim(),output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked,demo:$("#demoHistory").checked});
+    const r=await bridge.apiPost("preview",{values:draft,messages,group_id:$("#testGroup").value.trim(),sender_id:$("#testSender").value.trim(),output:$("#sample").value,memory:$("#memory").value,repeat:$("#repeat").checked,demo:$("#demoHistory").checked});
     if(id!==previewId)return;
-    const heading=el("h3",mode+" · 组装结果");
+    const heading=el("h3","猫神引导 · 组装结果");
     heading.prepend(icon("layers"));
     out.replaceChildren(heading);
     const chips=el("div","","chips");
@@ -1114,7 +1107,7 @@ function asText(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 const CONTEXT_START="请读取 context 中的设定，并继续当前对话。";
 function segments(body,images=[]){
   const rows=[];
-  const labels={guide_rules:"B · 规则对白",current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
+  const labels={guide_rules:"猫神引导对白",current_time:"本轮时间",bot_mentions:"对机器人的提及",memory_briefing:"LivingMemory 记忆",recall_policy:"召回策略",plugin_context:"插件资料",guide_end:"引导结尾",live_d0_directives:"当轮提醒",director_note:"当轮指令",archived_chapters:"历史归档",activated_info:"新增背景",activated_rules:"新增规则",activated_d0:"新增提醒",deactivated_info:"失效背景",deactivated_rules:"失效规则",deactivated_d0:"失效提醒",depth_injections:"深度注入",memory_clues:"记忆中的发言人线索",live_rules:"当前规则",live_world_state:"当前背景",tool_summary_request:"本轮工具摘要要求",chapter_request:"阶段总结要求"};
   Object.assign(labels,{group_background:"群聊背景",member_profiles:"群友资料",d0_injections:"群状态变化",deactivated_d0:"失效群状态",live_group_state:"当前群状态",mentions:"提及账号",quoted_mentions:"引用中的提及",quoted_sender_ids:"引用作者账号",image_sources:"图片归属"});
   const add=(title,value)=>rows.push({title,fields:[["",asText(value)]]});
   function system(p){
@@ -1194,8 +1187,8 @@ function segments(body,images=[]){
       for(const [key,value] of Object.entries(v)){
         if(["context","messages","user_input","prior_inputs","quoted_messages","time","sender","group","notices","tool_history"].includes(key))continue;
         const prefix=v.context==="sync"?"末尾同步 · ":v.context==="init_world"?"初始设定 · ":"";
-        if(v.context==="init_world"&&["instructions","guide_rules"].includes(key)&&typeof value==="string"&&value.includes("【B · ")){
-          for(const chunk of value.split(/\n\n(?=【B · |【当前角色设定】|【常驻背景】|以下示例只供模仿说话风格)/)){
+        if(v.context==="init_world"&&["instructions","guide_rules"].includes(key)&&typeof value==="string"&&/【(?:猫神|B) · /.test(value)){
+          for(const chunk of value.split(/\n\n(?=【(?:猫神|B) · |【当前角色设定】|【常驻背景】|以下示例只供模仿说话风格)/)){
             const start=chunk.match(/^【([^\n]+?)】\n/);
             extras.push([num+prefix+(start?start[1]:chunk.startsWith("以下示例")?"人设示例":"人设与引导"),chunk]);
           }
@@ -1605,7 +1598,7 @@ function showTrace(turn){
   group.append(chart(r.sizes),right);
   out.append(el("h3","最近一次请求的上下文 · 第 "+r.step+" 次"),budgetReport(r.stats),group);
 }
-function render(snapshot,initial){
+function render(snapshot){
   server=snapshot;
   draft={...snapshot.values};
   try{
@@ -1619,13 +1612,13 @@ function render(snapshot,initial){
   $("#live").classList.toggle("off",draft.mode==="关闭");
   all("[data-key]").forEach(node=>{
     const value=draft[node.dataset.key];
-    if(node.type==="checkbox")node.checked=value;
+    if(node.type==="checkbox")node.checked=node.dataset.key==="mode"?value==="开启":value;
     else node.value=value;
   });
   $("#toolOptions").hidden=!draft.structured;
   updateMode();archiveHelp();budgetSettings();rows("entries");rows("routes");
   for(const key of Object.keys(groupFields))groupRows(key);
-  editGuide(initial&&draft.mode.startsWith("B")?"B":initial?"A":guide);
+  editGuide();
   $("#ready").hidden=false;
 }
 async function sync(save=false){
@@ -1636,7 +1629,7 @@ async function sync(save=false){
     if(!bridge)throw new Error("请从 AstrBot 的扩展功能中打开安安酒馆。");
     await bridge.ready();
     const data=save?await bridge.apiPost("save",{values:draft,revision:server.revision}):await bridge.apiGet("settings");
-    render(data,!server);
+    render(data);
     if(!$("#inspector").hidden){resetChat();loadTraces();}
     if(save)toast("已保存，下次请求生效。");
   }catch(e){notice(e.message||"请求失败，请重试。");}

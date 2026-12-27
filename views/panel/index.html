@@ -25,7 +25,7 @@
   <div class="lens-links" role="navigation" aria-label="主要功能">
     <button data-go="inspector" data-icon="orbit">上下文透视</button>
     <button data-go="preview" data-icon="layers">组装预览</button>
-    <button data-go="guides" data-icon="book" aria-current="page">引导方案</button>
+    <button data-go="guides" data-icon="book" aria-current="page">猫神引导</button>
     <button data-go="engine" data-icon="tune">更多设置</button>
   </div>
   <div class="lens-controls">
@@ -41,7 +41,7 @@
       <div class="caption shortcuts">酒馆</div>
       <button class="shortcuts" data-tab="inspector" data-icon="orbit">上下文透视</button>
       <button class="shortcuts" data-tab="preview" data-icon="layers">组装预览</button>
-      <button class="shortcuts" data-tab="guides" data-icon="book" aria-current="page">引导方案</button>
+      <button class="shortcuts" data-tab="guides" data-icon="book" aria-current="page">猫神引导</button>
       <div class="caption">设置</div>
       <button data-tab="engine" data-icon="tune">上下文与回复</button>
       <button data-tab="budget" data-icon="layers">清洗与预算</button>
@@ -66,13 +66,9 @@
   <div id="loader">正在读取酒馆配置…</div>
   <div id="ready" hidden>
 <section id="guides">
-  <div class="row heading"><h1 tabindex="-1">引导方案</h1><label class="inline">全局方案<select id="mode" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></label></div>
-  <div class="cards">
-    <button data-guide="A" class="card morning" aria-pressed="true"><span class="guide-label"><span>A</span>友人引导</span><span class="card-note">安安以朋友的身份直接对话</span><span class="badge" hidden>全局生效</span></button>
-    <button data-guide="B" class="card evening" aria-pressed="false"><span class="guide-label"><span>B</span>猫神引导</span><span class="card-note">小猫之神引导，安安负责回复</span><span class="badge" hidden>全局生效</span></button>
-  </div>
-  <div id="bMode" class="row" hidden>
-    <div class="actions bTabs" aria-label="B 引导方式">
+  <div class="row heading"><h1 tabindex="-1">猫神引导</h1><label class="inline">全局开启<input id="mode" data-key="mode" type="checkbox" role="switch"></label></div>
+  <div id="bMode" class="row">
+    <div class="actions bTabs" aria-label="猫神引导方式">
       <button id="byModule">分模块</button><button id="byText">整段引导</button>
     </div>
     <span id="bTotal"></span>
@@ -80,7 +76,7 @@
   <div id="bPanel" hidden>
     <article class="bIndex">
       <div class="bFind"><h3 data-icon="layers">引导模块</h3><input type="search" id="bSearch" aria-label="搜索引导模块" placeholder="搜索名称或对白"></div>
-      <div id="bList" aria-label="B 引导目录"></div>
+      <div id="bList" aria-label="猫神引导目录"></div>
     </article>
     <article class="bPage">
       <div class="bar">
@@ -119,7 +115,7 @@
     <article>
       <div class="bar"><h3 data-icon="chat">对话预览</h3><button class="link" id="goPreview">查看组装 →</button></div>
       <div id="chat" tabindex="0" aria-label="引导对话预览"></div>
-      <div class="foot">选择卡片只切换编辑对象。切换全局方案后需保存。</div>
+      <div class="foot">仅作对白预览，保存后从下轮对话生效。</div>
     </article>
   </div>
 </section>
@@ -165,14 +161,14 @@
 <section id="sessions" hidden>
   <div class="row heading"><h1 tabindex="-1">会话设置</h1><button id="addRoute" data-icon="plus">指定会话</button></div>
   <article class="padded">
-    <div class="row"><label for="mode2" class="field-title" data-icon="book">全局方案</label><select id="mode2" data-key="mode"><option>关闭</option><option>A 友人引导</option><option>B 猫神引导</option></select></div>
-    <p>优先使用管理员命令指定的方案，其次使用下方规则，最后跟随全局。发送 <code>/酒馆 跟随</code> 可取消命令指定。</p>
+    <div class="row"><label for="mode2" class="field-title" data-icon="book">全局开启猫神引导</label><input id="mode2" data-key="mode" type="checkbox" role="switch"></div>
+    <p>管理员命令优先，其次按下方规则开启或关闭，未指定的会话跟随全局。发送 <code>/酒馆 跟随</code> 可取消命令指定。</p>
     <div id="routes-list"></div>
-    <details class="raw"><summary>批量编辑原文</summary><p>每行一条，例如 群:123=A 或 私:456=关闭。</p><textarea data-key="routes" id="routes" aria-label="会话原文"></textarea></details>
+    <details class="raw"><summary>批量编辑原文</summary><p>每行一条，例如 群:123=开启 或 私:456=关闭。</p><textarea data-key="routes" id="routes" aria-label="会话原文"></textarea></details>
   </article>
   <article class="padded commands"><h3 data-icon="tune">管理员命令</h3>
-  <div class="row"><code>/酒馆 状态</code><span>查看当前方案和最近一轮统计</span></div>
-  <div class="row"><code>/酒馆 A</code><span>使用友人引导，换成 B 可切换至猫神引导</span></div>
+  <div class="row"><code>/酒馆 状态</code><span>查看当前开关和最近一轮统计</span></div>
+  <div class="row"><code>/酒馆 开启</code><span>为当前聊天开启猫神引导</span></div>
   <div class="row"><code>/酒馆 关闭</code><span>关闭当前聊天的酒馆引导</span></div>
   <div class="row"><code>/酒馆 跟随</code><span>恢复后台配置</span></div></article>
 </section>
@@ -201,7 +197,7 @@
       <p>安安可在画图、搜索等操作前先说一句，也可以直接执行。每条消息独立保留，最后统一总结。关闭后等工具调用结束再发送最终回复。</p>
       <div class="row habitLink">
         <div><h3>发消息的习惯</h3><p id="habitStatus"></p></div>
-        <button id="openHabit" class="link">编辑 B 引导 →</button>
+        <button id="openHabit" class="link">编辑引导 →</button>
       </div>
       <div class="row divided"><label for="sayGap">连续发言最短间隔（毫秒）</label><input id="sayGap" type="number" min="500" max="60000" step="1" data-key="say_interval_ms"></div>
       <p>同一会话按顺序发送，默认 500 毫秒。间隔已满足就立即发送，各群和私聊独立排队。</p>
@@ -209,7 +205,7 @@
       <p>小总结用于归档。安安还可以随回复写一条额外留言，两者都显示在上下文透视中。有真实工具返回时另填整轮工具摘要。QQ 只发正文。</p>
       <div class="row habitLink">
         <div><h3>安安的眼睛和耳朵</h3><p id="mediaStatus"></p></div>
-        <button id="openMedia" class="link">编辑 B 引导 →</button>
+        <button id="openMedia" class="link">编辑引导 →</button>
       </div>
       <div class="row divided"><label for="chapters">阶段总结</label><input id="chapters" type="checkbox" role="switch" data-key="chapters"></div>
       <p>在归档前一轮随回复概括即将归档的对话。缺少总结或对话被修改时，保留逐轮摘要。</p>
@@ -254,9 +250,8 @@
   <div class="row heading"><h1 tabindex="-1">组装预览</h1><button id="run" class="primary" data-icon="play">运行预览</button></div>
   <div class="columns preview-grid">
     <article class="padded">
-      <h3 data-icon="chat">模拟群聊</h3><p>用当前草稿组装，不读取聊天记录，不调用模型。</p>
+      <h3 data-icon="chat">模拟群聊</h3><p>用猫神引导的当前草稿组装，不读取聊天记录，不调用模型。</p>
       <div class="row"><label for="demoHistory">加入示例、引用和历史工具测试数据</label><input id="demoHistory" type="checkbox" role="switch"></div>
-      <label class="block" for="testMode">使用方案</label><select id="testMode"><option value="A">A 友人引导</option><option value="B">B 猫神引导</option></select>
       <div class="columns demo-ids"><label>模拟群号<input inputmode="numeric" maxlength="20" id="testGroup" placeholder="留空跳过群资料"></label><label>小雨的 QQ 号<input inputmode="numeric" maxlength="20" id="testSender" placeholder="123"></label></div>
       <div id="turns"></div><button class="link" id="addTurn" data-icon="plus">添加一轮历史</button>
       <label class="block" for="latest">小雨的最新消息</label><textarea id="latest" maxlength="2000">我刚刷完一个两小时的视频，怎么都凌晨一点了……</textarea>

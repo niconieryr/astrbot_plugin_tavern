@@ -4,7 +4,7 @@ import json
 
 FIELDS = {
     "instructions": "初始设定",
-    "guide_rules": "B 规则对白",
+    "guide_rules": "猫神引导对白",
     "archived_chapters": "历史归档",
     "user_input": "用户正文",
     "sender": "发言人",

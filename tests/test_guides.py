@@ -13,10 +13,8 @@ def config(**kw):
     return {**DEFAULTS, "b_modules": True, "summaries": "必填", **kw}
 
 
-def simulate(values, mode="B", demo=False):
-    return preview(
-        {"values": values, "mode": mode, "demo": demo, "messages": ["唯一测试输入"]}
-    )
+def simulate(values, demo=False):
+    return preview({"values": values, "demo": demo, "messages": ["唯一测试输入"]})
 
 
 def guide_text(result):
@@ -66,14 +64,13 @@ class GuideChecks(unittest.TestCase):
                 self.assertEqual(result["stats"]["b_skipped"], {key: "手动关闭"})
                 self.assertNotIn(m["text"], guide_text(result))
 
-    def test_legacy_and_a_remain_independent(self):
+    def test_full_text_and_modules_remain_independent(self):
         legacy = config(b_modules=False, guide_b="旧开场{{history}}旧收尾")
         modular = {
             **legacy,
             "b_modules": True,
             "b_edits": dumps({"summon": {"text": "自定义段落"}}),
         }
-        self.assertEqual(simulate(legacy, "A"), simulate(modular, "A"))
         for values, yes, no in [
             (legacy, "旧开场", "自定义段落"),
             (modular, "自定义段落", "旧开场"),
@@ -90,7 +87,6 @@ class GuideChecks(unittest.TestCase):
         p = Preset()
         t = Turn(
             config(world="背景Z", summaries="关闭", chapters=False),
-            "B",
             "demo",
             {"chat": "私聊"},
             [],
@@ -149,7 +145,6 @@ class GuideChecks(unittest.TestCase):
         self.assertEqual(active["schema"], off["schema"])
         for r in (
             off,
-            simulate(config(), "A"),
             simulate(config(b_modules=False)),
             simulate(config(structured=False)),
         ):
@@ -191,7 +186,6 @@ class GuideChecks(unittest.TestCase):
         self.assertEqual(simulate(config())["schema"], off["schema"])
         for r in (
             off,
-            simulate(values, "A"),
             simulate({**values, "b_modules": False}),
             simulate({**values, "structured": False}),
         ):
@@ -200,7 +194,7 @@ class GuideChecks(unittest.TestCase):
                 self.assertNotIn(s, dumps(r["messages"]))
 
     def test_habits_follow_request_and_frozen_prefix(self):
-        turn = Turn(config(), "B", "demo", {"chat": "私聊"}, [], "test", None)
+        turn = Turn(config(), "demo", {"chat": "私聊"}, [], "test", None)
         p = Preset()
         msg = [dict(role="user", content="好久不见")]
         # A request without a runnable say acknowledgement can only speak at the end.

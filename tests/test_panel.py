@@ -2,10 +2,11 @@ import asyncio
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from astrbot_plugin_tavern.main import Tavern
 from astrbot_plugin_tavern.panel import Panel, preview, validate
-from astrbot_plugin_tavern.preset import DEFAULTS
+from astrbot_plugin_tavern.preset import DEFAULTS, normalize_switches
 from astrbot_plugin_tavern.trace_store import TraceStore
 
 
@@ -15,6 +16,65 @@ class Config(dict):
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upgrade_preserves_custom_cat_guide_and_disabled_routes(self):
+        self.assertNotIn("guide_a", DEFAULTS)
+        self.assertTrue(DEFAULTS["b_modules"])
+        config = self.config
+        config.update(
+            mode="B 猫神引导",
+            routes="群:11=A\r\n私:22=B 猫神引导\r\n群:33=关闭",
+            guide_b="保留整段",
+            b_edits='{"tools":{"enabled":false}}',
+        )
+        plugin = SimpleNamespace(config=config, panel=Mock())
+        await Tavern.initialize(plugin)
+        self.assertEqual(config.saved["mode"], "开启")
+        self.assertEqual(
+            config.saved["routes"], "群:11=开启\r\n私:22=开启\r\n群:33=关闭"
+        )
+        self.assertEqual(config.saved["guide_b"], "保留整段")
+        self.assertEqual(config.saved["b_edits"], '{"tools":{"enabled":false}}')
+        self.assertFalse(normalize_switches(config))
+        self.assertEqual(validate(self.panel.snapshot()["values"]), config)
+        self.assertNotIn("guide_a", self.panel.snapshot()["values"])
+        self.assertFalse(normalize_switches({"mode": "关闭", "routes": "群:11=关闭"}))
+        self.assertEqual(normalize_switches({"mode": "A 友人引导"}), {"mode": "开启"})
+
+    async def test_session_commands_override_routes_then_follow_again(self):
+        config = {"mode": "开启", "routes": "群:123=关闭"}
+        store = {}
+        plugin = SimpleNamespace(
+            config=config,
+            stats={},
+            get_kv_data=AsyncMock(side_effect=store.get),
+            put_kv_data=AsyncMock(side_effect=store.__setitem__),
+            delete_kv_data=AsyncMock(side_effect=store.pop),
+        )
+        event = SimpleNamespace(
+            get_self_id=lambda: "999",
+            unified_msg_origin="demo",
+            get_group_id=lambda: "123",
+            get_sender_id=lambda: "456",
+            plain_result=str,
+        )
+        plugin.current = lambda e: Tavern.current(plugin, e)
+        for option, expected in (
+            ("状态", "关闭"),
+            ("开启", "开启"),
+            ("跟随", "关闭"),
+            ("关闭", "关闭"),
+        ):
+            reply = [msg async for msg in Tavern.choose(plugin, event, option)]
+            self.assertIn("已" + expected, reply[0])
+            self.assertNotIn("友人", reply[0])
+        for legacy in ("A", "B"):
+            store[next(iter(store))] = legacy
+            self.assertEqual(await plugin.current(event), ("开启", "会话指定"))
+        store.clear()
+        self.assertEqual(await plugin.current(event), ("关闭", "跟随后台"))
+        event.get_group_id = lambda: ""
+        self.assertEqual(await plugin.current(event), ("开启", "跟随后台"))
+
     async def test_stream_waits_for_updates_and_unsubscribes(self):
         store = TraceStore()
         self.addCleanup(store.close)
@@ -79,7 +139,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             {"routes": "私:123=B\n私:123=A"},
             {"routes": "群:123=C"},
             {"entries": "背景|||"},
-            {"guide_a": "{{history}}{{history}}"},
+            {"guide_b": "{{history}}{{history}}"},
         ]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate({**DEFAULTS, **change})
@@ -94,7 +154,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_save_conflict(self):
         body = self.panel.snapshot()
-        body["values"].update(mode="B 猫神引导", guide_b="自定义")
+        body["values"].update(mode="开启", guide_b="自定义")
         result = await self.save(body)
         self.assertNotEqual(result["revision"], body["revision"])
         self.assertEqual(self.config.saved["guide_b"], "自定义")
@@ -115,11 +175,11 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         values = {
             **DEFAULTS,
             "entries": "背景|排练|吉他|周五见",
+            "b_modules": False,
             "guide_b": "开场{{history}}结束",
         }
         result = preview(
             {
-                "mode": "B",
                 "messages": ["早上好", "早呀", "吉他在哪"],
                 "values": values,
                 "output": "<game>桌上</game><summary>找到吉他</summary>",
@@ -133,4 +193,4 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.config, DEFAULTS)
         for messages in [[], [""], ["a", "b"], ["a"] * 67]:
             with self.assertRaises(ValueError):
-                preview({"mode": "B", "messages": messages, "values": values})
+                preview({"messages": messages, "values": values})

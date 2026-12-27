@@ -25,7 +25,6 @@ OTHER = [
 def turn():
     return Turn(
         {"inspect_body": True, "force_reply": True},
-        "A",
         "test",
         {"name": "小雨"},
         [],

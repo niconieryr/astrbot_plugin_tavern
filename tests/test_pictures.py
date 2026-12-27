@@ -28,7 +28,6 @@ def user(text, *uploads):
 def turn(count=0, uid="301", **config):
     return Turn(
         config,
-        "B",
         "test",
         {"id": uid},
         [],

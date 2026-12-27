@@ -351,7 +351,6 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         req.conversation = SimpleNamespace(cid="demo", token_usage=0)
         turn = Turn(
             dict(force_reply=True, inspect_body=True, summaries="必填", b_modules=True),
-            "B",
             "demo",
             {"name": "小雨"},
             req.extra_user_content_parts,
@@ -416,8 +415,8 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.seen), 2)
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
-            self.assertEqual(text.count("【B · 发消息的习惯】"), 1)
-            self.assertEqual(text.count("【B · 安安的眼睛和耳朵】"), 1)
+            self.assertEqual(text.count("【猫神 · 发消息的习惯】"), 1)
+            self.assertEqual(text.count("【猫神 · 安安的眼睛和耳朵】"), 1)
             self.assertEqual(text.count("【图像1感受】"), 1)
             self.assertIn("同一次响应先调 say", text)
         if fallback != "compatible":
@@ -459,7 +458,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         history = [dump_message(m) for m in ctx.messages] + [
             dict(role="user", content="知道了")
         ]
-        nxt = Turn(turn.config, "B", "demo", turn.sender, [], "demo", provider)
+        nxt = Turn(turn.config, "demo", turn.sender, [], "demo", provider)
         replay = bridge.preset.project(nxt, history, True)
         parts = [
             json.loads(c["function"]["arguments"])["text"]
