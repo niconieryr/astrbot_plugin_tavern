@@ -129,7 +129,9 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         for i in range(10):
             req = self.prepare(b, t)
             self.assertTrue(req["func_tool"].get_tool(WEB))
-            self.assertIn("停止网页搜索", req["contexts"][-1]["content"])
+            notice = req["contexts"][-1]["content"]
+            self.assertIn("停止调用 web_search", notice)
+            self.assertIn("原生搜索、网页读取和其他工具仍可使用", notice)
             self.assertTrue(all(req["func_tool"].get_tool(n) for n in [*OTHER, NAME]))
             b.complete(t, reply(OTHER), req)
         self.assertEqual(t.searches, 6)

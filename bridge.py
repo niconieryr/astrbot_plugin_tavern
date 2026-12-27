@@ -159,7 +159,10 @@ def mark_search_limit(messages):
         pos,
         {
             "role": "user",
-            "content": "[系统提醒] 本轮网页搜索已达到五次，请停止网页搜索，根据已有结果作答。其他工具仍可使用。",
+            "content": (
+                f"[系统提醒] 本轮外部网页搜索已达 {SEARCH_LIMIT} 次，请停止调用 web_search 和 web_search_*。"
+                "原生搜索、网页读取和其他工具仍可使用。"
+            ),
         },
     )
 
@@ -265,7 +268,8 @@ class Bridge:
                     mark_search_limit(projected)
                     turn.stats["search_reminder"] = True
                 projected[0]["content"] += (
-                    f"\n本轮网页搜索最多 {SEARCH_LIMIT} 次。并行查询逐次计数。用完后依据已有资料答复，其他工具照常使用。"
+                    f"\n本轮外部网页搜索（web_search 和 web_search_*）合计最多 {SEARCH_LIMIT} 次。"
+                    "并行查询逐次计数，原生搜索和网页读取不计入。"
                 )
             # Canonical order on the provider copy only. The host remains
             # authoritative for permissions and enabled tools on every step.

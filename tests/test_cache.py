@@ -191,13 +191,13 @@ class FreezeTests(unittest.TestCase):
             now = prepare(names[::-1])
             self.assertEqual(prev["contexts"], now["contexts"][: len(prev["contexts"])])
             self.assertEqual(
-                dumps(now["contexts"]).count("停止网页搜索"), int(step >= 1)
+                dumps(now["contexts"]).count("停止调用 web_search"), int(step >= 1)
             )
             self.assertEqual(first["func_tool"].tools, now["func_tool"].tools)
             prev = now
         self.assertEqual(t.searches, 6)
         self.assertEqual(t.tool_names.count("bili_search"), 1)
-        self.assertNotIn("停止网页搜索", dumps(ctx))
+        self.assertNotIn("停止调用 web_search", dumps(ctx))
         self.assertTrue(t.steps[-1]["search_reminder"])
 
 
