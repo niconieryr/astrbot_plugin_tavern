@@ -11,6 +11,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
+from .dialogue import BOUND, Dialogue, RestoreQuotes, listed
 from .streaming import Delivery
 from .gallery import deliveries
 from .context_policy import examples_from
@@ -72,6 +73,7 @@ class Tavern(Star):
         )
         self.stats = OrderedDict()
         self.panel = Panel(self)
+        self.dialogue = Dialogue(self, StarTools.get_data_dir("astrbot_plugin_tavern"))
         self.proactive = Proactive(self)
         self.ledger = Ledger(
             StarTools.get_data_dir("astrbot_plugin_tavern") / "notes.sqlite3"
@@ -92,6 +94,8 @@ class Tavern(Star):
                         "酒馆配置迁移仅在本次加载生效 (%s)", type(exc).__name__
                     )
         self.panel.register()
+        if getattr(self, "dialogue", None):
+            await self.dialogue.start()
         if getattr(self, "proactive", None):
             await self.proactive.start()
         try:
@@ -175,6 +179,14 @@ class Tavern(Star):
         if len(self.stats) > 256:
             self.stats.popitem(last=False)
 
+    @filter.on_platform_loaded()
+    async def dialogue_platforms(self):
+        self.dialogue.bind_platforms()
+
+    @filter.custom_filter(RestoreQuotes, False, priority=1000000)
+    async def dialogue_quotes(self, event: AstrMessageEvent):
+        """The passive filter restores known quotations without activating a handler."""
+
     @filter.custom_filter(ListedPrivate, priority=999)
     async def private_message(self, event: AstrMessageEvent):
         """Cancel an outstanding follow-up on a real private message."""
@@ -191,7 +203,7 @@ class Tavern(Star):
         if event.get_platform_name() not in (
             "aiocqhttp",
             "onebot",
-        ) or not self.config.get("structured", True):
+        ) or not (self.config.get("structured", True) or listed(event, self.config)):
             return
         if (await self.current(event))[0] == "关闭":
             return
@@ -208,6 +220,8 @@ class Tavern(Star):
 
         echoes = event.get_extra(ECHOES)
         result = event.get_result()
+        if result and result.is_llm_result() and event.get_extra(BOUND):
+            result.use_t2i_ = False
         if not echoes or not result or not result.is_llm_result() or not result.chain:
             return
         if all(isinstance(c, Plain) for c in result.chain):
@@ -311,6 +325,8 @@ class Tavern(Star):
             return
         if proactive:
             self.proactive.active[event.unified_msg_origin]["ready"] = True
+        if config.get("dialogue_chats"):
+            self.dialogue.enable(event)
         if (
             turn.strict
             and not host.get("content_safety", {}).get("also_use_in_response")
@@ -487,6 +503,7 @@ class Tavern(Star):
 
     async def terminate(self):
         self.panel.closed = True
+        self.dialogue.close()
         await self.proactive.close()
         self.bridge.close()
         self.stats.clear()

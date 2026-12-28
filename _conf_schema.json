@@ -183,6 +183,14 @@
     "default": 0,
     "hint": "只用于透视页解析 Google 跳转链接。0 为直连，其他值为本机 HTTP 代理端口。"
   },
+  "dialogue_chats": {
+    "type": "list",
+    "_special": "umo",
+    "items": { "type": "string" },
+    "description": "传话筒 · 私聊名单",
+    "default": [],
+    "hint": "只将选中的 QQ 私聊中的酒馆发言转成立绘对话图。留空关闭，不影响主动消息名单。"
+  },
   "active_chats": {
     "type": "list",
     "_special": "umo",

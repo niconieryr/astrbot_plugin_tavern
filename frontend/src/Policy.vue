@@ -1,5 +1,7 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, shallowRef } from 'vue'
+import SessionPicker from './SessionPicker.vue'
+import { bridge } from './common'
 import Desk from './Desk.vue'
 import Rows from './Rows.vue'
 import Report from './Report.vue'
@@ -17,7 +19,31 @@ import {
   test,
   simulate,
 } from './store'
-const pages = { reply: '回复与工具', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const pages = { reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const sessions = shallowRef(new Map())
+function label(origin) {
+  const item = sessions.value.get(origin)
+  return item?.alias || item?.name || String(origin).split(':').at(-1)
+}
+const sample = ref('你回来啦？窗边的位置给你留着呢，快过来坐。')
+const emotion = ref('')
+const image = ref('')
+const notice = ref('')
+const drawing = ref(false)
+async function previewCard() {
+  if (drawing.value) return
+  drawing.value = true
+  notice.value = image.value = ''
+  try {
+    const data = await bridge.apiPost('dialogue', { text: sample.value, emotion: emotion.value || null })
+    if (data.image) image.value = 'data:image/jpeg;base64,' + data.image
+    else notice.value = '这段内容会保留为文字。试试较短的对白，去掉网址、代码块或特殊表情。'
+  } catch {
+    notice.value = '预览失败，请检查中文字体和立绘素材后重试。'
+  } finally {
+    drawing.value = false
+  }
+}
 const info = {
   structured: '启用后由 say 逐条发言，只有正文会发到 QQ。关闭后允许纯文本回复。',
   force_reply: '强制模式要求 Gemini 每步选择工具，允许先执行搜索等操作。',
@@ -101,7 +127,7 @@ function budget() {
           :aria-current="ui.policy === k ? 'page' : null"
           @click="ui.policy = k"
         >
-          <Ico :name="{ reply: 'chat', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
+          <Ico :name="{ reply: 'chat', dialogue: 'layers', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
             name
           }}
         </button>
@@ -117,7 +143,17 @@ function budget() {
       ><h2>{{ pages[ui.policy] }}</h2></template
     >
     <div class="pad stack" :key="ui.policy">
-      <template v-if="ui.policy === 'sessions'">
+      <template v-if="ui.policy === 'dialogue'">
+        <p>将安安的回复显示成立绘对话图。仅对已开启酒馆的 QQ 私聊生效，群聊和主动消息名单不变。</p>
+        <SessionPicker v-model:sessions="sessions" :label="label" field="dialogue_chats"
+          title="使用传话筒的私聊" empty="还没有选择私聊。名单为空时，回复保留为文字。" />
+        <div class="result-box stack">
+          <h3>引用与记忆</h3>
+          <p>只有发到 QQ 的副本会变成图片。引用时按发送回执还原原文，真实照片照常识别。</p>
+          <p>服务器最多保存 4000 条回执及对应原文，有效期 30 天。移除私聊后，已有回执仍可用于还原。</p>
+        </div>
+      </template>
+      <template v-else-if="ui.policy === 'sessions'">
         <label class="row"
           >全局开启猫神引导<input
             type="checkbox"
@@ -211,15 +247,29 @@ function budget() {
       <div class="pane-bar">
         <h2>
           {{
-            { sessions: '开关优先级', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
+            { sessions: '开关优先级', dialogue: '立绘预览', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
               ui.policy
             ]
           }}
         </h2>
-        <button v-if="ui.policy !== 'sessions'" @click="lab()" class="link end">组装预览 ↗</button>
+        <button v-if="!['sessions', 'dialogue'].includes(ui.policy)" @click="lab()" class="link end">组装预览 ↗</button>
       </div>
       <div class="pad stack" :key="ui.policy">
-        <template v-if="ui.policy === 'sessions'">
+        <template v-if="ui.policy === 'dialogue'">
+          <p>只在服务器渲染示例，不调用模型，也不会发送消息。实际发言会根据文字自动选表情。</p>
+          <textarea v-model="sample" aria-label="示例对白" maxlength="800" rows="4" />
+          <div class="row wrap">
+            <select v-model="emotion" aria-label="预览表情">
+              <option v-for="(name, key) in { '': '自动', neutral: '平静', happy: '开心', sad: '低落', shy: '害羞', surprise: '惊讶', angry: '生气' }" :value="key" :key="key">{{ name }}</option>
+            </select>
+            <button class="primary" :disabled="drawing || !sample.trim()" @click="previewCard">
+              {{ drawing ? '渲染中…' : '生成预览' }}
+            </button>
+          </div>
+          <p v-if="notice" role="status">{{ notice }}</p>
+          <img v-if="image" :src="image" alt="传话筒对话图预览" style="width:100%;border-radius:10px" />
+        </template>
+        <template v-else-if="ui.policy === 'sessions'">
           <p>模拟指定聊天的生效规则。管理员命令为手动假设，不读取或执行真实命令。</p>
           <div class="line">
             <select v-model="target" aria-label="模拟对象">

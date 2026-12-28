@@ -11,6 +11,7 @@ from weakref import WeakValueDictionary
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
 
+from .dialogue import SPEAKING
 from .speech import SAY, spoken_text
 
 _CURRENT = ContextVar("tavern_say", default=None)
@@ -52,6 +53,7 @@ class Delivery:
                 row["status"] = "cancelled"
                 return
             row["start_ms"] = round(time() * 1000)
+            token = SPEAKING.set((self.event, row["text"]))
             try:
                 await self.event.send(MessageChain().message(row["text"]))
                 row.update(status="sent", sent_ms=round(time() * 1000))
@@ -60,6 +62,7 @@ class Delivery:
                 row.update(status="failed")
                 logger.warning("酒馆发言未确认，停止本轮队列 (%s)", type(exc).__name__)
             finally:
+                SPEAKING.reset(token)
                 self.room.last = monotonic()
                 # Keep the room alive until the next independent turn can send.
                 asyncio.get_running_loop().call_later(

@@ -29,6 +29,7 @@ export const pages = [
   ['lab', '组装预览', '预览', 'play'],
 ]
 export const fields = {
+  dialogue_chats: '传话筒 · 私聊名单',
   active_chats: '主动消息 · 私聊名单',
   active_min: '最短随机间隔（分钟）',
   active_max: '最长随机间隔（分钟）',
@@ -159,8 +160,8 @@ function applyEdits(obj) {
 }
 export function changed(key) {
   const saved = snapshot.value.values[key]
-  if (key === 'active_chats') {
-    const current = draft.active_chats
+  if (Array.isArray(saved)) {
+    const current = draft[key]
     return current.length !== saved.length || current.some((v, i) => v !== saved[i])
   }
   return draft[key] !== saved

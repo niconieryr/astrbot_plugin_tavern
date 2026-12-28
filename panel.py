@@ -8,6 +8,7 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request, stream_response
 
 from .guides import MODULES, SLOTS, overrides
+from .dialogue_card import MOODS
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
 from .inspection import chat_identity, clean
@@ -94,6 +95,13 @@ def validate(values):
         if isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     proactive_settings(values)
+    chats = values["dialogue_chats"]
+    if (
+        any(not isinstance(v, str) or not ORIGIN.fullmatch(v) for v in chats)
+        or len(set(chats)) != len(chats)
+        or len("\n".join(chats)) > 32000
+    ):
+        raise ValueError("传话筒名单无效或重复，请重新选择 QQ 私聊。")
     if not 0 <= values["url_context_proxy_port"] <= 65535:
         raise ValueError("网页访问跳转代理端口应在 0 到 65535 之间。")
     if not 500 <= values["say_interval_ms"] <= 60000:
@@ -265,6 +273,7 @@ class Panel:
     def register(self):
         for path, handler, method, title in (
             ("settings", self.settings, "GET", "读取酒馆设置"),
+            ("dialogue", self.dialogue, "POST", "预览传话筒立绘对话"),
             ("private_sessions", self.private_sessions, "GET", "选择已记录的 QQ 私聊"),
             ("proactive", self.proactive, "GET", "查看私聊主动消息任务"),
             ("control", self.control, "POST", "管理私聊主动消息任务"),
@@ -496,6 +505,22 @@ class Panel:
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
         return json_response({"sessions": items}, headers={"Cache-Control": "no-store"})
+
+    async def dialogue(self):
+        data = await request.json(default={})
+        if self.closed or not isinstance(data, dict):
+            return error_response("请刷新后重试。", status_code=200)
+        text, emotion = data.get("text"), data.get("emotion")
+        if not isinstance(text, str) or not text.strip() or len(text) > 800:
+            return error_response("请输入 1 至 800 个字。", status_code=200)
+        if emotion not in (None, "neutral", *MOODS):
+            return error_response("请选择已有表情。", status_code=200)
+        try:
+            image = await self.plugin.dialogue.card(text, emotion)
+        except Exception as exc:  # noqa: BLE001 - never expose server asset paths
+            logger.warning("传话筒预览失败 (%s)", type(exc).__name__)
+            return error_response("请检查服务器上的中文字体和立绘文件。", status_code=200)
+        return json_response({"image": image}, headers={"Cache-Control": "no-store"})
 
     async def proactive(self):
         if self.closed:

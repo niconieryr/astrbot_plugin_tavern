@@ -1,10 +1,20 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { bridge } from './common'
 import { draft } from './store'
 
 const sessions = defineModel('sessions', { required: true })
-defineProps({ label: { type: Function, required: true } })
+const props = defineProps({
+  label: { type: Function, required: true },
+  field: { type: String, default: 'active_chats' },
+  title: { type: String, default: '允许安安主动联系的会话' },
+  empty: { type: String, default: '尚未选择会话。名单为空时，安安不会主动发消息。' },
+})
+const titleId = useId()
+const chats = computed({
+  get: () => draft[props.field],
+  set: value => { draft[props.field] = value },
+})
 const dialog = ref()
 const selected = ref([])
 const query = ref('')
@@ -33,26 +43,26 @@ async function refresh() {
   }
 }
 function open() {
-  selected.value = [...new Set(draft.active_chats)]
+  selected.value = [...new Set(chats.value)]
   query.value = ''
   limit.value = 50
   dialog.value.showModal()
   refresh()
 }
 function confirm() {
-  draft.active_chats = [...selected.value]
+  chats.value = [...selected.value]
   dialog.value.close()
 }
-if (draft.active_chats.length) refresh()
+if (chats.value.length) refresh()
 </script>
 
 <template>
   <div class="row wrap">
-    <h3>允许安安主动联系的会话 <span class="tag">{{ draft.active_chats.length }}</span></h3>
+    <h3>{{ title }} <span class="tag">{{ chats.length }}</span></h3>
     <button aria-haspopup="dialog" @click="open"><Ico name="users" />选择会话</button>
   </div>
-  <div class="dm-list" v-if="draft.active_chats.length">
-    <div v-for="(origin, i) in draft.active_chats" :key="i" class="dm-item dm-target">
+  <div class="dm-list" v-if="chats.length">
+    <div v-for="(origin, i) in chats" :key="i" class="dm-item dm-target">
       <div class="row">
         <span class="flex">
           <strong>{{ label(origin) }}</strong>
@@ -60,17 +70,17 @@ if (draft.active_chats.length) refresh()
           <small v-if="!String(origin).includes(':FriendMessage:')" class="warning">非私聊，已忽略。请移除后再保存。</small>
         </span>
         <button class="plain" :aria-label="'移除 ' + origin"
-          @click="draft.active_chats = draft.active_chats.filter((_, index) => index !== i)">
+          @click="chats = chats.filter((_, index) => index !== i)">
           <Ico name="close" />
         </button>
       </div>
       <slot :origin="origin" />
     </div>
   </div>
-  <p v-else>尚未选择会话。名单为空时，安安不会主动发消息。</p>
-  <dialog ref="dialog" class="dm-picker" aria-labelledby="dm-title">
+  <p v-else>{{ empty }}</p>
+  <dialog ref="dialog" class="dm-picker" :aria-labelledby="titleId">
     <div class="pane-bar">
-      <h2 id="dm-title">选择会话来源</h2>
+      <h2 :id="titleId">选择会话来源</h2>
       <span class="tag">QQ 私聊</span>
       <button class="plain end" aria-label="关闭会话选择" @click="dialog.close()"><Ico name="close" /></button>
     </div>
