@@ -6,6 +6,7 @@ import Inspector from './Inspector.vue'
 import Guide from './Guide.vue'
 import Library from './Library.vue'
 import Policy from './Policy.vue'
+import Proactive from './Proactive.vue'
 import Lab from './Lab.vue'
 
 const review = ref(),
@@ -129,6 +130,7 @@ onMounted(() => {
         <div data-view="guide" v-show="ui.page === 'guide'"><Guide /></div>
         <div data-view="data" v-show="ui.page === 'data'"><Library /></div>
         <div data-view="policy" v-show="ui.page === 'policy'"><Policy /></div>
+        <div data-view="proactive" v-if="ui.page === 'proactive'"><Proactive /></div>
         <div data-view="lab" v-show="ui.page === 'lab'"><Lab /></div>
       </main>
       <div v-else class="empty">

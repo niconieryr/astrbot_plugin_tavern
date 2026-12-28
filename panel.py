@@ -18,6 +18,7 @@ from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
+from .proactive import settings as proactive_settings
 
 
 def validate(values):
@@ -32,6 +33,7 @@ def validate(values):
             raise ValueError(f"请检查「{spec['description']}」的取值。")
         if isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
+    proactive_settings(values)
     if not 500 <= values["say_interval_ms"] <= 60000:
         raise ValueError("发送间隔应在 500 到 60000 毫秒之间。")
     if not 1 <= values["scan"] <= 12:
@@ -200,6 +202,8 @@ class Panel:
     def register(self):
         for path, handler, method, title in (
             ("settings", self.settings, "GET", "读取酒馆设置"),
+            ("proactive", self.proactive, "GET", "查看私聊主动消息任务"),
+            ("control", self.control, "POST", "管理私聊主动消息任务"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
             ("detail", self.detail, "POST", "查看单次模型请求和输出"),
             ("chat", self.chat, "POST", "按对话读取透视记录"),
@@ -389,6 +393,28 @@ class Panel:
             return error_response("插件已重载，请刷新页面。", status_code=200)
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})
 
+    async def proactive(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        return json_response(
+            {"tasks": self.plugin.proactive.status()},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def control(self):
+        data = await request.json(default={})
+        if (
+            self.closed
+            or not isinstance(data, dict)
+            or data.get("revision") != self.snapshot()["revision"]
+        ):
+            return error_response("配置有变化，请重新载入。", status_code=200)
+        try:
+            await self.plugin.proactive.control(data.get("origin"), data.get("action"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=200)
+        return await self.proactive()
+
     async def simulate(self):
         data = await request.json(default={})
         try:
@@ -423,6 +449,10 @@ class Panel:
             return error_response(
                 "写入失败，已保留上次设置，请稍后再试。", status_code=200
             )
+        if getattr(self.plugin, "proactive", None):
+            await self.plugin.proactive.configure()
+            if any(before.get(k) != values[k] for k in ("mode", "routes")):
+                await self.plugin.proactive.mode_changed()
         if before.get("inspect_body") and not values["inspect_body"]:
             for turn in self.plugin.bridge.active.values():
                 turn.config["inspect_body"] = False

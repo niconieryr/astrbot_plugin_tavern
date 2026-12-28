@@ -1,0 +1,159 @@
+<script setup>
+import { computed, ref, watch, onUnmounted } from 'vue'
+import { draft, snapshot, ask, ui, notify, go } from './store'
+import { bridge } from './common'
+import Desk from './Desk.vue'
+
+const sections = [
+  ['chats', '私聊名单', 'users'],
+  ['time', '时间与频率', 'timer'],
+  ['prompt', '主动提示词', 'pen'],
+]
+const section = ref('chats')
+const rows = ref([])
+const error = ref('')
+const loading = ref(false)
+const query = ref('')
+const current = computed(() => sections.find(([key]) => key === section.value))
+const filtered = computed(() => rows.value.filter(r => r.origin.includes(query.value.trim())))
+const dirty = computed(() => Object.keys(draft).some(k =>
+  (k.startsWith('active_') || k === 'routes' || k === 'mode') && draft[k] !== snapshot.value.values[k]))
+const when = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+})
+const now = ref(Date.now())
+function countdown(due) {
+  const seconds = Math.ceil(due - now.value / 1000)
+  if (seconds <= 0) return '正在处理'
+  if (seconds < 60) return seconds + ' 秒后'
+  const minutes = Math.ceil(seconds / 60)
+  if (minutes < 60) return minutes + ' 分钟后'
+  const rest = minutes % 60
+  return Math.floor(minutes / 60) + ' 小时' + (rest ? ' ' + rest + ' 分钟' : '') + '后'
+}
+let serial = 0
+let timer
+async function refresh(origin, action) {
+  if (action && (loading.value || dirty.value)) return
+  clearTimeout(timer)
+  const id = ++serial
+  loading.value = true
+  try {
+    const data = action
+      ? await bridge.apiPost('control', { origin, action, revision: snapshot.value.revision })
+      : await bridge.apiGet('proactive')
+    if (id !== serial) return
+    if (!Array.isArray(data?.tasks)) throw Error('未能读取任务，请刷新后重试。')
+    now.value = Date.now()
+    rows.value = [...data.tasks]
+    if (rows.value.length <= 3) query.value = ''
+    error.value = ''
+    if (action) notify(action === 'send' ? '已提交主动联系，请查看任务状态。' : '已更新任务。')
+  } catch (e) {
+    if (id === serial) error.value = e.message || '操作失败，请重新载入。'
+  } finally {
+    if (id === serial) {
+      loading.value = false
+      timer = setTimeout(() => refresh(), action === 'send' ? 1500 : 10000)
+    }
+  }
+}
+function control(origin, action) {
+  if (action === 'send') {
+    ask('立即向 ' + origin + ' 发送真实私聊消息？将替换当前计划。', () => refresh(origin, action))
+  } else if (action === 'reset') {
+    ask('清零未回复次数并重新随机计时？当前预约会取消。', () => refresh(origin, action))
+  } else refresh(origin, action)
+}
+watch(snapshot, () => refresh(), { immediate: true })
+const clock = setInterval(() => now.value = Date.now(), 1000)
+onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
+</script>
+<template>
+  <Desk name="proactive" left="设置" right="任务">
+    <template #compact>
+      <select v-model="section" aria-label="主动消息设置">
+        <option v-for="[key, title] in sections" :key="key" :value="key">{{ title }}</option>
+      </select>
+    </template>
+    <template #rail>
+      <div class="rail-top"><h2>主动消息</h2></div>
+      <div class="rail-list">
+        <button v-for="[key, title, icon] in sections" class="item" :key="key"
+          :aria-current="section === key ? 'page' : null" @click="section = key">
+          <Ico :name="icon"/>{{ title }}
+        </button>
+      </div>
+      <div class="rail-bottom stack">
+        <h3>已保存的私聊</h3>
+        <p>{{ rows.length }} 个会话 · {{ rows.filter(r => r.paused).length }} 个已暂停</p>
+      </div>
+    </template>
+    <template #head><h2>{{ current[1] }}</h2><span class="tag">仅私聊</span></template>
+    <div class="pad stack" :key="section">
+      <template v-if="section === 'chats'">
+        <label for="active-chats"><h3>允许安安主动联系的会话</h3></label>
+        <p>在目标 QQ 私聊发送 /sid，复制返回的 UMO。每行一个，留空关闭全部主动消息。</p>
+        <textarea id="active-chats" rows="7" v-model="draft.active_chats" spellcheck="false"
+          placeholder="demo:FriendMessage:12345"></textarea>
+        <div class="result-box stack">
+          <h3><Ico name="chat"/>接着上次的话题聊</h3>
+          <p>安安可以在回复时约好下次联系的时间。没有预约时按随机间隔计时。对方发来消息后，取消旧计划并重新计时。</p>
+          <p>名单中的私聊也要开启酒馆。保存后默认等对方发来第一条消息。</p>
+          <button class="jump-link" @click="go('policy','sessions')">检查酒馆开关<Ico name="next"/></button>
+        </div>
+      </template>
+      <template v-else-if="section === 'time'">
+        <h3>随机间隔 · 分钟</h3>
+        <label class="row">最短<input type="number" min="1" max="2880" v-model.number="draft.active_min"/></label>
+        <label class="row">最长<input type="number" min="1" max="2880" v-model.number="draft.active_max"/></label>
+        <label class="row">连续未回复上限<input type="number" min="0" max="20" v-model.number="draft.active_limit"/></label>
+        <p>连续主动联系达到上限后，等待对方回复。多条气泡算一次，填 0 不限制。</p>
+        <label for="active-quiet"><h3>免打扰时段</h3></label>
+        <input id="active-quiet" type="text" v-model="draft.active_quiet" placeholder="23-7,12-14"/>
+        <p>按 AstrBot 时区填写整点，可跨午夜。留空关闭。预约和随机联系都遵守免打扰。</p>
+        <label class="row">无新消息时自动开始计时<input type="checkbox" role="switch" v-model="draft.active_boot"/></label>
+        <label v-if="draft.active_boot" class="row">启动后等待（分钟）<input type="number" min="1" max="2880" v-model.number="draft.active_wait"/></label>
+        <p>重载时优先恢复有效计划。开启后，等待期内没有收到消息的空闲会话会补排一次随机联系。</p>
+      </template>
+      <template v-else>
+        <p>仅在主动联系时附加。沿用当前私聊的人设、记忆、工具和分段规则，预约话题和未回复次数由系统提供。</p>
+        <textarea aria-label="主动消息提示词" rows="10" v-model="draft.active_prompt"></textarea>
+        <button class="link end" @click="draft.active_prompt = snapshot.defaults.active_prompt">恢复默认提示词</button>
+      </template>
+    </div>
+    <template #result>
+      <div class="pane-bar">
+        <h2>联系计划</h2><span class="tag">{{ rows.length }}</span>
+        <button class="plain end" :disabled="loading" aria-label="刷新任务" @click="refresh()"><Ico name="refresh"/></button>
+      </div>
+      <div class="pad stack">
+        <p class="warning" role="alert" v-if="error">{{ error }}</p>
+        <p v-if="dirty" class="warning">当前显示已保存的任务。保存或撤销草稿后可操作。</p>
+        <input v-if="rows.length > 3" type="search" v-model="query" placeholder="搜索平台或 QQ 号" aria-label="搜索任务"/>
+        <div class="result-box stack" v-if="!rows.length && !error">
+          <h3><Ico name="timer"/>{{ loading ? '正在读取任务' : '暂时没有联系计划' }}</h3>
+          <p>保存私聊名单后，这里会显示每个会话的下次联系时间、未回复次数和暂停原因。</p>
+        </div>
+        <p v-else-if="!filtered.length && !error">没有符合条件的会话。</p>
+        <article v-for="r in filtered" :key="r.origin" class="result-box stack">
+          <div class="row wrap">
+            <h3>{{ r.origin.split(':').at(-1) }}</h3>
+            <span class="tag">{{ r.paused || r.limited ? '已暂停' : r.kind || '待启动' }}</span>
+          </div>
+          <p>{{ r.origin }} · 连续未回复 {{ r.count }} 次</p>
+          <div v-if="r.due">
+            <h3>{{ countdown(r.due) }}{{ r.kind === '等待' ? '检查排期' : '联系' }}</h3>
+            <small>本地时间 {{ when.format(r.due * 1000) }}</small>
+          </div>
+          <p v-if="r.quiet || r.note">{{ [r.quiet ? '免打扰中' : '', r.note].filter(Boolean).join(' · ') }}</p>
+          <div class="actions wrap">
+            <button :disabled="loading || dirty" @click="control(r.origin, r.paused ? 'resume' : 'pause')">{{ r.paused ? '恢复' : '暂停' }}</button>
+            <button :disabled="loading || dirty || r.paused || r.kind === '生成中'" @click="control(r.origin, 'reset')">重置计时</button>
+            <button :disabled="loading || dirty || r.paused || r.quiet || r.limited || r.kind === '生成中'" @click="control(r.origin, 'send')">立即联系</button>
+          </div>
+        </article>
+      </div>
+    </template>
+  </Desk>
+</template>

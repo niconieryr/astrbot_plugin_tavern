@@ -1086,6 +1086,10 @@ dialog.review[open] {
 #photoDialog {
   max-height: 97dvh;
 }
+@media (min-width: 1130px) and (max-width: 1310px) {
+  .topbar { gap: 15px; }
+  .topbar nav button { padding-inline: 7px; }
+}
 @media (max-width: 1129px) {
   #inspector #peek {
     width: min(490px, 100vw);
@@ -1100,7 +1104,7 @@ dialog.review[open] {
     gap: 2px;
   }
 }
-@media (max-width: 995px) {
+@media (max-width: 1079px) {
   .wordmark strong,
   .topbar nav svg {
     display: none;
@@ -1112,7 +1116,7 @@ dialog.review[open] {
     padding-inline: 8px;
   }
 }
-@media (max-width: 839px) {
+@media (max-width: 899px) {
   .topbar .long {
     display: none;
   }
@@ -1207,6 +1211,9 @@ dialog.review[open] {
   .peek-head h2 {
     font-size: 15px;
   }
+}
+@media (max-width: 459px) {
+  .topbar nav svg { display: none; }
 }
 @media (max-width: 419px) {
   .topbar .tools button.primary svg,

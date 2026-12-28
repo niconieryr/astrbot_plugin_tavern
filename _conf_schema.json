@@ -177,6 +177,49 @@
     "default": false,
     "hint": "仅限可信后台使用。聊天、人设、记忆、工具参数及返回经敏感字段过滤后保存在插件数据目录，同时保留来图和回图的静态预览，不自动清理。关闭后停止记录并隐藏已有详情。"
   },
+  "active_chats": {
+    "type": "text",
+    "description": "主动消息 · 私聊名单",
+    "default": "",
+    "hint": "每行一个 /sid 返回的私聊 UMO，如 demo:FriendMessage:12345。仅限已开启酒馆的 QQ 私聊。留空不发送。"
+  },
+  "active_min": {
+    "type": "int",
+    "description": "最短随机间隔（分钟）",
+    "default": 30
+  },
+  "active_max": {
+    "type": "int",
+    "description": "最长随机间隔（分钟）",
+    "default": 600
+  },
+  "active_quiet": {
+    "type": "string",
+    "description": "主动消息免打扰时段",
+    "default": "1-7",
+    "hint": "按 AstrBot 时区，支持 23-7,12-14 等跨天和多个整点时段，留空关闭。"
+  },
+  "active_limit": {
+    "type": "int",
+    "description": "连续未回复上限",
+    "default": 4,
+    "hint": "达到上限后等用户回复。0 表示不限次数。"
+  },
+  "active_boot": {
+    "type": "bool",
+    "description": "无新消息时自动开始计时",
+    "default": false
+  },
+  "active_wait": {
+    "type": "int",
+    "description": "自动开始前等待（分钟）",
+    "default": 5
+  },
+  "active_prompt": {
+    "type": "text",
+    "description": "主动消息提示词",
+    "default": "结合你们之前的聊天和现在的时间，主动找对方说点自然、有意思的话。有想跟进的事就接着聊，别假设对方刚发了消息，也别催对方回复。不要提及内部计时、工具或任务。"
+  },
   "extra": {
     "type": "text",
     "description": "末尾提醒",

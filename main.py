@@ -15,6 +15,7 @@ from .streaming import Delivery
 from .gallery import deliveries
 from .context_policy import examples_from
 from .panel import Panel
+from .proactive import KEY, ListedPrivate, Proactive
 from .pictures import SESSION
 from .ledger import Ledger
 from .message_time import event_timing, message_clock
@@ -70,6 +71,7 @@ class Tavern(Star):
         )
         self.stats = OrderedDict()
         self.panel = Panel(self)
+        self.proactive = Proactive(self)
         self.ledger = Ledger(
             StarTools.get_data_dir("astrbot_plugin_tavern") / "notes.sqlite3"
         )
@@ -87,6 +89,8 @@ class Tavern(Star):
                         "猫神引导开关迁移仅在本次加载生效 (%s)", type(exc).__name__
                     )
         self.panel.register()
+        if getattr(self, "proactive", None):
+            await self.proactive.start()
         try:
             entries(self.config.get("entries", ""))
         except ValueError as exc:
@@ -151,6 +155,8 @@ class Tavern(Star):
             )
             return
         mode, source = await self.current(event)
+        if mode == "关闭" and event.unified_msg_origin in ListedPrivate.targets:
+            await self.proactive.mode_changed(event.unified_msg_origin)
         status = f"猫神引导 · 已{mode}（{source}）"
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
@@ -165,6 +171,15 @@ class Tavern(Star):
         self.stats.move_to_end(key)
         if len(self.stats) > 256:
             self.stats.popitem(last=False)
+
+    @filter.custom_filter(ListedPrivate, priority=999)
+    async def private_message(self, event: AstrMessageEvent):
+        """Cancel an outstanding follow-up on a real private message."""
+        await self.proactive.incoming(event)
+
+    @filter.on_waiting_llm_request(priority=10000)
+    async def wake(self, event: AstrMessageEvent):
+        await self.proactive.admit(event)
 
     @filter.on_waiting_llm_request(priority=-200)
     async def presentation(self, event: AstrMessageEvent):
@@ -205,14 +220,24 @@ class Tavern(Star):
     async def prepare(self, event: AstrMessageEvent, req: ProviderRequest):
         if event.get_platform_name() not in ("aiocqhttp", "onebot"):
             return
+        meta = event.get_extra("agent_metadata")
+        proactive = isinstance(meta, dict) and KEY in meta
         timing = event_timing(event.message_obj, int(time()))
         mode, _ = await self.current(event)
         if mode == "关闭":
+            if proactive:
+                event.stop_event()
             return
         provider = await selected_provider(self.context, event)
         key = session(event)
         cid = getattr(req.conversation, "cid", None)
         config = dict(self.config)
+        if proactive:
+            if not self.proactive.prepare(event, cid, config, req):
+                event.stop_event()
+                return
+        elif event.get_extra(KEY) and event.unified_msg_origin in ListedPrivate.targets:
+            await self.proactive.offer(event, req, cid)
         for key_name, (title, _) in GROUP_FIELDS.items():
             try:
                 list(group_rows(key_name, config.get(key_name, "")))
@@ -233,6 +258,13 @@ class Tavern(Star):
             "id": str(event.get_sender_id()),
             "chat": "群聊" if event.get_group_id() else "私聊",
         }
+        if proactive:
+            sender = {
+                "name": "酒馆系统触发",
+                "id": "",
+                "chat": "私聊",
+                "recipient_id": event.get_sender_id(),
+            }
         host = self.context.get_config(event.unified_msg_origin)
         qq = provenance(event.get_messages(), sender["id"])
         if host.get("provider_settings", {}).get("datetime_system_prompt", True):
@@ -267,8 +299,13 @@ class Tavern(Star):
             except (ValueError, RecursionError):
                 pass
         if not self.bridge.start(turn, fallback_providers(self.context, host)):
+            if proactive:
+                event.stop_event()
+                return
             self.record(key, "当前供应商不适用，已沿用原请求。")
             return
+        if proactive:
+            self.proactive.active[event.unified_msg_origin]["ready"] = True
         if (
             turn.strict
             and not host.get("content_safety", {}).get("also_use_in_response")
@@ -445,5 +482,6 @@ class Tavern(Star):
 
     async def terminate(self):
         self.panel.closed = True
+        await self.proactive.close()
         self.bridge.close()
         self.stats.clear()

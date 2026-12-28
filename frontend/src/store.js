@@ -23,9 +23,18 @@ export const pages = [
   ['guide', '猫神引导', '引导', 'pen'],
   ['data', '资料注入', '资料', 'layers'],
   ['policy', '运行策略', '策略', 'tune'],
+  ['proactive', '主动消息', '主动', 'timer'],
   ['lab', '组装预览', '预览', 'play'],
 ]
 export const fields = {
+  active_chats: '主动消息 · 私聊名单',
+  active_min: '最短随机间隔（分钟）',
+  active_max: '最长随机间隔（分钟）',
+  active_quiet: '免打扰时段',
+  active_limit: '连续未回复上限',
+  active_boot: '无来信时自动计时',
+  active_wait: '自动计时前等待（分钟）',
+  active_prompt: '主动消息提示词',
   mode: '全局猫神引导',
   routes: '指定会话',
   world: '常驻背景',

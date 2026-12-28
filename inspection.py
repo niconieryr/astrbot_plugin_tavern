@@ -58,6 +58,9 @@ def clean(value, depth=0):
 
 
 def chat_identity(turn):
+    if recipient := turn.sender.get("recipient_id"):
+        # A system wakeup belongs to the existing DM. Keep the peer's nickname.
+        return room_id(turn.bot_id, "", recipient, turn.scope), ""
     key = room_id(turn.bot_id, turn.group_id, turn.sender.get("id"), turn.scope)
     name = turn.group_name if turn.group_id else turn.sender.get("name")
     return key, clean(str(name or ""))[:100].strip()
