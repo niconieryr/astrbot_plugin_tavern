@@ -15,6 +15,7 @@ from astrbot_plugin_tavern.inspection import chat_identity
 from astrbot_plugin_tavern.panel import Panel, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, SCHEMA
 from astrbot_plugin_tavern.proactive import STORE, ListedPrivate, Plan, Proactive
+from astrbot_plugin_tavern.trace_store import TraceStore
 
 DM = "demo:FriendMessage:12345"
 OTHER = "demo:FriendMessage:23456"
@@ -54,7 +55,10 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
             get_client=lambda: self.client,
         )
         self.agent = SimpleNamespace(run_turn=AsyncMock(side_effect=self.turn))
+        self.log = TraceStore()
+        self.addCleanup(self.log.close)
         self.plugin = SimpleNamespace(
+            bridge=SimpleNamespace(inspector=SimpleNamespace(store=self.log)),
             get_kv_data=AsyncMock(side_effect=self.store.get),
             put_kv_data=AsyncMock(side_effect=self.store.__setitem__),
             config=self.config,
@@ -248,6 +252,7 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.s.plans[DM].plan_id, row["plan_id"])
 
     async def test_manual_and_scheduled_requests_use_the_same_input(self):
+        self.config["inspect_body"] = True
         await self.s.incoming(self.e)
         await self.s.reserve(self.e, 5, "周末散步")
         await self.trigger()
@@ -261,6 +266,48 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(prompt, self.projected["director"])
         self.assertIn("周末散步", prompt)
         self.assertEqual(self.s.plans[DM].count, 1)
+        logs = self.log.contacts(True)
+        self.assertEqual([r["trigger"] for r in logs], ["模型预约", "手动触发"])
+        for record in logs:
+            self.assertEqual(record["topic"], "周末散步")
+            self.assertEqual(record["result"], "已发送")
+            self.assertEqual(record["sent"], 2)
+            self.assertGreater(record["at"], 0)
+            self.assertIsNone(
+                record["turn_id"]
+            )  # no inspection snapshot in the fake agent
+
+    async def test_contact_log_hides_details_and_does_not_store_uninspected_topics(
+        self,
+    ):
+        self.plugin.proactive = self.s
+        panel = Panel(self.plugin)
+        self.config["inspect_body"] = True
+        await self.s.incoming(self.e)
+        await self.s.reserve(self.e, 2, "晚饭 password=private")
+        await self.trigger()
+        first = json.loads((await panel.proactive()).body)["contacts"][0]
+        self.assertIn("晚饭", first["topic"])
+        self.assertNotIn("private", first["topic"])
+        self.config["inspect_body"] = False
+        await self.s.incoming(event_for())
+        self.s.replace(DM, Plan("88", "cid", time(), "预约", "不应记录"))
+        await self.s.tasks[DM]
+        basic = json.loads((await panel.proactive()).body)["contacts"]
+        self.assertEqual(len(basic), 2)
+        for record in basic:
+            self.assertEqual(set(record), {"at", "origin", "trigger", "result", "sent"})
+        self.assertNotIn("不应记录", str(self.log.contacts(True)))
+
+    async def test_random_timer_logs_a_single_attempt_on_provider_failure(self):
+        self.agent.run_turn.side_effect = RuntimeError("private error")
+        self.s.replace(DM, Plan("88", "cid", time(), "随机"))
+        await self.s.tasks[DM]
+        (record,) = self.log.contacts(True)
+        self.assertEqual(record["trigger"], "随机计时")
+        self.assertEqual(record["sent"], 0)
+        self.assertIn("未完成", record["result"])
+        self.assertNotIn("private error", str(record))
 
     async def test_partial_failure_does_not_look_like_a_complete_delivery(self):
         self.release.clear()
@@ -272,6 +319,8 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(pending, 2)
         self.assertIn("部分", self.s.status()[0]["manual"]["result"])
         self.assertEqual(self.s.plans[DM].count, 1)
+        self.assertEqual(self.log.contacts(True)[0]["sent"], 1)
+        self.assertIn("部分", self.log.contacts(True)[0]["result"])
 
     async def test_confirmation_expires_on_new_message_or_appointment(self):
         await self.s.incoming(self.e)
@@ -324,6 +373,7 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         self.output.assert_not_awaited()
         self.assertEqual(self.s.plans[DM].count, 0)
         self.assertEqual(self.s.status()[0]["manual"]["result"], "已中止")
+        self.assertEqual(self.log.contacts(True)[0]["result"], "已中止")
 
     async def test_change_conversation_or_bot(self):
         await self.s.incoming(self.e)

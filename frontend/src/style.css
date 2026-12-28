@@ -798,6 +798,60 @@ button.speech:hover span,
   border-radius: 10px;
   padding: 17px;
 }
+.contact-log {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.contact-list {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.contact-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  white-space: normal;
+  line-height: 1.6;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.contact-entry + .contact-entry {
+  border-top: 1px solid var(--line);
+}
+.contact-entry:focus-visible {
+  outline-offset: -3px;
+}
+.contact-body {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+}
+.contact-body time,
+.contact-link {
+  margin-left: auto;
+}
+.contact-body time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.contact-text {
+  color: var(--ink);
+  font-size: 13px;
+}
+.contact-body .contact-link,
+.contact-entry > svg {
+  color: var(--accent);
+}
+.contact-body .contact-sent {
+  color: var(--ok);
+}
 .raw {
   min-height: 315px;
   flex: 1;

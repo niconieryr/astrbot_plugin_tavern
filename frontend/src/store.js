@@ -6,6 +6,7 @@ export const snapshot = shallowRef(null)
 export const draft = shallowReactive({})
 export const ui = reactive({
   page: 'trace',
+  traceTarget: null,
   module: 'message_habits',
   data: 'entries',
   policy: 'reply',
@@ -94,6 +95,7 @@ export function enter(node) {
   animate(node, { opacity: [0.4, 1] }, { duration: 0.21, ease: [0.2, 0.68, 0.2, 1] })
 }
 export function go(page, id) {
+  if (page === 'trace') ui.traceTarget = id || null
   if (ui.page !== page) {
     ui.oldPage = ui.page
     ui.page = page

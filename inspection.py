@@ -245,6 +245,8 @@ class Inspector:
                 )
             if step["step"] == 1:
                 step.update(turn.timing)
+            if turn.sender.get("recipient_id"):
+                step["proactive"] = True
             body = capture["body"]
             images = capture.get("pictures", [])
             if body is None:

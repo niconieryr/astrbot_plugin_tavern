@@ -160,3 +160,29 @@ function resultCount(name, value) {
   if (Array.isArray(value)) return value.length + ' 项'
   return ''
 }
+
+export function toolTitle(name) {
+  if (name === 'native_media_review') return '重看媒体'
+  const titles = {
+    say: '发送消息',
+    image_search: '搜狗搜图',
+    image_extract: '网页取图',
+    image_view: '放大查看',
+    image_send: '发送选图',
+    artroom_draw: '画图',
+    artroom_selfie: '自拍',
+    artroom_edit: '改图',
+    google_search_native: 'Google 原生搜索',
+    google_url_context: 'Google 原生网页访问',
+    web_search_deepseek: 'DeepSeek 网页搜索',
+    deepseek_fetch_web_page: '读取网页',
+    recall_long_term_memory: '查询长期记忆',
+    get_group_message_history: '查询群聊历史',
+    bili_search: '搜索 B 站',
+    bili_play: '点播',
+    bili_understand: '理解视频',
+    bili_subtitle: '提取字幕',
+    bili_info: '查看视频信息',
+  }
+  return Object.hasOwn(titles, name) ? titles[name] : name
+}

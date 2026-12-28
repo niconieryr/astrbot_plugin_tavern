@@ -11,7 +11,7 @@ from astrbot.api.provider import LLMResponse
 from astrbot_plugin_tavern.bridge import Bridge, NAME
 from astrbot_plugin_tavern.preset import Turn
 from astrbot_plugin_tavern.panel import Panel
-from astrbot_plugin_tavern.trace_store import TraceStore
+from astrbot_plugin_tavern.trace_store import TraceStore, WAKE_INPUT, WAKE_SENDER
 
 WEB = "web_search_deepseek"
 OTHER = [
@@ -53,6 +53,91 @@ def reply(names):
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
+    def test_jump_to_contact_in_old_page_and_match_exact_room(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        store = b.inspector.store
+        room = "private:12:20"
+        first = turn()
+        first.sender = {"name": WAKE_SENDER, "id": "", "recipient_id": "20"}
+        first.bot_id = "12"
+        entry = {
+            "turn_id": first.turn_id,
+            "at": 123,
+            "origin": "demo:FriendMessage:20",
+            "trigger": "模型预约",
+            "topic": "天气",
+            "result": "生成中",
+            "sent": 0,
+        }
+        store.record_contact(entry)
+        b.complete(first, reply([WEB]), self.prepare(b, first))
+        b.complete(first, final("记得带伞"), self.prepare(b, first))
+        b.finish(first)
+        store.record_contact(dict(entry, result="已发送", sent=1))
+        for i in range(31):
+            normal = turn()
+            normal.bot_id = "12"
+            normal.sender["id"] = "20"
+            b.complete(normal, final(str(i)), self.prepare(b, normal))
+            b.finish(normal)
+        (record,) = store.contacts(True)
+        self.assertEqual(record["actions"], [WEB, "say"])
+        self.assertEqual(record["excerpt"], "记得带伞")
+        self.assertEqual(record["turn_id"], first.turn_id)
+        self.assertEqual(record["room"], room)
+        latest = store.feed(room=room)
+        self.assertFalse(latest["historical"])
+        self.assertFalse(any(r["proactive"] for r in latest["turns"]))
+        old = store.feed(room=room, focus=first.turn_id)
+        self.assertTrue(old["historical"])
+        (selected,) = [r for r in old["turns"] if r["proactive"]]
+        self.assertEqual(selected["turn_id"], first.turn_id)
+        self.assertEqual(selected["room_seq"], 1)
+        self.assertFalse(store.feed(room="private:13:20", focus=first.turn_id)["turns"])
+        self.assertFalse(store.feed(room=room, focus=normal.turn_id)["historical"])
+
+    def test_legacy_contacts_migrate_once_without_modifying_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chat.db"
+            b = Bridge(path)
+            store = b.inspector.store
+            for i in range(3):
+                t = turn()
+                t.bot_id = "12"
+                t.sender["id"] = "20"
+                b.complete(t, final("模拟输出"), self.prepare(b, t))
+                b.finish(t)
+                with store.db:
+                    store.db.execute(
+                        "UPDATE conversations SET sender=?, question=? WHERE turn_id=?",
+                        (
+                            "普通用户" if i == 1 else WAKE_SENDER,
+                            "普通来信" if i == 2 else WAKE_INPUT,
+                            t.turn_id,
+                        ),
+                    )
+            with store.db:
+                store.db.execute("DROP TABLE contacts")
+            raw = list(store.db.execute("SELECT * FROM requests"))
+            b.close()
+            for _ in range(2):
+                store = TraceStore(path)
+                try:
+                    (record,) = store.contacts(True)
+                    self.assertFalse(store.contacts(False))
+                    self.assertEqual(record["trigger"], "历史记录")
+                    self.assertEqual(record["result"], "发送状态未知")
+                    self.assertEqual(
+                        [r["proactive"] for r in store.feed()["turns"]],
+                        [False, False, True],
+                    )
+                    self.assertEqual(
+                        raw, list(store.db.execute("SELECT * FROM requests"))
+                    )
+                finally:
+                    store.close()
+
     def test_backfill_does_not_stream_old_pages_into_live_chat(self):
         b = Bridge()
         self.addCleanup(b.close)

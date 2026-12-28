@@ -401,6 +401,16 @@ class Panel:
         if (
             not isinstance(data, dict)
             or not isinstance(data.get("room", ""), str)
+            or not isinstance(data.get("focus", ""), str)
+            or (
+                data.get("focus")
+                and (
+                    not re.fullmatch("[0-9a-f]{32}", data["focus"])
+                    or not data.get("room")
+                    or data.get("before")
+                    or data.get("since")
+                )
+            )
             or any(
                 type(data.get(k, 0)) is not int or not 0 <= data.get(k, 0) < 2**63
                 for k in ("before", "since")
@@ -429,7 +439,11 @@ class Panel:
         choices = sorted(rooms.values(), key=lambda r: not r.get("active"))
         room = data.get("room") or (choices[0]["id"] if choices else "")
         result = await asyncio.to_thread(
-            store.feed, data.get("before", 0), data.get("since", 0), room=room
+            store.feed,
+            data.get("before", 0),
+            data.get("since", 0),
+            room=room,
+            focus=data.get("focus", ""),
         )
         if self.closed or not self.plugin.config.get("inspect_body"):
             return json_response(
@@ -439,6 +453,7 @@ class Panel:
         result["active"] = [
             {
                 "turn_id": t.turn_id,
+                "proactive": bool(t.sender.get("recipient_id")),
                 **t.timing,
                 "at": user_time(t.timing),
                 "scope": t.scope[:8],
@@ -485,8 +500,16 @@ class Panel:
     async def proactive(self):
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
+        inspect = bool(self.plugin.config.get("inspect_body"))
+        contacts = await asyncio.to_thread(
+            self.plugin.bridge.inspector.store.contacts, inspect
+        )
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        if inspect and not self.plugin.config.get("inspect_body"):
+            contacts = []
         return json_response(
-            {"tasks": self.plugin.proactive.status()},
+            {"tasks": self.plugin.proactive.status(), "contacts": contacts},
             headers={"Cache-Control": "no-store"},
         )
 

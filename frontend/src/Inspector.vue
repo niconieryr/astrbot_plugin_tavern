@@ -10,7 +10,10 @@ onMounted(() => {
 })
 watch(
   () => ui.page,
-  (p) => view.activate(p === 'trace'),
+  (p) => {
+    view.activate(p === 'trace', ui.traceTarget)
+    ui.traceTarget = null
+  },
 )
 watch(
   () => snapshot.value,

@@ -1,4 +1,4 @@
-import { requestGroups, orderedRows, resultSummary, pairLatest } from './request-groups.mjs'
+import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from './request-groups.mjs'
 import { icon, el, bridge, budgetReport, chart } from './common'
 
 // Keep the incremental log viewer mounted. Histories can be long and contain
@@ -76,6 +76,10 @@ export function attachInspector(go, modules) {
   function updateWatch() {
     stopWatch()
     if (!watching()) return
+    if (historical) {
+      liveStatus('历史记录')
+      return
+    }
     retryDelay = 1000
     liveStatus('正在连接')
     // A buffering proxy must not leave the very first screen blank.
@@ -95,6 +99,8 @@ export function attachInspector(go, modules) {
   let selectedRoom = '',
     rooms = []
   let revision = 0,
+    focusId = '',
+    historical = false,
     older = false,
     activeChat = [],
     selectedId = null,
@@ -131,6 +137,8 @@ export function attachInspector(go, modules) {
     queued = false
     closeDetail()
     feed.clear()
+    focusId = ''
+    historical = false
     revision = 0
     older = false
     activeChat = []
@@ -205,9 +213,11 @@ export function attachInspector(go, modules) {
   }
   function chooseRoom(room) {
     if (selectedRoom === room) return
+    const resume = historical
     resetChat()
     selectedRoom = room
     drawRooms()
+    if (resume) updateWatch()
     loadTraces()
   }
   $('#roomSearch').oninput = drawRooms
@@ -219,13 +229,19 @@ export function attachInspector(go, modules) {
     return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60
   }
   $('#jump').onclick = () => {
+    if (historical) {
+      resetChat()
+      updateWatch()
+      loadTraces()
+      return
+    }
     pinned = false
     scrollLatest()
     const last = [...feed.values()].filter((t) => t.latest).sort((a, b) => b.seq - a.seq)[0]
     if (last) selectPeek(last)
   }
   scroller.onscroll = () => {
-    $('#jump').hidden = nearBottom()
+    $('#jump').hidden = !historical && nearBottom()
   }
   function dateText(at) {
     return new Date(at * 1000).toLocaleDateString('zh-CN', {
@@ -387,10 +403,10 @@ export function attachInspector(go, modules) {
     if (prepend) scroller.scrollTop = top + scroller.scrollHeight - height
     else if (follow) scrollLatest()
     else scroller.scrollTop = top
-    $('#jump').hidden = nearBottom()
+    $('#jump').hidden = !historical && nearBottom()
   }
   async function loadTraces(prepend = false) {
-    if (!watching()) return
+    if (!watching() || (historical && !prepend)) return
     if ($('#refreshTraces').disabled) {
       queued = true
       return
@@ -401,6 +417,7 @@ export function attachInspector(go, modules) {
       const before = prepend ? Math.min(...[...feed.values()].map((t) => t.seq)) : 0
       const data = await bridge.apiPost('chat', {
         room: selectedRoom,
+        ...(focusId ? { focus: focusId } : {}),
         ...(prepend ? { before } : { since: revision }),
       })
       if (id !== traceId) return
@@ -427,7 +444,11 @@ export function attachInspector(go, modules) {
         closeDetail()
         changed = true
       }
-      activeChat = data.active || []
+      if (!prepend) {
+        historical = !!data.historical
+        if (historical) stopWatch()
+      }
+      activeChat = historical ? [] : data.active || []
       for (const t of data.turns) {
         if (feed.get(t.turn_id)?.revision === t.revision) continue
         changed = true
@@ -436,9 +457,23 @@ export function attachInspector(go, modules) {
       if (!prepend && revision && data.more) queued = true
       if (prepend || !revision) older = !!data.more
       if (!prepend) revision = data.revision || 0
-      const state = data.disabled ? '已暂停' : online ? '实时更新中' : '手动刷新'
-      liveStatus(state, online && !data.disabled)
+      const target = focusId
+      focusId = ''
+      if (target && feed.has(target)) {
+        pinned = true
+        peekId = target
+      }
+      const state = data.disabled ? '已暂停' : historical ? '历史记录' : online ? '实时更新中' : '手动刷新'
+      liveStatus(state, online && !data.disabled && !historical)
       if (changed) drawChat(data.disabled, prepend)
+      if (target) {
+        const node = all('.chat-pair').find(n => n.dataset.turn === target)
+        if (node) {
+          const reply = node.querySelector('.from-bot') || node
+          reply.scrollIntoView({ block: 'center' })
+          reply.querySelector('button')?.focus({ preventScroll: true })
+        } else if (!data.disabled) liveStatus('找不到这轮联系记录')
+      }
       if (selectedId && previous !== feed.get(selectedId)?.revision)
         readDetail(detailState.stepId || feed.get(selectedId).latest)
     } catch (e) {
@@ -454,7 +489,10 @@ export function attachInspector(go, modules) {
     }
   }
   $('#older').onclick = () => loadTraces(true)
-  $('#refreshTraces').onclick = () => loadTraces()
+  $('#refreshTraces').onclick = () => {
+    if (historical) $('#jump').click()
+    else loadTraces()
+  }
   function openTurn(id, row = null) {
     closeDetail()
     selectedId = id
@@ -1097,30 +1135,6 @@ export function attachInspector(go, modules) {
       const tools = steps.flatMap((s) => s.tools.filter((name) => name !== 'soliumbra_reply'))
       return { ...group, last, tools, partial: steps.length !== last.step }
     })
-  }
-  function toolTitle(name) {
-    if (name === 'native_media_review') return '重看媒体'
-    const titles = {
-      image_search: '搜狗搜图',
-      image_extract: '网页取图',
-      image_view: '放大查看',
-      image_send: '发送选图',
-      artroom_draw: '画图',
-      artroom_selfie: '自拍',
-      artroom_edit: '改图',
-      google_search_native: 'Google 原生搜索',
-      google_url_context: 'Google 原生网页访问',
-      web_search_deepseek: 'DeepSeek 网页搜索',
-      deepseek_fetch_web_page: '读取网页',
-      recall_long_term_memory: '查询长期记忆',
-      get_group_message_history: '查询群聊历史',
-      bili_search: '搜索 B 站',
-      bili_play: '点播',
-      bili_understand: '理解视频',
-      bili_subtitle: '提取字幕',
-      bili_info: '查看视频信息',
-    }
-    return Object.hasOwn(titles, name) ? titles[name] : name
   }
   function stepTitle(step) {
     const native = step.tools?.filter(nativeTool) || []
@@ -2465,6 +2479,7 @@ export function attachInspector(go, modules) {
       author.title = bot ? botId() : authorLabel(row)
       who.append(author)
       if (bot) who.append(el('span', 'BOT', 'bot-badge'))
+      if (bot && turn.proactive) who.append(el('span', '主动消息', 'chat-tag proactive-tag'))
       if (tag) who.append(el('span', tag, 'chat-tag'))
       who.append(el('time', stamp))
       if (!bot && processingDelay(row)) who.title = processingDelay(row)
@@ -2888,18 +2903,27 @@ export function attachInspector(go, modules) {
     pinned = false
   let savedScroll = 0
   return {
-    activate(show) {
+    activate(show, target) {
       if (!show) savedScroll = scroller.scrollTop
       lens.hidden = !show
-      if (show) scroller.scrollTop = savedScroll
+      if (show && target) {
+        resetChat()
+        selectedRoom = target.room
+        focusId = target.turn_id
+        $('#roomSearch').value = ''
+        $('.lens-filters [data-kind=""]').click()
+        loadTraces()
+      } else if (show) scroller.scrollTop = savedScroll
       updateWatch()
     },
     reload(reset) {
       if (reset) {
+        const resume = historical
         resetChat()
         rooms = []
         selectedRoom = ''
         drawRooms()
+        if (resume) updateWatch()
       }
       if (watching()) loadTraces()
     },

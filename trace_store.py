@@ -13,6 +13,9 @@ from .input_view import describe, input_steps, new_inputs
 from .message_time import timing_fields, user_time
 from .qq_context import valid_id
 
+WAKE_INPUT = "【系统触发：安安主动联系，本轮无用户来信】"
+WAKE_SENDER = "酒馆系统触发"
+
 
 def room_id(bot, group, sender, scope):
     target = group or sender
@@ -25,6 +28,22 @@ def encode(value):
     return json.dumps(
         value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
     ).encode()
+
+
+def contact_actions(steps):
+    """Only name observable actions. Never retain tool arguments or reasoning."""
+    actions = []
+    for step in steps:
+        if step.get("speech"):
+            actions.append("say")
+        actions.extend(
+            name
+            for name in step.get("tools", [])
+            if isinstance(name, str) and name != "soliumbra_reply"
+        )
+        if step.get("transport") in ("结构化回复", "纯文本"):
+            actions.append("say")
+    return [name[:64] for name in actions[:16]]
 
 
 class TraceStore:
@@ -97,6 +116,83 @@ class TraceStore:
             self.db.execute(
                 "CREATE INDEX IF NOT EXISTS room_changes ON conversations(room,revision)"
             )
+            self._init_contacts()
+
+    def _init_contacts(self):
+        if self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='contacts'"
+        ).fetchone():
+            self.db.execute(
+                "UPDATE contacts SET result='上次运行中断' WHERE result='生成中'"
+            )
+            return
+        self.db.execute("""
+            CREATE TABLE contacts(
+                turn_id TEXT PRIMARY KEY, at REAL, origin TEXT, trigger TEXT,
+                topic TEXT, result TEXT, sent INTEGER, summary TEXT, actions BLOB
+            )
+        """)
+        self.db.execute("CREATE INDEX contact_time ON contacts(at DESC)")
+        # Only pre-upgrade snapshots lack an explicit turn marker. The old
+        # synthetic input has both a dedicated sender and an exact message.
+        for uid, at, latest, meta in self.db.execute(
+            """SELECT c.turn_id,c.at,c.latest,r.meta FROM conversations c
+               JOIN requests r ON r.turn_id=c.turn_id AND r.step=1
+               WHERE c.room LIKE 'private:%' AND c.sender=? AND c.question=?""",
+            (WAKE_SENDER, WAKE_INPUT),
+        ):
+            actions = []
+            try:
+                at = user_time(json.loads(meta)) or at
+                output = self.get(latest)["output"]
+                summary = output.get("summary", "")
+                actions = contact_actions(self.steps(latest))
+            except (ValueError, TypeError, KeyError, AttributeError, zlib.error):
+                summary = ""
+            self.db.execute(
+                """INSERT INTO contacts(turn_id,at,trigger,result,summary,actions)
+                   VALUES(?,?,'历史记录','发送状态未知',?,?)""",
+                (
+                    uid,
+                    at,
+                    summary[:200] if isinstance(summary, str) else "",
+                    encode(actions),
+                ),
+            )
+
+    def record_contact(self, entry):
+        with self.lock, self.db:
+            self.db.execute(
+                """INSERT INTO contacts(turn_id,at,origin,trigger,topic,result,sent)
+                   VALUES(:turn_id,:at,:origin,:trigger,:topic,:result,:sent)
+                   ON CONFLICT(turn_id) DO UPDATE SET result=excluded.result,
+                       sent=excluded.sent WHERE contacts.result='生成中'""",
+                entry,
+            )
+
+    def contacts(self, inspect):
+        # Read bounded previews, never decode full request bodies on a poll.
+        with self.lock:
+            if not inspect:
+                return [
+                    dict(r)
+                    for r in self.db.execute("""
+                        SELECT at,origin,trigger,result,sent FROM contacts
+                        WHERE origin IS NOT NULL ORDER BY at DESC LIMIT 100
+                    """)
+                ]
+            return [
+                dict(r, actions=json.loads(r["actions"] or "[]"))
+                for r in self.db.execute("""
+                    SELECT h.at,h.origin,h.trigger,h.topic,h.result,h.sent,
+                           c.turn_id,c.room,n.name,h.actions,h.summary,
+                           CASE WHEN NOT coalesce(length(h.summary),0)
+                                THEN substr(c.answer,1,120) END AS excerpt
+                    FROM contacts h LEFT JOIN conversations c USING(turn_id)
+                    LEFT JOIN room_names n ON n.room=c.room
+                    ORDER BY h.at DESC LIMIT 100
+                """)
+            ]
 
     def bind_room(self, scope, room, name=""):
         """Link a verified AstrBot conversation to its QQ chat, never by nickname."""
@@ -248,6 +344,16 @@ class TraceStore:
                 )
                 if not cur.rowcount:
                     return
+                if step.get("proactive"):
+                    summary = data["output"].get("summary", "")
+                    self.db.execute(
+                        "UPDATE contacts SET summary=?,actions=? WHERE turn_id=?",
+                        (
+                            summary.strip()[:200] if isinstance(summary, str) else "",
+                            encode(contact_actions(self.steps(key))),
+                            uid,
+                        ),
+                    )
                 for record in pictures:
                     self._link(key, *record)
                 calls = sum(
@@ -297,11 +403,24 @@ class TraceStore:
             )
             self.bump(step["turn_id"])
 
-    def feed(self, before=0, since=0, limit=20, *, room=None):
+    def feed(self, before=0, since=0, limit=20, *, room=None, focus=""):
         with self.lock:
             if room is None:
                 rooms = self.rooms()
                 room = rooms[0]["id"] if rooms else ""
+            # Jump directly into an older page without walking or decompressing
+            # every intervening request. Keep the normal live page when possible.
+            historical = False
+            if focus:
+                newer = self.db.execute(
+                    """SELECT seq FROM conversations WHERE room=? AND seq>(
+                           SELECT seq FROM conversations WHERE room=? AND turn_id=?)
+                       ORDER BY seq LIMIT ?""",
+                    (room, room, focus, limit),
+                ).fetchall()
+                if len(newer) == limit:
+                    before = newer[limit // 2][0]
+                    historical = True
             # A backfill can make an old turn newer than the entire first page.
             # Establish the room cursor before reading the page under the same
             # writer lock. Incremental pages must still advance one batch at a time.
@@ -335,6 +454,18 @@ class TraceStore:
             latest = self.get(row["latest"])
             steps = self.steps(row["latest"])
             first = steps[0]
+            row["proactive"] = bool(first.get("proactive"))
+            if (
+                not row["proactive"]
+                and row["sender"] == WAKE_SENDER
+                and row["question"] == WAKE_INPUT
+            ):
+                with self.lock:
+                    row["proactive"] = bool(
+                        self.db.execute(
+                            "SELECT 1 FROM contacts WHERE turn_id=?", (row["turn_id"],)
+                        ).fetchone()
+                    )
             if first["step"] == 1:
                 row.update(timing_fields(first))
                 row["at"] = user_time(first) or row["at"]
@@ -431,6 +562,7 @@ class TraceStore:
                         pictures.append(image)
         return dict(
             room=room,
+            historical=historical,
             turns=result,
             more=len(rows) > limit,
             revision=max([cursor] + [r["revision"] for r in result]),

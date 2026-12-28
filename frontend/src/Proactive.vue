@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch, onUnmounted } from 'vue'
 import { draft, snapshot, ask, changed, notify, go } from './store'
 import { bridge } from './common'
+import { toolTitle } from './request-groups.mjs'
 import Desk from './Desk.vue'
 import SessionPicker from './SessionPicker.vue'
 
@@ -12,6 +13,8 @@ const sections = [
 ]
 const section = ref('chats')
 const rows = ref([])
+const contacts = shallowRef([])
+const shown = ref(5)
 const error = ref('')
 const loading = ref(false)
 const query = ref('')
@@ -21,6 +24,10 @@ const tasks = computed(() => new Map(rows.value.map(row => [row.origin, row])))
 function label(origin) {
   const item = sessions.value.get(origin)
   return item?.alias || item?.name || String(origin).split(':').at(-1)
+}
+function contactName(row) {
+  if (row.origin && sessions.value.has(row.origin)) return label(row.origin)
+  return row.name || label(row.origin || row.room)
 }
 const filtered = computed(() => rows.value.filter(({ origin }) => {
   const item = sessions.value.get(origin)
@@ -61,11 +68,12 @@ function countdown(due) {
 }
 let serial = 0
 let timer
-async function refresh(origin, action, planId) {
+async function refresh({ origin, action, planId, silent = false } = {}) {
   if (action && dirty.value) return
   clearTimeout(timer)
   const id = ++serial
-  loading.value = true
+  // A background read must not toggle every button's disabled state.
+  loading.value = !silent
   try {
     const data = action
       ? await bridge.apiPost('control', { origin, action, plan_id: planId, revision: snapshot.value.revision })
@@ -74,6 +82,7 @@ async function refresh(origin, action, planId) {
     if (!Array.isArray(data?.tasks)) throw Error('未能读取任务，请刷新后重试。')
     now.value = Date.now()
     rows.value = [...data.tasks]
+    contacts.value = data.contacts || []
     if (rows.value.length <= 3) query.value = ''
     error.value = ''
     if (action) notify(action === 'send' ? '已提交一次主动消息请求。' : '已更新任务。')
@@ -85,8 +94,8 @@ async function refresh(origin, action, planId) {
   } finally {
     if (id === serial) {
       loading.value = false
-      const running = rows.value.some(r => r.manual?.result === '生成中')
-      timer = setTimeout(() => refresh(), running || action === 'send' ? 1500 : 10000)
+      const running = rows.value.some(r => r.kind === '生成中')
+      timer = setTimeout(() => refresh({ silent: true }), running || action === 'send' ? 1500 : 10000)
     }
   }
 }
@@ -96,12 +105,15 @@ function control(origin, action) {
     if (blocked(row)) return
     const hint = row.kind === '预约' ? '本次会提前执行已有预约。' : ''
     ask('立即为「' + label(origin) + '」生成一次主动消息并发到 QQ 私聊（' + origin +
-      '）？' + hint + '发送后按原规则重新计时或等待对方回复。', () => refresh(origin, action, row.plan_id))
+      '）？' + hint + '发送后按原规则重新计时或等待对方回复。', () => refresh({ origin, action, planId: row.plan_id }))
   } else if (action === 'reset') {
-    ask('清零未回复次数并重新随机计时？当前预约会取消。', () => refresh(origin, action))
-  } else refresh(origin, action)
+    ask('清零未回复次数并重新随机计时？当前预约会取消。', () => refresh({ origin, action }))
+  } else refresh({ origin, action })
 }
-watch(snapshot, () => refresh(), { immediate: true })
+watch(snapshot, () => {
+  if (!snapshot.value.values.inspect_body) contacts.value = []
+  refresh()
+}, { immediate: true })
 const clock = setInterval(() => now.value = Date.now(), 1000)
 onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
 </script>
@@ -137,6 +149,39 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
           </div>
         </SessionPicker>
         <p class="warning dm-error" role="alert" v-if="error">{{ error }}</p>
+        <section class="contact-log" aria-labelledby="contact-title">
+          <div class="row wrap">
+            <h3 id="contact-title"><Ico name="timer"/>联系记录 <span class="tag">{{ contacts.length }}</span></h3>
+            <small>最近 100 次 · 本地时间</small>
+          </div>
+          <p v-if="!snapshot.values.inspect_body">已关闭透视记录，仅显示联系时间、触发方式和发送状态。</p>
+          <p v-if="!contacts.length && !loading && !error">还没有联系记录。自动联系和手动触发都会显示在这里。</p>
+          <div v-if="contacts.length" class="contact-list">
+            <component v-for="r in contacts.slice(0, shown)" :key="r.turn_id || r.origin + r.at"
+              :is="r.turn_id ? 'button' : 'div'" class="contact-entry"
+              :title="r.turn_id ? '在上下文透视中查看这一轮' : undefined"
+              @click="r.turn_id && go('trace', { room: r.room, turn_id: r.turn_id })">
+              <span class="contact-body">
+                <span class="actions wrap">
+                  <strong>{{ contactName(r) }}</strong>
+                  <span class="tag">{{ r.trigger }}</span>
+                  <time>{{ when.format(r.at * 1000) }}</time>
+                </span>
+                <span v-if="r.topic" class="contact-text">预约跟进 · {{ r.topic }}</span>
+                <span v-if="r.actions?.length" class="contact-text">模型决策 · {{ r.actions.map(toolTitle).join(' → ') }}</span>
+                <span v-if="r.summary || r.excerpt" class="contact-text">{{ r.summary ? '模型小总结' : '回复摘录' }} · {{ r.summary || r.excerpt }}</span>
+                <span class="actions wrap">
+                  <small>{{ r.origin || r.room?.split(':').at(-1) }}</small>
+                  <small :class="{ 'contact-sent': r.result === '已发送' }">{{ r.result }}{{ r.sent ? (r.result === '已发送' ? ' ' + r.sent + ' 条' : '（已发 ' + r.sent + ' 条）') : '' }}</small>
+                  <small v-if="r.turn_id" class="contact-link">查看透视</small>
+                  <small v-else-if="snapshot.values.inspect_body && r.result !== '生成中'">无透视详情</small>
+                </span>
+              </span>
+              <Ico v-if="r.turn_id" name="next"/>
+            </component>
+          </div>
+          <button class="link" v-if="shown < contacts.length" @click="shown += 10">加载更多记录</button>
+        </section>
         <div class="result-box stack">
           <h3><Ico name="chat"/>接着上次的话题聊</h3>
           <p>安安可以在回复时约好下次联系的时间。没有预约时按随机间隔计时。对方发来消息后，取消旧计划并重新计时。</p>

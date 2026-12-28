@@ -1414,6 +1414,11 @@ details[open] > summary > .msg-preview {
   background: none;
   padding: 0;
 }
+.who .proactive-tag {
+  order: -1;
+  color: var(--ok);
+  font-weight: 600;
+}
 #chatFeed .bubble {
   border-radius: 4px 17px 17px 17px;
   border: 1px solid var(--line);

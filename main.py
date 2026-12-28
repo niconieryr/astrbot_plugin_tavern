@@ -16,6 +16,7 @@ from .gallery import deliveries
 from .context_policy import examples_from
 from .panel import Panel
 from .proactive import KEY, ListedPrivate, Proactive, chat_list
+from .trace_store import WAKE_SENDER
 from .pictures import SESSION
 from .ledger import Ledger
 from .message_time import event_timing, message_clock
@@ -262,7 +263,7 @@ class Tavern(Star):
         }
         if proactive:
             sender = {
-                "name": "酒馆系统触发",
+                "name": WAKE_SENDER,
                 "id": "",
                 "chat": "私聊",
                 "recipient_id": event.get_sender_id(),
@@ -292,6 +293,8 @@ class Tavern(Star):
             examples=examples_from(req.contexts),
             artroom=event.get_extra(SESSION),
         )
+        if proactive:
+            turn.turn_id = self.proactive.active[event.unified_msg_origin]["turn_id"]
         original = getattr(req.conversation, "history", None)
         if isinstance(original, str) and original:
             try:

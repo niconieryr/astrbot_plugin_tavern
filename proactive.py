@@ -14,7 +14,9 @@ from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.agents import PlainInput
 from astrbot.api.event import filter
 
+from .inspection import clean
 from .preset import DEFAULTS, digest, mode_name, route
+from .trace_store import WAKE_INPUT
 
 PLUGIN = "astrbot_plugin_tavern"
 KEY = PLUGIN + ":proactive"
@@ -399,7 +401,7 @@ class Proactive:
                 getattr(message, "chain", None)
                 and getattr(message, "type", "") != "tool_call"
             ):
-                state["sent"] = True
+                state["sent"] += 1
             return result
 
         event.send = checked
@@ -446,7 +448,7 @@ class Proactive:
         account = await asyncio.wait_for(platform.get_client().get_login_info(), 10)
         return str(account.get("user_id", ""))
 
-    async def dispatch(self, origin, p):
+    async def dispatch(self, origin, p, contact):
         bot = await self.account(origin)
         if not bot:
             return self.next_plan(p, "QQ 适配器不可用")
@@ -470,7 +472,13 @@ class Proactive:
         p.cid = cid
         if not await self.valid(origin, p):
             return self.next_plan(p, "本次已跳过")
-        state = {"plan": p, "id": token_hex(16), "ready": False, "sent": False}
+        state = {
+            "plan": p,
+            "id": token_hex(16),
+            "turn_id": contact["turn_id"],
+            "ready": False,
+            "sent": 0,
+        }
         self.active[origin] = state
         # Consume the persisted deadline before invoking the agent. Never replay
         # a possibly delivered turn after a reload or an unclean shutdown.
@@ -483,9 +491,7 @@ class Proactive:
             run = await self.ctx.agent.run_turn(
                 umo=origin,
                 conversation_id=cid,
-                input_message=[
-                    PlainInput(text="【系统触发：安安主动联系，本轮无用户来信】")
-                ],
+                input_message=[PlainInput(text=WAKE_INPUT)],
                 metadata={KEY: state["id"]},
             )
             await run.result()
@@ -493,12 +499,23 @@ class Proactive:
             if run is not None and not run.done:
                 await run.cancel()
             raise
+        finally:
+            contact["sent"] = state["sent"]
         if not state["sent"]:
             return self.next_plan(p, "未确认发出，已重新计时")
         return self.next_plan(replace(p, count=p.count + 1))
 
+    async def record(self, contact):
+        try:
+            store = self.plugin.bridge.inspector.store
+            await asyncio.to_thread(store.record_contact, dict(contact))
+        except Exception as exc:  # noqa: BLE001 - recording must never retry a delivery
+            logger.warning("主动联系记录保存失败 (%s)", type(exc).__name__)
+
     async def work(self, origin, plan, *, manual=False):
         failed = False
+        contact = None
+        result = None
         try:
             if not manual:
                 await asyncio.sleep(max(0, plan.due - time()))
@@ -509,24 +526,46 @@ class Proactive:
             elif self.quiet(origin):
                 result = self.next_plan(plan, "免打扰，已重新计时")
             else:
-                result = await self.dispatch(origin, plan)
+                trigger = "模型预约" if plan.kind == "预约" else "随机计时"
+                inspect = self.plugin.config.get("inspect_body")
+                contact = {
+                    "turn_id": token_hex(16),
+                    "at": time(),
+                    "origin": origin,
+                    "trigger": "手动触发" if manual else trigger,
+                    "topic": clean(plan.topic) if inspect else "",
+                    "result": "生成中",
+                    "sent": 0,
+                }
+                await self.record(contact)
+                if self.current(origin, plan):
+                    result = await self.dispatch(origin, plan, contact)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - third-party provider and adapter errors
             logger.warning("酒馆主动联系未完成 (%s)", type(exc).__name__)
             failed = True
-            sent = self.active.get(origin, {}).get("sent", False)
+            sent = bool(contact and contact["sent"])
             result = self.next_plan(
                 replace(plan, count=plan.count + int(sent)), "本次未完成，已重新计时"
             )
-        if self.current(origin, plan) and result:
-            if manual:
-                sent = self.active.get(origin, {}).get("sent", False)
-                if sent:
+        finally:
+            if contact:
+                if not self.current(origin, plan) or not result:
+                    outcome = (
+                        "已发出部分消息，后续已中止" if contact["sent"] else "已中止"
+                    )
+                elif contact["sent"]:
                     outcome = "已发出部分消息，本轮未完成" if failed else "已发送"
                 else:
                     outcome = result.note or "未确认发出"
-                self.manual[origin]["result"] = outcome
+                contact["result"] = outcome
+                await self.record(contact)
+        if self.current(origin, plan) and result:
+            if manual:
+                self.manual[origin]["result"] = (
+                    contact["result"] if contact else result.note
+                )
             self.replace(origin, result)
             try:
                 await self.save()
