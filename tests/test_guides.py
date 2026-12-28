@@ -130,6 +130,45 @@ class GuideChecks(unittest.TestCase):
         self.assertNotIn("guide_rules", dumps(r["messages"]))
         self.assertIn("唯一测试输入", dumps(r["messages"]))
 
+    def test_image_lookup_and_independent_overrides(self):
+        module = INDEX["image_lookup"]
+        active = simulate(config())
+        text = guide_text(active)
+        self.assertLess(
+            text.index(INDEX["web_lookup"]["text"]), text.index(module["text"])
+        )
+        self.assertLess(
+            text.index(module["text"]), text.index(INDEX["media_guide"]["text"])
+        )
+        for tool in ("image_search", "image_extract", "image_view", "image_send"):
+            self.assertEqual(module["text"].count(tool), 1)
+        edits = {"web_lookup": {"text": "自订查资料对白"}}
+        old = simulate(validate(config(b_edits=dumps(edits), structured=False)))
+        plain = old["messages"][0]
+        self.assertEqual(plain["role"], "system")
+        self.assertEqual(plain["content"].count(module["text"]), 1)
+        self.assertIn("自订查资料对白", plain["content"])
+        edits["image_lookup"] = {"text": "自订找图对白"}
+        custom = simulate(validate(config(b_edits=dumps(edits))))
+        self.assertEqual(guide_text(custom).count("自订找图对白"), 1)
+        self.assertNotIn(module["text"], guide_text(custom))
+        edits["image_lookup"]["enabled"] = False
+        off = simulate(validate(config(b_edits=dumps(edits))))
+        self.assertNotIn("自订找图对白", guide_text(off))
+        self.assertIn("自订查资料对白", guide_text(off))
+        self.assertIn(INDEX["media_guide"]["text"], guide_text(off))
+        self.assertEqual(active["schema"], off["schema"])
+
+    def test_lookup_modules_keep_their_intro_when_enabled_alone(self):
+        for key in ("web_lookup", "image_lookup"):
+            with self.subTest(key=key):
+                edits = {
+                    k: {"enabled": False} for k in INDEX if k not in ("continue", key)
+                }
+                text = guide_text(simulate(config(b_edits=dumps(edits))))
+                self.assertIn(INDEX["continue"]["text"], text)
+                self.assertEqual(text.count(INDEX[key]["text"]), 1)
+
     def test_media_guide(self):
         active = simulate(config())
         text = guide_text(active)

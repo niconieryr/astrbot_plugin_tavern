@@ -276,6 +276,7 @@ function budget() {
           <button
             v-for="[id, name] of [
               ['message_habits', '发消息的习惯'],
+              ['image_lookup', '寻找与分享图片'],
               ['media_guide', '安安的眼睛和耳朵'],
               ['summary', '小总结'],
               ['tool_note', '工具调用摘要'],

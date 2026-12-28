@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { motion } from 'motion-v'
 import Desk from './Desk.vue'
+import ImageExample from './ImageExample.vue'
 import { ui, go, lab, snapshot, draft, mods, edits, source, patch, ask, enter } from './store'
 const query = ref(''),
   part = ref('text'),
@@ -13,7 +14,11 @@ const editor = ref(),
   cursor = ref(-1)
 const current = computed(() => mods.value.find((m) => m.id === ui.module) || mods.value[0])
 const media = computed(() => current.value.id === 'media_guide')
-const demo = computed(() => !!current.value.before_tool || media.value)
+const demo = computed(() => {
+  if (current.value.id === 'image_lookup') return '找图示例'
+  if (media.value) return '摘要示例'
+  return current.value.before_tool ? '分条示例' : ''
+})
 const field = computed(() => (current.value.before_tool ? part.value : 'text'))
 const text = computed({
   get: () => source(current.value, field.value),
@@ -290,7 +295,7 @@ function reset() {
             v-for="[k, name] in [
               ['part', '本段'],
               ['full', '完整预览'],
-              ...(demo ? [['demo', media ? '摘要示例' : '分条示例']] : []),
+              ...(demo ? [['demo', demo]] : []),
             ]"
             :key="k"
             :aria-pressed="view === k"
@@ -337,6 +342,7 @@ function reset() {
             <div class="separator">{{ label }}</div>
           </div>
         </template>
+        <ImageExample v-else-if="current.id === 'image_lookup'" />
         <div v-else class="stack">
           <p>固定示例 · 仅模拟开启后的呈现</p>
           <template v-if="media">
