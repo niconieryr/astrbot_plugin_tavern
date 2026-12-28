@@ -823,6 +823,86 @@ dialog.review[open] {
   display: flex;
   flex-direction: column;
 }
+.dm-picker[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(620px, 92dvh);
+  width: min(94vw, 880px);
+}
+.dm-columns {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: var(--gap);
+  padding: var(--gap);
+  min-height: 0;
+  overflow: auto;
+}
+.dm-columns section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 10px;
+}
+.dm-columns h3 {
+  min-height: 31px;
+}
+.dm-list {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dm-list > p {
+  padding: 18px 12px;
+  text-align: center;
+}
+.dm-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.dm-item + .dm-item {
+  border-top: 1px solid var(--line);
+}
+.dm-item small {
+  display: block;
+}
+label.dm-item {
+  cursor: pointer;
+  font-weight: 400;
+}
+label.dm-item:hover,
+.dm-item:has(:checked) {
+  background: var(--tint);
+  color: var(--accent);
+}
+.dm-item input[type='checkbox'] {
+  appearance: auto;
+  accent-color: var(--solid);
+  width: 17px;
+  height: 17px;
+  padding: 0;
+}
+.dm-item input[type='checkbox']:before {
+  content: none;
+}
+@media (max-width: 660px) {
+  .dm-columns {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(86px, auto) minmax(178px, 1fr);
+  }
+  .dm-columns section:first-child .dm-list {
+    max-height: 18dvh;
+  }
+  .dm-picker .pane-foot p {
+    font-size: 12px;
+  }
+}
 .diff {
   margin: 11px 0;
 }

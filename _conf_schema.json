@@ -178,10 +178,12 @@
     "hint": "仅限可信后台使用。聊天、人设、记忆、工具参数及返回经敏感字段过滤后保存在插件数据目录，同时保留来图和回图的静态预览，不自动清理。关闭后停止记录并隐藏已有详情。"
   },
   "active_chats": {
-    "type": "text",
+    "type": "list",
+    "_special": "umo",
+    "items": { "type": "string" },
     "description": "主动消息 · 私聊名单",
-    "default": "",
-    "hint": "每行一个 /sid 返回的私聊 UMO，如 demo:FriendMessage:12345。仅限已开启酒馆的 QQ 私聊。留空不发送。"
+    "default": [],
+    "hint": "可多选已开启酒馆的 QQ 私聊。群聊不会生效，留空不发送。也可在安安酒馆 → 主动消息中只看 QQ 私聊。"
   },
   "active_min": {
     "type": "int",

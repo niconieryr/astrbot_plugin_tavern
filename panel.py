@@ -18,12 +18,71 @@ from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
-from .proactive import settings as proactive_settings
+from .proactive import ORIGIN, PLATFORMS, chat_list, settings as proactive_settings
+
+
+async def private_sessions(context):
+    """Merge known QQ origins without loading history or inferring DMs from groups."""
+    bots = {
+        meta.id
+        for platform in context.platform_manager.get_insts()
+        if (meta := platform.meta()).name in PLATFORMS
+    }
+    if not bots:
+        return []
+    db = context.get_db()
+    sessions = {}
+    updated = {}
+
+    def record(origin, row):
+        if (
+            not origin
+            or not ORIGIN.fullmatch(origin)
+            or origin.partition(":")[0] not in bots
+        ):
+            return None
+        updated[origin] = max(updated.get(origin, ""), row.updated_at.isoformat())
+        return sessions.setdefault(origin, {"origin": origin, "alias": "", "name": ""})
+
+    for alias in await db.get_umo_aliases():
+        if item := record(alias.umo, alias):
+            item.update(alias=alias.user_alias or "", name=alias.auto_name or "")
+
+    size = 250
+    offset = 0
+    while True:
+        senders = await db.get_umo_senders(
+            search=":FriendMessage:", limit=size, offset=offset
+        )
+        for sender, _ in senders:
+            if item := record(sender.umo, sender):
+                item["name"] = item["name"] or sender.sender_name or ""
+        if len(senders) < size:
+            break
+        offset += size
+
+    page = 1
+    while True:
+        rows, total = await db.get_filtered_conversations(
+            page=page,
+            page_size=size,
+            platform_ids=sorted(bots),
+            message_types=["FriendMessage"],
+            include_history=False,
+            sort_by="updated_at",
+        )
+        for row in rows:
+            record(row.user_id, row)
+        if not rows or page * size >= total:
+            break
+        page += 1
+    return [sessions[key] for key in sorted(sessions, key=updated.get, reverse=True)]
 
 
 def validate(values):
     if not isinstance(values, dict) or set(values) != set(DEFAULTS):
         raise ValueError("配置字段不完整，请重新载入。")
+    values = {**values, "active_chats": chat_list(values["active_chats"])}
     for key, default in DEFAULTS.items():
         val = values[key]
         spec = SCHEMA[key]
@@ -202,6 +261,7 @@ class Panel:
     def register(self):
         for path, handler, method, title in (
             ("settings", self.settings, "GET", "读取酒馆设置"),
+            ("private_sessions", self.private_sessions, "GET", "选择已记录的 QQ 私聊"),
             ("proactive", self.proactive, "GET", "查看私聊主动消息任务"),
             ("control", self.control, "POST", "管理私聊主动消息任务"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
@@ -218,6 +278,7 @@ class Panel:
 
     def snapshot(self):
         values = {k: self.plugin.config.get(k, v) for k, v in DEFAULTS.items()}
+        values["active_chats"] = chat_list(values["active_chats"])
         values.update(normalize_switches(values))
         return {
             "values": values,
@@ -392,6 +453,18 @@ class Panel:
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def private_sessions(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        try:
+            items = await private_sessions(self.plugin.context)
+        except Exception as exc:  # noqa: BLE001 - never expose database errors in the panel
+            logger.warning("读取酒馆私聊列表失败 (%s)", type(exc).__name__)
+            return error_response("读取私聊列表失败，请刷新重试。", status_code=200)
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        return json_response({"sessions": items}, headers={"Cache-Control": "no-store"})
 
     async def proactive(self):
         if self.closed:

@@ -15,7 +15,7 @@ from .streaming import Delivery
 from .gallery import deliveries
 from .context_policy import examples_from
 from .panel import Panel
-from .proactive import KEY, ListedPrivate, Proactive
+from .proactive import KEY, ListedPrivate, Proactive, chat_list
 from .pictures import SESSION
 from .ledger import Ledger
 from .message_time import event_timing, message_clock
@@ -79,6 +79,8 @@ class Tavern(Star):
 
     async def initialize(self):
         changes = normalize_switches(self.config)
+        if isinstance(self.config.get("active_chats"), str):
+            changes["active_chats"] = chat_list(self.config["active_chats"])
         if changes:
             self.config.update(changes)
             if hasattr(self.config, "save_config"):
@@ -86,7 +88,7 @@ class Tavern(Star):
                     self.config.save_config()
                 except OSError as exc:
                     logger.warning(
-                        "猫神引导开关迁移仅在本次加载生效 (%s)", type(exc).__name__
+                        "酒馆配置迁移仅在本次加载生效 (%s)", type(exc).__name__
                     )
         self.panel.register()
         if getattr(self, "proactive", None):

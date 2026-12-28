@@ -12,7 +12,7 @@ import Lab from './Lab.vue'
 const review = ref(),
   prompt = ref(),
   appearance = ['auto', 'light', 'dark']
-const display = (v) => (typeof v === 'boolean' ? (v ? '开启' : '关闭') : String(v) || '（空）')
+const display = (v) => (Array.isArray(v) ? v.join('\n') : typeof v === 'boolean' ? (v ? '开启' : '关闭') : String(v)) || '（空）'
 function save() {
   if (changes.value.length && !ui.confirm) sync(true)
 }
@@ -38,7 +38,7 @@ onMounted(() => {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault()
-      if (!document.querySelector('.trace-host dialog[open]')) save()
+      if (!document.querySelector('main dialog[open]')) save()
     }
   })
   window.addEventListener('beforeunload', (e) => {

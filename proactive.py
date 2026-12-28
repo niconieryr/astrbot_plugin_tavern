@@ -23,8 +23,16 @@ ORIGIN = re.compile(r"[^:\s]+:FriendMessage:[1-9][0-9]{0,19}")
 PLATFORMS = ("aiocqhttp", "onebot")
 
 
-def settings(config):
+def chat_list(value):
+    """Upgrade the original newline-separated field to AstrBot's UMO list."""
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if line.strip()]
+    return value
+
+
+def settings(config, *, strict=True):
     cfg = {k: config.get(k, v) for k, v in DEFAULTS.items() if k.startswith("active_")}
+    cfg["active_chats"] = chat_list(cfg["active_chats"])
     for k, v in cfg.items():
         if type(v) is not type(DEFAULTS[k]):
             raise ValueError("主动消息配置类型有误。")
@@ -33,15 +41,17 @@ def settings(config):
     if not 0 <= cfg["active_limit"] <= 20 or not 1 <= cfg["active_wait"] <= 2880:
         raise ValueError("未回复上限应为 0 到 20，自动开始前等待应为 1 到 2880 分钟。")
     targets = set()
-    for i, raw in enumerate(cfg["active_chats"].splitlines(), 1):
-        origin = raw.strip()
-        if not origin:
-            continue
+    for i, raw in enumerate(cfg["active_chats"], 1):
+        origin = raw.strip() if isinstance(raw, str) else ""
         if not ORIGIN.fullmatch(origin) or origin in targets:
-            raise ValueError(
-                f"私聊名单第 {i} 行无效或重复，请填入 /sid 返回的私聊 UMO。"
-            )
+            if strict:
+                raise ValueError(f"私聊名单第 {i} 项无效或重复，请重新选择 QQ 私聊。")
+            # The host's general UMO picker also offers groups.
+            logger.warning("已跳过私聊名单中无效或重复的第 %d 项。", i)
+            continue
         targets.add(origin)
+    if len("\n".join(targets)) > 32000:
+        raise ValueError("私聊名单超过 32000 字，请减少会话数量。")
     hours = set()
     for interval in re.split("[,，、]", cfg["active_quiet"]):
         if not interval.strip():
@@ -140,7 +150,17 @@ class Proactive:
             await self.close()
 
     async def configure(self, saved=None):
-        config, targets, hours = settings(self.plugin.config)
+        config, targets, hours = settings(self.plugin.config, strict=False)
+        # Native settings can include other platforms. Adapters may still be
+        # starting, so use configured types and recheck the live account at send.
+        if targets:
+            excluded = {
+                p.get("id")
+                for p in self.ctx.get_config().get("platform", [])
+                if p.get("type") not in PLATFORMS
+            }
+            targets = {u for u in targets if u.partition(":")[0] not in excluded}
+        config["active_chats"] = sorted(targets)
         if self.closed:
             if self.plugin.panel.closed:
                 return

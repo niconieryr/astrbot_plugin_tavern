@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, watch, onUnmounted } from 'vue'
-import { draft, snapshot, ask, ui, notify, go } from './store'
+import { computed, ref, shallowRef, watch, onUnmounted } from 'vue'
+import { draft, snapshot, ask, changed, notify, go } from './store'
 import { bridge } from './common'
 import Desk from './Desk.vue'
+import SessionPicker from './SessionPicker.vue'
 
 const sections = [
   ['chats', '私聊名单', 'users'],
@@ -15,9 +16,17 @@ const error = ref('')
 const loading = ref(false)
 const query = ref('')
 const current = computed(() => sections.find(([key]) => key === section.value))
-const filtered = computed(() => rows.value.filter(r => r.origin.includes(query.value.trim())))
+const sessions = shallowRef(new Map())
+function label(origin) {
+  const item = sessions.value.get(origin)
+  return item?.alias || item?.name || String(origin).split(':').at(-1)
+}
+const filtered = computed(() => rows.value.filter(({ origin }) => {
+  const item = sessions.value.get(origin)
+  return [origin, item?.alias, item?.name].some(v => v?.toLowerCase().includes(query.value.trim().toLowerCase()))
+}))
 const dirty = computed(() => Object.keys(draft).some(k =>
-  (k.startsWith('active_') || k === 'routes' || k === 'mode') && draft[k] !== snapshot.value.values[k]))
+  (k.startsWith('active_') || k === 'routes' || k === 'mode') && changed(k)))
 const when = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 })
@@ -92,10 +101,7 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
     <template #head><h2>{{ current[1] }}</h2><span class="tag">仅私聊</span></template>
     <div class="pad stack" :key="section">
       <template v-if="section === 'chats'">
-        <label for="active-chats"><h3>允许安安主动联系的会话</h3></label>
-        <p>在目标 QQ 私聊发送 /sid，复制返回的 UMO。每行一个，留空关闭全部主动消息。</p>
-        <textarea id="active-chats" rows="7" v-model="draft.active_chats" spellcheck="false"
-          placeholder="demo:FriendMessage:12345"></textarea>
+        <SessionPicker v-model:sessions="sessions" :label="label" />
         <div class="result-box stack">
           <h3><Ico name="chat"/>接着上次的话题聊</h3>
           <p>安安可以在回复时约好下次联系的时间。没有预约时按随机间隔计时。对方发来消息后，取消旧计划并重新计时。</p>
@@ -130,7 +136,7 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
       <div class="pad stack">
         <p class="warning" role="alert" v-if="error">{{ error }}</p>
         <p v-if="dirty" class="warning">当前显示已保存的任务。保存或撤销草稿后可操作。</p>
-        <input v-if="rows.length > 3" type="search" v-model="query" placeholder="搜索平台或 QQ 号" aria-label="搜索任务"/>
+        <input v-if="rows.length > 3" type="search" v-model="query" placeholder="搜索昵称、别名、机器人或 QQ 号" aria-label="搜索任务"/>
         <div class="result-box stack" v-if="!rows.length && !error">
           <h3><Ico name="timer"/>{{ loading ? '正在读取任务' : '暂时没有联系计划' }}</h3>
           <p>保存私聊名单后，这里会显示每个会话的下次联系时间、未回复次数和暂停原因。</p>
@@ -138,7 +144,7 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
         <p v-else-if="!filtered.length && !error">没有符合条件的会话。</p>
         <article v-for="r in filtered" :key="r.origin" class="result-box stack">
           <div class="row wrap">
-            <h3>{{ r.origin.split(':').at(-1) }}</h3>
+            <h3>{{ label(r.origin) }}</h3>
             <span class="tag">{{ r.paused || r.limited ? '已暂停' : r.kind || '待启动' }}</span>
           </div>
           <p>{{ r.origin }} · 连续未回复 {{ r.count }} 次</p>

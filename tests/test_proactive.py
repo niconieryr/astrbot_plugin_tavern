@@ -13,7 +13,7 @@ from astrbot.api.event import MessageChain
 from astrbot.api.provider import ProviderRequest
 from astrbot_plugin_tavern.inspection import chat_identity
 from astrbot_plugin_tavern.panel import Panel, validate
-from astrbot_plugin_tavern.preset import DEFAULTS
+from astrbot_plugin_tavern.preset import DEFAULTS, SCHEMA
 from astrbot_plugin_tavern.proactive import STORE, ListedPrivate, Plan, Proactive
 
 DM = "demo:FriendMessage:12345"
@@ -101,8 +101,14 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.s.tasks[DM], 2)
 
     def test_defaults_and_bounds(self):
-        self.assertEqual(DEFAULTS["active_chats"], "")
+        self.assertEqual(DEFAULTS["active_chats"], [])
+        self.assertEqual(SCHEMA["active_chats"]["_special"], "umo")
+        self.assertEqual(SCHEMA["active_chats"]["type"], "list")
         for values in [
+            {"active_chats": [DM, "demo:GroupMessage:12345"]},
+            {"active_chats": [DM, DM]},
+            {"active_chats": [12345]},
+            {"active_chats": [DM + "\n" + OTHER]},
             {"active_chats": "demo:GroupMessage:12345"},
             {"active_chats": DM + "\n" + DM},
             {"active_chats": "demo:FriendMessage:bad"},
@@ -117,6 +123,22 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(values), self.assertRaises(ValueError):
                 validate({**DEFAULTS, **values})
         validate(dict(DEFAULTS, active_quiet="23-7,12-14", active_limit=0))
+
+    async def test_native_selection_keeps_valid_private_timers_only(self):
+        await self.s.incoming(self.e)
+        due = self.s.plans[DM].due
+        self.host.update(platform=[{"id": "web", "type": "webchat"}])
+        self.config.update(
+            active_chats=[DM, "demo:GroupMessage:23456", "web:FriendMessage:123", OTHER]
+        )
+        await self.s.configure()
+        self.assertEqual(set(self.s.plans), {DM, OTHER})
+        self.assertEqual(self.s.plans[DM].due, due)
+        self.config.update(active_chats=[OTHER])
+        await self.s.configure()
+        self.assertEqual(self.s.targets, {OTHER})
+        self.assertNotIn(DM, self.s.tasks)
+        self.agent.run_turn.assert_not_called()
 
     def test_room_is_the_same(self):
         turn = SimpleNamespace(

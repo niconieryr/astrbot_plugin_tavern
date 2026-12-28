@@ -1,8 +1,9 @@
-import { computed, reactive, shallowRef, ref, watch, nextTick } from 'vue'
+import { computed, reactive, shallowReactive, shallowRef, ref, watch, nextTick } from 'vue'
 import { animate } from 'motion-v'
 import { bridge } from './common'
 export const snapshot = shallowRef(null)
-export const draft = reactive({})
+// Replace list fields as a whole. AstrBot's postMessage bridge cannot clone Vue proxies.
+export const draft = shallowReactive({})
 export const ui = reactive({
   page: 'trace',
   module: 'message_habits',
@@ -153,12 +154,20 @@ function applyEdits(obj) {
     )
   draft.b_edits = equal ? raw : JSON.stringify(obj)
 }
+export function changed(key) {
+  const saved = snapshot.value.values[key]
+  if (key === 'active_chats') {
+    const current = draft.active_chats
+    return current.length !== saved.length || current.some((v, i) => v !== saved[i])
+  }
+  return draft[key] !== saved
+}
 export const changes = computed(() => {
   if (!snapshot.value) return []
   const old = snapshot.value.values
   const list = []
   for (const k of Object.keys(old)) {
-    if (draft[k] === old[k]) continue
+    if (!changed(k)) continue
     if (k === 'b_edits' && edits.value && parse(old[k])) {
       const original = parse(old[k])
       for (const m of mods.value) {
