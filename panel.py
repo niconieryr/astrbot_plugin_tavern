@@ -513,7 +513,7 @@ class Panel:
         text, emotion = data.get("text"), data.get("emotion")
         if not isinstance(text, str) or not text.strip() or len(text) > 800:
             return error_response("请输入 1 至 800 个字。", status_code=200)
-        if emotion not in (None, "neutral", *MOODS):
+        if emotion not in (None, *MOODS):
             return error_response("请选择已有表情。", status_code=200)
         try:
             image = await self.plugin.dialogue.card(text, emotion)

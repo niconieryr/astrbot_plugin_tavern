@@ -394,6 +394,8 @@ class Turn:
     artroom: object | None = field(default=None, repr=False)
     providers: tuple = field(default_factory=tuple, repr=False)
     delivery: object | None = field(default=None, repr=False)
+    # Only bound dialogue chats have a map for host-delivered say calls.
+    expressions: dict[str, str] | None = field(default=None, repr=False)
     batch: object | None = field(default=None, repr=False)
     echoes: list = field(default_factory=list, repr=False)
     say: object | None = field(default=None, repr=False)

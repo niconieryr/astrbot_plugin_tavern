@@ -212,7 +212,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         blocks = (
             [
                 [{"text": "private", "thought": True}, {"text": "hidden"}],
-                [chat("稍等。<comment>note</comment>")],
+                [chat("稍等。<comment>note</comment>", emotion="shy")],
                 [chat("我来看看。")],
                 [job("lookup"), job("route")],
             ]
@@ -358,6 +358,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             provider,
             request=req,
             delivery=self.delivery,
+            expressions={},
         )
         backups = []
         if fallback:
@@ -420,6 +421,9 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(text.count("【猫神 · 安安的眼睛和耳朵】"), 1)
             self.assertEqual(tools_text.count("【图像1感受】"), 1)
             self.assertIn("先用 say 接一句", tools_text)
+            self.assertIn("每条消息独立选择", tools_text)
+            self.assertNotIn("每条消息独立选择", text)
+            self.assertNotIn("shy", text)
         if fallback != "compatible":
             self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
         self.assertGreater(turn.steps[0]["sse_comments"], 0)
@@ -461,6 +465,8 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         ]
         nxt = Turn(turn.config, "demo", turn.sender, [], "demo", provider)
         replay = bridge.preset.project(nxt, history, True)
+        self.assertNotIn("shy", str(history))
+        self.assertNotIn("shy", str(replay))
         parts = [
             json.loads(c["function"]["arguments"])["text"]
             for msg in replay

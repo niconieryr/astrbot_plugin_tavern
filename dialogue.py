@@ -161,7 +161,9 @@ class Dialogue:
                 return
             bot = platform.get_client()
         if self.install(scope[0], bot):
-            event.set_extra(BOUND, scope)
+            expressions = {}
+            event.set_extra(BOUND, (scope, expressions))
+            return expressions
 
     def restore(self, event):
         scope = private_scope(event)
@@ -210,20 +212,24 @@ class Dialogue:
         self.bound[id(api)] = api, original, wrapper
         return True
 
-    async def card(self, text, emotion=None):
+    async def card(self, text, emotion=None, *, segments=None):
         async with self.slots:
-            return await asyncio.to_thread(render, self.assets, text, emotion)
+            return await asyncio.to_thread(
+                render, self.assets, text, emotion, segments=segments
+            )
 
     async def deliver(self, platform, original, action, params):
         # Direct say calls and final decorated results share this transport.
         # No changes to the response, event result, memory or inspection chain.
         speaking = SPEAKING.get()
         event = speaking[0] if speaking else current_message_event.get()
-        scope = event.get_extra(BOUND) if event else None
+        binding = event.get_extra(BOUND) if event else None
+        if not binding:
+            return await original(action, **params)
+        scope, expressions = binding
         parts = params.get("message")
         if (
-            not scope
-            or platform != scope[0]
+            platform != scope[0]
             or params.get("group_id")
             or params.get("message_type", "private") != "private"
             or str(params.get("user_id")) != scope[2]
@@ -255,7 +261,12 @@ class Dialogue:
         if not eligible or not text.strip():
             return await original(action, **params)
         try:
-            encoded = await self.card(text)
+            if speaking:
+                encoded = await self.card(text, speaking[2])
+            elif len(expressions) > 1 and text == "\n".join(expressions):
+                encoded = await self.card(text, segments=expressions.copy())
+            else:
+                encoded = await self.card(text, expressions.get(text))
         except Exception as exc:  # noqa: BLE001 - optional art must not swallow a reply
             logger.warning("传话筒渲染失败，保留文字 (%s)", type(exc).__name__)
             encoded = None

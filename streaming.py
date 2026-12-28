@@ -12,7 +12,8 @@ from astrbot.api import logger
 from astrbot.api.event import MessageChain
 
 from .dialogue import SPEAKING
-from .speech import SAY, spoken_text
+from .dialogue_card import mood
+from .speech import SAY, arguments, spoken_text
 
 _CURRENT = ContextVar("tavern_say", default=None)
 ROOMS = WeakValueDictionary()
@@ -53,7 +54,7 @@ class Delivery:
                 row["status"] = "cancelled"
                 return
             row["start_ms"] = round(time() * 1000)
-            token = SPEAKING.set((self.event, row["text"]))
+            token = SPEAKING.set((self.event, row["text"], row.get("emotion")))
             try:
                 await self.event.send(MessageChain().message(row["text"]))
                 row.update(status="sent", sent_ms=round(time() * 1000))
@@ -104,6 +105,7 @@ class Batch:
         self.accept(fc.args)
 
     def accept(self, args):
+        args = arguments(args)
         body = spoken_text(args)
         if not body or body in self.seen:
             return
@@ -117,6 +119,8 @@ class Batch:
             offset_ms=round((monotonic() - self.started) * 1000),
             status="queued",
         )
+        if getattr(self.turn, "expressions", None) is not None:
+            row["emotion"] = mood(args.get("emotion"))
         self.rows.append(row)
         if self.turn.config.get("intermediate_reply", True):
             self.delivery.enqueue(row)

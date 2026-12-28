@@ -11,6 +11,7 @@ from astrbot.api import FunctionTool, ToolSet, logger
 from astrbot.api.provider import LLMResponse
 
 from .clean import visible, collect_extras
+from .dialogue_card import MOODS, mood
 from .metrics import metrics, record
 from .followups import restore_flags
 from .inspection import Inspector, clean
@@ -101,6 +102,19 @@ def reply_tool(turn):
     tool = deepcopy(REPLY)
     props = tool.parameters["properties"]
     required = tool.parameters["required"]
+    if turn.expressions is not None:
+        props["emotion"] = {
+            "type": "string",
+            "enum": list(MOODS),
+            "description": (
+                "根据当前语境，选择安安说出这句话时最自然的神情。每条消息独立选择，可以连续使用相同的表情。"
+                "结合语气和言外之意判断，允许嘴硬、掩饰、反讽等表现。没有明显情绪时使用 neutral，不必刻意表现情绪。"
+                "表情只填在 emotion 里，别写进 text。"
+                + "，".join(f"{key}（{label}）" for key, label in MOODS.items())
+                + "。"
+            ),
+        }
+        required.append("emotion")
     summary = turn.config.get("summaries", "可选")
     if summary == "关闭":
         props.pop("summary")
@@ -391,6 +405,12 @@ class Bridge:
                     bodies.append(text)
                     answers.append(answer)
             raw = "\n".join(bodies)
+            if turn.expressions is not None and not batch:
+                turn.expressions.clear()
+                turn.expressions.update(
+                    (text, mood(answer.get("emotion")))
+                    for text, answer in zip(bodies, answers)
+                )
             if keep:
                 speaking = bool(raw)
                 if not turn.say:

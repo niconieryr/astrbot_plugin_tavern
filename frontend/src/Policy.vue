@@ -26,7 +26,7 @@ function label(origin) {
   return item?.alias || item?.name || String(origin).split(':').at(-1)
 }
 const sample = ref('你回来啦？窗边的位置给你留着呢，快过来坐。')
-const emotion = ref('')
+const emotion = ref('neutral')
 const image = ref('')
 const notice = ref('')
 const drawing = ref(false)
@@ -35,7 +35,7 @@ async function previewCard() {
   drawing.value = true
   notice.value = image.value = ''
   try {
-    const data = await bridge.apiPost('dialogue', { text: sample.value, emotion: emotion.value || null })
+    const data = await bridge.apiPost('dialogue', { text: sample.value, emotion: emotion.value })
     if (data.image) image.value = 'data:image/jpeg;base64,' + data.image
     else notice.value = '这段内容会保留为文字。试试较短的对白，去掉网址、代码块或特殊表情。'
   } catch {
@@ -256,11 +256,11 @@ function budget() {
       </div>
       <div class="pad stack" :key="ui.policy">
         <template v-if="ui.policy === 'dialogue'">
-          <p>只在服务器渲染示例，不调用模型，也不会发送消息。实际发言会根据文字自动选表情。</p>
+          <p>预览时手选表情，不调用模型，也不会发送消息。实际聊天时由模型为每条 say 选择表情，未指定时用平静立绘。</p>
           <textarea v-model="sample" aria-label="示例对白" maxlength="800" rows="4" />
           <div class="row wrap">
             <select v-model="emotion" aria-label="预览表情">
-              <option v-for="(name, key) in { '': '自动', neutral: '平静', happy: '开心', sad: '低落', shy: '害羞', surprise: '惊讶', angry: '生气' }" :value="key" :key="key">{{ name }}</option>
+              <option v-for="(name, key) in { neutral: '平静', happy: '开心', sad: '低落', shy: '害羞', surprise: '惊讶', angry: '生气' }" :value="key" :key="key">{{ name }}</option>
             </select>
             <button class="primary" :disabled="drawing || !sample.trim()" @click="previewCard">
               {{ drawing ? '渲染中…' : '生成预览' }}

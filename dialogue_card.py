@@ -12,18 +12,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 MAX_PAGES = 5
 MOODS = {
-    "angry": "生气|气死|可恶|烦死|笨蛋|过分了",
-    "sad": "难过|委屈|伤心|对不起|抱歉|呜呜|心疼",
-    "shy": "害羞|脸红|喜欢你|不好意思|才没有",
-    "surprise": "居然|竟然|什么情况|[!?！？]{2,}|诶[?？]",
-    "happy": "哈哈|嘿嘿|太好|开心|好耶|好呀|谢谢|[~～♪]",
+    "neutral": "平静、日常、淡然",
+    "happy": "开心、得意、愉悦",
+    "sad": "难过、失落、委屈",
+    "shy": "害羞、不好意思",
+    "surprise": "惊讶、意外、困惑",
+    "angry": "生气、不满、恼火",
 }
 
 
-def mood(text):
-    return next(
-        (k for k, pattern in MOODS.items() if re.search(pattern, text)), "neutral"
-    )
+def mood(value):
+    return value if isinstance(value, str) and value in MOODS else "neutral"
 
 
 def asset(folder, name):
@@ -218,7 +217,7 @@ def frame(assets, style, emotion, page, origin):
     return canvas.convert("RGB")
 
 
-def render(assets: Path, text: str, emotion=None):
+def render(assets: Path, text: str, emotion=None, *, segments=None):
     """Return a single JPEG (possibly stacked panels) or None for plaintext."""
     if (
         not text.strip()
@@ -264,23 +263,26 @@ def render(assets: Path, text: str, emotion=None):
         + style["text_stroke_width"],
     )
     y = top + margin
+    # The host can merge several say calls into one moderated message.
+    # Never restore or render a segment the host has changed or removed.
+    if not segments or "\n".join(segments) != text:
+        segments = {text: emotion}
     plan = []
-    for page in pages(
-        text.replace("\r", "").expandtabs(4), style, body, right - x, bottom - y
-    ):
-        if len(plan) == MAX_PAGES:
-            return None
-        plan.append(page)
+    for line, expression in segments.items():
+        for page in pages(
+            line.replace("\r", "").expandtabs(4), style, body, right - x, bottom - y
+        ):
+            if len(plan) == MAX_PAGES:
+                return None
+            plan.append((page, mood(expression)))
     if not plan:
         return None
     width, height = style["canvas_width"], style["canvas_height"]
     if (width, height) != (1600, 600):
         raise ValueError("Expected 1600 x 600 Anan preset")
     result = Image.new("RGB", (width, height * len(plan)))
-    for i, page in enumerate(plan):
-        result.paste(
-            frame(assets, style, emotion or mood(text), page, (x, y)), (0, i * height)
-        )
+    for i, (page, expression) in enumerate(plan):
+        result.paste(frame(assets, style, expression, page, (x, y)), (0, i * height))
     stream = BytesIO()
     result.save(stream, "JPEG", quality=85)
     return base64.b64encode(stream.getvalue()).decode("ascii")

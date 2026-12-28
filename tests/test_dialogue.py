@@ -7,11 +7,12 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from aiocqhttp import CQHttp
 from astrbot.api.event import MessageEventResult, ResultContentType
 from astrbot.api.message_components import Image, Plain, Reply
+from astrbot.api.provider import LLMResponse
 from astrbot.core.astr_agent_runtime.main_agent.request import collect_initial_request
 from astrbot.core.platform.astr_message_event import event_context
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
@@ -21,13 +22,14 @@ from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
     AiocqhttpMessageEvent,
 )
 from astrbot.core.utils.quoted_message.extractor import extract_quoted_message_text
+from astrbot_plugin_tavern.bridge import Bridge, reply_tool
 from astrbot_plugin_tavern.dialogue import BOUND, Dialogue, RestoreQuotes
 from astrbot_plugin_tavern.dialogue_card import render
 from astrbot_plugin_tavern.main import Tavern
 from astrbot_plugin_tavern.panel import validate
-from astrbot_plugin_tavern.preset import DEFAULTS
+from astrbot_plugin_tavern.preset import DEFAULTS, Turn
 from astrbot_plugin_tavern.qq_context import provenance
-from astrbot_plugin_tavern.streaming import Delivery
+from astrbot_plugin_tavern.streaming import Batch, Delivery
 from PIL import Image as Pillow
 from PIL import ImageFont
 
@@ -75,14 +77,93 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         msg.raw_message = {}
         return AiocqhttpMessageEvent(msg.message_str, msg, self.meta, peer, self.bot)
 
+    def turn(self, event):
+        turn = Turn(self.plugin.config, "demo", {"name": "小林"}, [], "test", None)
+        turn.expressions = self.dialogue.enable(event)
+        turn.structured = True
+        return turn
+
+    def test_expression_schema_only_for_bound_chat(self):
+        other = self.turn(self.event(peer="55555"))
+        original = reply_tool(other).parameters
+        self.assertNotIn("emotion", original["properties"])
+        turn = self.turn(self.event())
+        schema = reply_tool(turn).parameters
+        self.assertIn("emotion", schema["required"])
+        self.assertIn("emotion", schema["propertyOrdering"])
+        field = schema["properties"]["emotion"]
+        self.assertEqual(
+            field["enum"], ["neutral", "happy", "sad", "shy", "surprise", "angry"]
+        )
+        self.assertIn("每条消息独立选择", field["description"])
+        self.assertEqual(reply_tool(other).parameters, original)
+
+    async def test_streamed_expressions_follow_say_not_keywords(self):
+        event = self.event()
+        turn = self.turn(event)
+        turn.delivery = Delivery(event, ORIGIN, lambda: None)
+        batch = Batch(turn)
+        batch.accept({"text": "我没有生气。", "emotion": "shy"})
+        batch.accept({"text": "我没有生气。", "emotion": "angry"})
+        batch.accept(json.dumps({"text": "好呀！", "emotion": "sad"}))
+        batch.accept({"text": "谢谢", "emotion": ["angry"]})
+        batch.accept({"text": "才没有"})
+        await turn.delivery.drain()
+        self.assertEqual(
+            self.dialogue.card.await_args_list,
+            [
+                call("我没有生气", "shy"),
+                call("好呀！", "sad"),
+                call("谢谢", "neutral"),
+                call("才没有", "neutral"),
+            ],
+        )
+
+    async def test_host_merged_say_preserves_faces_and_plain_history(self):
+        event = self.event()
+        turn = self.turn(event)
+        bridge = Bridge()
+        self.addCleanup(bridge.close)
+        reply = LLMResponse(
+            "tool",
+            tools_call_name=["say", "say"],
+            tools_call_args=[
+                dict(text="诶？", emotion="surprise"),
+                dict(text="才没有。", emotion="shy"),
+            ],
+            tools_call_ids=["a", "b"],
+        )
+        bridge.complete(turn, reply)
+        self.assertEqual(reply.completion_text, "诶？\n才没有")
+        self.assertEqual(reply.tools_call_args, [])
+        self.assertNotIn("emotion", str(turn.pending))
+        bridge.finish(turn)
+        with event_context(event):
+            for body in (reply.completion_text, "才没有", "修改后"):
+                result = MessageEventResult().set_result_content_type(
+                    ResultContentType.LLM_RESULT
+                )
+                result.chain = [Plain(body)]
+                event.set_result(result)
+                await event.send(result.derive(result.chain))
+        self.assertEqual(
+            self.dialogue.card.await_args_list,
+            [
+                call("诶？\n才没有", segments={"诶？": "surprise", "才没有": "shy"}),
+                call("才没有", "shy"),
+                call("修改后", None),
+            ],
+        )
+
     async def test_say_reload_quote_fallback_and_history(self):
         event = self.event()
         self.dialogue.enable(event)
-        row = {"text": TEXT}
+        row = {"text": TEXT, "emotion": "happy"}
         queue = Delivery(event, ORIGIN, lambda: None)
         queue.enqueue(row)
         await queue.drain()
         self.assertEqual(row["status"], "sent")
+        self.dialogue.card.assert_awaited_once_with(TEXT, "happy")
         self.original.assert_awaited_once_with(
             "send_private_msg",
             user_id=12345,
@@ -284,6 +365,16 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
             side_effect=lambda size, path=None: ImageFont.load_default(size=size),
         ):
             encoded = render(self.root, "hello", "happy")
+            joined = render(
+                self.root, "yes\nno", segments={"yes": "happy", "no": "../backgrounds"}
+            )
+            edited = render(self.root, "好呀", segments={"old": "happy"})
+        with Pillow.open(BytesIO(base64.b64decode(joined))) as image:
+            self.assertEqual(image.size, (1600, 1200))
+            self.assertGreater(image.getpixel((100, 500))[0], 240)
+            self.assertGreater(image.getpixel((100, 1100))[1], 110)
+        with Pillow.open(BytesIO(base64.b64decode(edited))) as image:
+            self.assertLess(image.getpixel((100, 500))[0], 15)
         with Pillow.open(BytesIO(base64.b64decode(encoded))) as image:
             self.assertEqual(image.size, (1600, 600))
             self.assertGreater(image.getpixel((100, 500))[0], 240)

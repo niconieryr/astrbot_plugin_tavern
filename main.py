@@ -326,7 +326,7 @@ class Tavern(Star):
         if proactive:
             self.proactive.active[event.unified_msg_origin]["ready"] = True
         if config.get("dialogue_chats"):
-            self.dialogue.enable(event)
+            turn.expressions = self.dialogue.enable(event)
         if (
             turn.strict
             and not host.get("content_safety", {}).get("also_use_in_response")
