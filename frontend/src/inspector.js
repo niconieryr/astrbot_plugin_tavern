@@ -906,6 +906,28 @@ export function attachInspector(go, modules) {
           add('回复参数 · ' + call.name, ['', asText(call.args)])
         continue
       }
+      if (call.source === 'google_native') {
+        const queries = call.args.queries
+        const [status, note] = {
+          returned: ['已返回', 'Gemini 已在本次请求内返回搜索响应。'],
+          observed: ['已调用', '已收到搜索调用，未见可配对的返回。'],
+          grounding: ['查询记录', 'Gemini 仅提供查询词，本次请求合并展示为一组，实际调用次数未知。'],
+        }[call.status]
+        const preview = queries.join(' · ') || '未提供查询词'
+        rows.push({
+          title: '工具 ' + ++index + ' · ' + toolTitle(call.name),
+          tool: true,
+          toolName: call.name,
+          status,
+          args: preview,
+          preview: preview + ' · ' + status,
+          fields: [
+            ['查询词' + (queries.length ? ' · ' + queries.length + ' 条' : ''), queries.join('\n') || preview],
+            ['Google 原生搜索 · ' + status, note + ' 不占用外部 WebSearch 次数。'],
+          ],
+        })
+        continue
+      }
       const source = {
         gemini: '回传 Gemini',
         openai: '回传模型',
@@ -994,7 +1016,8 @@ export function attachInspector(go, modules) {
       artroom_draw: '画图',
       artroom_selfie: '自拍',
       artroom_edit: '改图',
-      web_search_deepseek: '网页搜索',
+      google_search_native: 'Google 原生搜索',
+      web_search_deepseek: 'DeepSeek 网页搜索',
       deepseek_fetch_web_page: '读取网页',
       recall_long_term_memory: '查询长期记忆',
       get_group_message_history: '查询群聊历史',
@@ -1007,6 +1030,13 @@ export function attachInspector(go, modules) {
     return Object.hasOwn(titles, name) ? titles[name] : name
   }
   function stepTitle(step) {
+    const name = 'google_search_native'
+    const count = step.tools?.filter((n) => n === name).length
+    const title = replyTitle(step)
+    if (!count || (step.transport === '工具调用' && !step.interrupted)) return title
+    return toolTitle(name) + (count > 1 ? ' × ' + count : '') + ' → ' + title
+  }
+  function replyTitle(step) {
     if (step.error_type) return '请求失败 · ' + step.error_type
     if (step.interrupted) return '流式中断 · 保留已发消息'
     if (step.transport === '格式重试') return '格式不符 · 重新请求'
@@ -1465,6 +1495,7 @@ export function attachInspector(go, modules) {
 
   function railTitle(step) {
     const names = [...new Set(step.tools || [])]
+    if (names.includes('google_search_native')) return stepTitle(step)
     if (step.error_type || step.interrupted) return stepTitle(step)
     if (step.transport === '结构化回复') return '生成回复'
     if (step.transport !== '工具调用' || !names.length) return stepTitle(step)
@@ -1660,7 +1691,7 @@ export function attachInspector(go, modules) {
         Number.isFinite(step.stream_ms) ? '收流 ' + elapsed(step.stream_ms) : '',
         step.sse_comments ? '已过滤 ' + step.sse_comments + ' 条流注释' : '',
         step.searches
-          ? '网页搜索 ' + step.searches + ' 次' + (step.search_reminder ? ' · 已提醒停止搜索' : '')
+          ? '外部网页搜索累计 ' + step.searches + ' 次' + (step.search_reminder ? ' · 已提醒停止搜索' : '')
           : '',
         '输入 ' + amount(step.input),
         '缓存 ' + amount(step.cached),
@@ -2587,7 +2618,7 @@ export function attachInspector(go, modules) {
         ),
       )
       const symbol =
-        s.transport !== '工具调用'
+        s.transport !== '工具调用' && !s.tools?.includes('google_search_native')
           ? 'chat'
           : name.includes('图')
             ? 'photo'

@@ -286,7 +286,8 @@ async def filter_comments(response):
 
 
 class StreamTap:
-    def __init__(self):
+    def __init__(self, watch=None):
+        self.watch = watch
         self.bound = {}
         self.hooks = []
 
@@ -307,15 +308,17 @@ class StreamTap:
         @wraps(original)
         async def opened(*args, **kwargs):
             batch = _CURRENT.get()
-            if (
-                not batch
-                or batch.owner is not asyncio.current_task()
-                or batch.turn.provider is not provider
-            ):
-                return await original(*args, **kwargs)
-            if batch.turn.media_notes:
+            owned = (
+                batch
+                and batch.owner is asyncio.current_task()
+                and batch.turn.provider is provider
+            )
+            if owned and batch.turn.media_notes:
                 adapt_media_note(kwargs.get("contents"))
-            return batch.collect(await original(*args, **kwargs))
+            stream = await original(*args, **kwargs)
+            if self.watch:
+                stream = self.watch(provider, stream)
+            return batch.collect(stream) if owned else stream
 
         self.bound[id(models)] = (
             models,

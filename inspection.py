@@ -5,7 +5,7 @@ import json
 import re
 import secrets
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
@@ -13,6 +13,7 @@ from .gallery import request_pictures, turn_gallery
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
+from .native_search import Searches, observe_stream
 from .visuals import report as visual_report
 
 _CURRENT = ContextVar("tavern_request", default=None)
@@ -20,7 +21,8 @@ HIDDEN = "〔已隐藏〕"
 SENSITIVE = re.compile(
     r"authorization|cookie|password|passwd|secret|apikey|accesstoken|refreshtoken|"
     r"^token$|signature|encrypted|privatekey|headers|fileuri|imageurl|audiourl|"
-    r"inlineData|fileData|serverparts|^think(nya)?$|^reasoning(content)?$|^analysis$|^key$",
+    r"inlineData|fileData|serverparts|searchsuggestions|renderedcontent|"
+    r"^think(nya)?$|^reasoning(content)?$|^analysis$|^key$",
     re.I,
 )
 CREDENTIAL = re.compile(
@@ -91,7 +93,11 @@ def attach_returns(calls, detail):
                 batch.append((response.get("id"), response.get("name"), data))
         results[:0] = batch
     pending = [
-        call for call in calls if not call.get("reply") and not call.get("blocked")
+        call
+        for call in calls
+        if not call.get("reply")
+        and not call.get("blocked")
+        and call.get("source") != "google_native"
     ]
     for index, (key, name, value) in enumerate(results):
         # Gemini may use the function name itself as a placeholder ID.
@@ -166,6 +172,7 @@ class Inspector:
                 ):
                     return
                 capture = state[1]
+                capture["searches"] = Searches()
                 body = json.loads(request.content)
                 if isinstance(body, dict) and (
                     "contents" in body or "messages" in body
@@ -198,12 +205,23 @@ class Inspector:
         finally:
             _CURRENT.reset(token)
 
+    def watch_stream(self, provider, stream):
+        state = _CURRENT.get()
+        if state and state[0] is provider:
+            return observe_stream(stream, state[1])
+        return stream
+
+    def observe_reply(self, capture, reply):
+        with suppress(AttributeError, LookupError, TypeError, ValueError):
+            capture["searches"].complete(reply)
+
     def begin(self, turn):
         if turn.media_notes:
             turn.media_notes.step = len(turn.steps) + 1
         turn.capture = None
         if turn.config.get("inspect_body") and not turn.cleared:
             turn.capture = {
+                "searches": Searches(),
                 "generation": self.generation,
                 "request_at": int(time.time()),
                 "started": time.monotonic(),
@@ -256,6 +274,13 @@ class Inspector:
                         else [],
                     }
                 )
+            if searches := capture.get("searches"):
+                native = list(searches.rows())
+                if native:
+                    output = {**output, "calls": native + output["calls"]}
+                    step["tools"] = [row["name"] for row in native] + step.get(
+                        "tools", []
+                    )
             data = {
                 "source": capture["source"],
                 "model": turn.model.rsplit(":", 1)[0],

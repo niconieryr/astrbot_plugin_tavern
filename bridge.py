@@ -174,7 +174,7 @@ class Bridge:
         self.bindings = {}
         self.traces = deque(maxlen=40)
         self.inspector = Inspector(path)
-        self.tap = StreamTap()
+        self.tap = StreamTap(self.inspector.watch_stream)
 
     def start(self, turn, fallbacks=()):
         if not self.bind(turn.provider):
@@ -333,6 +333,7 @@ class Bridge:
         bodies = []
         output = None
         if turn.capture is not None:
+            self.inspector.observe_reply(turn.capture, reply)
             output = {
                 "text": raw,
                 "calls": [
@@ -627,6 +628,8 @@ class Bridge:
             retry = True
             while True:
                 try:
+                    if turn.capture is not None and not compatible:
+                        self.tap.bind(provider)
                     async with aclosing(stream(*args, **request)) as src:
                         while True:
                             with self.inspector.tracking(turn):
