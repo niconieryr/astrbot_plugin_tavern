@@ -499,7 +499,13 @@ class Panel:
         ):
             return error_response("配置有变化，请重新载入。", status_code=200)
         try:
-            await self.plugin.proactive.control(data.get("origin"), data.get("action"))
+            action = data.get("action")
+            plan_id = data.get("plan_id")
+            if action == "send" and not isinstance(plan_id, str):
+                raise ValueError("请刷新后重新确认要联系的私聊。")
+            await self.plugin.proactive.control(
+                data.get("origin"), action, plan_id=plan_id
+            )
         except ValueError as exc:
             return error_response(str(exc), status_code=200)
         return await self.proactive()

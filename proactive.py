@@ -93,6 +93,11 @@ class Plan:
     paused: bool = False
     note: str = ""
 
+    def __post_init__(self):
+        # A confirmation only applies to this live plan, never its replacement.
+        # Keep the identifier out of the persisted dataclass fields.
+        self.plan_id = token_hex(12)
+
 
 class Proactive:
     def __init__(self, plugin):
@@ -101,6 +106,7 @@ class Proactive:
         self.plans = {}
         self.tasks = {}
         self.active = {}
+        self.manual = {}
         self.workers = set()
         self.writers = asyncio.Lock()
         self.closed = False
@@ -124,19 +130,28 @@ class Proactive:
         limit = self.cfg["active_limit"]
         return bool(limit and plan.count >= limit)
 
-    def replace(self, origin, plan):
+    def replace(self, origin, plan, *, manual=False):
         # Change ownership before yielding. An old runner can never re-arm itself.
         previous = self.tasks.pop(origin, None)
         if previous and previous is not asyncio.current_task():
             previous.cancel()
-        self.active.pop(origin, None)
+        state = self.active.pop(origin, {})
         if plan is None:
             self.plans.pop(origin, None)
+            self.manual.pop(origin, None)
             return
+        if manual:
+            self.manual[origin] = {"at": time(), "result": "生成中"}
+        elif self.manual.get(origin, {}).get("result") == "生成中":
+            self.manual[origin]["result"] = (
+                "已发出部分消息，后续已中止" if state.get("sent") else "已中止"
+            )
         self.plans[origin] = plan
-        if plan.due and not self.closed:
+        if (manual or plan.due) and not self.closed:
             # Never inherit an administrator's event/permissions into a timer.
-            task = asyncio.create_task(self.work(origin, plan), context=Context())
+            task = asyncio.create_task(
+                self.work(origin, plan, manual=manual), context=Context()
+            )
             self.tasks[origin] = task
             self.workers.add(task)
             task.add_done_callback(self.workers.discard)
@@ -181,7 +196,9 @@ class Proactive:
                 p = Plan(**saved.get(origin, {}))
             if p.paused or self.limited(p):
                 p = self.next_plan(p)
-            elif p.kind == "生成中":
+            elif p.kind in ("生成中", "手动"):
+                if saved is None:
+                    continue
                 p = self.next_plan(p, "上次任务已中断，重新计时")
             elif p.due and p.due <= time() - 60:
                 p = Plan(p.bot, p.cid, count=p.count, note="过期任务已跳过")
@@ -223,6 +240,7 @@ class Proactive:
         await asyncio.gather(*workers, return_exceptions=True)
         self.tasks.clear()
         self.active.clear()
+        self.manual.clear()
 
     def current(self, origin, plan):
         return not self.closed and self.plans.get(origin) is plan and plan is not None
@@ -479,9 +497,11 @@ class Proactive:
             return self.next_plan(p, "未确认发出，已重新计时")
         return self.next_plan(replace(p, count=p.count + 1))
 
-    async def work(self, origin, plan):
+    async def work(self, origin, plan, *, manual=False):
+        failed = False
         try:
-            await asyncio.sleep(max(0, plan.due - time()))
+            if not manual:
+                await asyncio.sleep(max(0, plan.due - time()))
             if not self.current(origin, plan):
                 return
             if plan.kind == "等待" or plan.paused or self.limited(plan):
@@ -494,11 +514,19 @@ class Proactive:
             raise
         except Exception as exc:  # noqa: BLE001 - third-party provider and adapter errors
             logger.warning("酒馆主动联系未完成 (%s)", type(exc).__name__)
+            failed = True
             sent = self.active.get(origin, {}).get("sent", False)
             result = self.next_plan(
                 replace(plan, count=plan.count + int(sent)), "本次未完成，已重新计时"
             )
         if self.current(origin, plan) and result:
+            if manual:
+                sent = self.active.get(origin, {}).get("sent", False)
+                if sent:
+                    outcome = "已发出部分消息，本轮未完成" if failed else "已发送"
+                else:
+                    outcome = result.note or "未确认发出"
+                self.manual[origin]["result"] = outcome
             self.replace(origin, result)
             try:
                 await self.save()
@@ -518,6 +546,8 @@ class Proactive:
             rows.append(
                 {
                     "origin": origin,
+                    "plan_id": p.plan_id,
+                    "manual": self.manual.get(origin),
                     "due": p.due,
                     "kind": p.kind,
                     "count": p.count,
@@ -529,7 +559,7 @@ class Proactive:
             )
         return rows
 
-    async def control(self, origin, action):
+    async def control(self, origin, action, *, plan_id=None):
         if self.closed or not isinstance(origin, str) or origin not in self.plans:
             raise ValueError("请选择已保存的私聊。")
         p = self.plans[origin]
@@ -542,10 +572,13 @@ class Proactive:
         elif action == "reset" and not p.paused:
             new = self.next_plan(replace(p, count=0))
         elif action == "send" and not p.paused:
+            if plan_id is not None and plan_id != p.plan_id:
+                raise ValueError("联系计划已更新，请刷新后重新确认。")
             if self.limited(p) or self.quiet(origin):
                 raise ValueError("处于免打扰时段或已达到未回复上限。")
-            new = replace(p, due=time(), kind="手动", note="")
+            # Claim the turn before yielding. Do not persist a replayable deadline.
+            new = replace(p, due=0, kind="生成中", note="")
         else:
             raise ValueError("当前状态不支持该操作。")
-        self.replace(origin, new)
+        self.replace(origin, new, manual=action == "send")
         await self.save()

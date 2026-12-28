@@ -205,6 +205,112 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s.plans[DM].count, 0)
         self.assertIn(DM, self.s.tasks)
 
+    async def test_manual_request_from_idle_is_single_use(self):
+        self.plugin.proactive = self.s
+        panel = Panel(self.plugin)
+        self.release.clear()
+        self.assertFalse(self.s.tasks)
+        row = self.s.status()[0]
+        data = {
+            "revision": panel.snapshot()["revision"],
+            "origin": DM,
+            "action": "send",
+        }
+        with patch(
+            "astrbot_plugin_tavern.panel.request",
+            SimpleNamespace(json=AsyncMock(return_value=data)),
+        ):
+            self.assertEqual(
+                json.loads((await panel.control()).body)["status"], "error"
+            )
+            data["plan_id"] = row["plan_id"]
+            res = json.loads((await panel.control()).body)["tasks"][0]
+            self.assertEqual(res["kind"], "生成中")
+            self.assertEqual(res["manual"]["result"], "生成中")
+            self.assertEqual(res["due"], 0)
+            pending = self.s.tasks[DM]
+            self.assertEqual(
+                json.loads((await panel.control()).body)["status"], "error"
+            )
+            await asyncio.wait_for(self.received.wait(), 2)
+            self.assertNotIn("plan_id", self.store[STORE][DM])
+            self.assertNotIn("manual", self.store[STORE][DM])
+            self.release.set()
+            await asyncio.wait_for(pending, 2)
+            self.assertEqual(
+                json.loads((await panel.control()).body)["status"], "error"
+            )
+        self.agent.run_turn.assert_awaited_once()
+        self.assertEqual(self.output.await_count, 2)
+        self.assertEqual(self.s.status()[0]["manual"]["result"], "已发送")
+        self.assertEqual(self.s.plans[DM].count, 1)
+        self.assertEqual(self.s.plans[DM].kind, "随机")
+        self.assertNotEqual(self.s.plans[DM].plan_id, row["plan_id"])
+
+    async def test_manual_and_scheduled_requests_use_the_same_input(self):
+        await self.s.incoming(self.e)
+        await self.s.reserve(self.e, 5, "周末散步")
+        await self.trigger()
+        manual = self.agent.run_turn.await_args.kwargs
+        prompt = self.projected["director"]
+        self.s.replace(DM, Plan("88", "cid", time(), "预约", "周末散步"))
+        await asyncio.wait_for(self.s.tasks[DM], 2)
+        scheduled = self.agent.run_turn.await_args.kwargs
+        self.assertEqual(self.agent.run_turn.await_count, 2)
+        self.assertEqual(manual["input_message"], scheduled["input_message"])
+        self.assertEqual(prompt, self.projected["director"])
+        self.assertIn("周末散步", prompt)
+        self.assertEqual(self.s.plans[DM].count, 1)
+
+    async def test_partial_failure_does_not_look_like_a_complete_delivery(self):
+        self.release.clear()
+        await self.s.control(DM, "send")
+        pending = self.s.tasks[DM]
+        await asyncio.wait_for(self.received.wait(), 2)
+        self.output.side_effect = [None, RuntimeError("offline")]
+        self.release.set()
+        await asyncio.wait_for(pending, 2)
+        self.assertIn("部分", self.s.status()[0]["manual"]["result"])
+        self.assertEqual(self.s.plans[DM].count, 1)
+
+    async def test_confirmation_expires_on_new_message_or_appointment(self):
+        await self.s.incoming(self.e)
+        old = self.s.status()[0]["plan_id"]
+        await self.s.reserve(self.e, 55, "继续聊")
+        appointment = self.s.plans[DM]
+        with self.assertRaises(ValueError):
+            await self.s.control(DM, "send", plan_id=old)
+        self.assertIs(self.s.plans[DM], appointment)
+        await self.s.incoming(event_for())
+        with self.assertRaises(ValueError):
+            await self.s.control(DM, "send", plan_id=appointment.plan_id)
+        self.agent.run_turn.assert_not_called()
+
+    async def test_manual_request_is_not_replayed_after_reload(self):
+        self.release.clear()
+        await self.s.control(DM, "send")
+        await asyncio.wait_for(self.received.wait(), 2)
+        self.config["active_prompt"] = "更新提示词"
+        await self.s.configure()
+        self.assertEqual(self.s.plans[DM].kind, "生成中")
+        await self.s.close()
+        restored = Proactive(self.plugin)
+        self.addAsyncCleanup(restored.close)
+        await restored.start()
+        self.assertIsNone(restored.status()[0]["manual"])
+        self.assertEqual(restored.plans[DM].kind, "随机")
+        self.assertGreater(restored.plans[DM].due, time())
+        self.agent.run_turn.assert_awaited_once()
+        self.output.assert_not_awaited()
+
+    async def test_paused_and_unlisted_manual_request_rejected(self):
+        await self.s.control(DM, "pause")
+        for origin in [DM, OTHER, "demo:GroupMessage:12345"]:
+            with self.subTest(origin), self.assertRaises(ValueError):
+                await self.s.control(origin, "send")
+        self.agent.run_turn.assert_not_called()
+        self.assertFalse(self.s.manual)
+
     async def test_reply_cancels_in_flight_and_stops_late_delivery(self):
         self.release.clear()
         await self.s.control(DM, "send")
@@ -217,6 +323,7 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
             await self.wake.send(MessageChain().message("过期"))
         self.output.assert_not_awaited()
         self.assertEqual(self.s.plans[DM].count, 0)
+        self.assertEqual(self.s.status()[0]["manual"]["result"], "已中止")
 
     async def test_change_conversation_or_bot(self):
         await self.s.incoming(self.e)
@@ -234,6 +341,7 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         await self.trigger()
         self.agent.run_turn.assert_not_called()
         self.assertIn("未开启", self.s.status()[0]["note"])
+        self.assertIn("未开启", self.s.status()[0]["manual"]["result"])
 
     async def test_mode_change_drops_old_appointment(self):
         await self.s.incoming(self.e)
@@ -329,5 +437,6 @@ class ProactiveTests(unittest.IsolatedAsyncioTestCase):
         await self.trigger()
         self.assertEqual(self.s.plans[DM].count, 0)
         self.assertEqual(self.s.plans[DM].kind, "随机")
+        self.assertIn("未完成", self.s.status()[0]["manual"]["result"])
         self.assertFalse(self.s.active)
         self.assertGreater(self.s.plans[DM].due, time())

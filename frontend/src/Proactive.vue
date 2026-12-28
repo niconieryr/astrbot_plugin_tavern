@@ -17,6 +17,7 @@ const loading = ref(false)
 const query = ref('')
 const current = computed(() => sections.find(([key]) => key === section.value))
 const sessions = shallowRef(new Map())
+const tasks = computed(() => new Map(rows.value.map(row => [row.origin, row])))
 function label(origin) {
   const item = sessions.value.get(origin)
   return item?.alias || item?.name || String(origin).split(':').at(-1)
@@ -31,6 +32,24 @@ const when = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 })
 const now = ref(Date.now())
+function blocked(row) {
+  if (dirty.value) return '请先保存或撤销更改'
+  if (!row?.plan_id) return '等待载入已保存的私聊'
+  if (row.kind === '生成中') return '生成中'
+  if (row.paused) return '已暂停'
+  if (row.limited) return '达到未回复上限'
+  if (row.quiet) return '免打扰中'
+  return ''
+}
+function manualStatus(row) {
+  if (!row?.manual) return ''
+  return '手动触发 · ' + when.format(row.manual.at * 1000) + ' · ' + row.manual.result
+}
+function triggerHint(row) {
+  const reason = blocked(row)
+  if (!row?.manual) return reason || '确认后会发送到 QQ 私聊'
+  return [manualStatus(row), reason !== '生成中' && reason].filter(Boolean).join(' · ')
+}
 function countdown(due) {
   const seconds = Math.ceil(due - now.value / 1000)
   if (seconds <= 0) return '正在处理'
@@ -42,14 +61,14 @@ function countdown(due) {
 }
 let serial = 0
 let timer
-async function refresh(origin, action) {
-  if (action && (loading.value || dirty.value)) return
+async function refresh(origin, action, planId) {
+  if (action && dirty.value) return
   clearTimeout(timer)
   const id = ++serial
   loading.value = true
   try {
     const data = action
-      ? await bridge.apiPost('control', { origin, action, revision: snapshot.value.revision })
+      ? await bridge.apiPost('control', { origin, action, plan_id: planId, revision: snapshot.value.revision })
       : await bridge.apiGet('proactive')
     if (id !== serial) return
     if (!Array.isArray(data?.tasks)) throw Error('未能读取任务，请刷新后重试。')
@@ -57,19 +76,27 @@ async function refresh(origin, action) {
     rows.value = [...data.tasks]
     if (rows.value.length <= 3) query.value = ''
     error.value = ''
-    if (action) notify(action === 'send' ? '已提交主动联系，请查看任务状态。' : '已更新任务。')
+    if (action) notify(action === 'send' ? '已提交一次主动消息请求。' : '已更新任务。')
   } catch (e) {
-    if (id === serial) error.value = e.message || '操作失败，请重新载入。'
+    if (id === serial) {
+      error.value = e.message || '操作失败，请重新载入。'
+      if (action) notify(error.value)
+    }
   } finally {
     if (id === serial) {
       loading.value = false
-      timer = setTimeout(() => refresh(), action === 'send' ? 1500 : 10000)
+      const running = rows.value.some(r => r.manual?.result === '生成中')
+      timer = setTimeout(() => refresh(), running || action === 'send' ? 1500 : 10000)
     }
   }
 }
 function control(origin, action) {
   if (action === 'send') {
-    ask('立即向 ' + origin + ' 发送真实私聊消息？将替换当前计划。', () => refresh(origin, action))
+    const row = tasks.value.get(origin)
+    if (blocked(row)) return
+    const hint = row.kind === '预约' ? '本次会提前执行已有预约。' : ''
+    ask('立即为「' + label(origin) + '」生成一次主动消息并发到 QQ 私聊（' + origin +
+      '）？' + hint + '发送后按原规则重新计时或等待对方回复。', () => refresh(origin, action, row.plan_id))
   } else if (action === 'reset') {
     ask('清零未回复次数并重新随机计时？当前预约会取消。', () => refresh(origin, action))
   } else refresh(origin, action)
@@ -101,11 +128,19 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
     <template #head><h2>{{ current[1] }}</h2><span class="tag">仅私聊</span></template>
     <div class="pad stack" :key="section">
       <template v-if="section === 'chats'">
-        <SessionPicker v-model:sessions="sessions" :label="label" />
+        <SessionPicker v-model:sessions="sessions" :label="label" v-slot="{ origin }">
+          <div class="actions wrap">
+            <button :disabled="loading || !!blocked(tasks.get(origin))" @click="control(origin, 'send')">
+              <Ico name="play" />立即生成一次
+            </button>
+            <small role="status">{{ triggerHint(tasks.get(origin)) }}</small>
+          </div>
+        </SessionPicker>
+        <p class="warning dm-error" role="alert" v-if="error">{{ error }}</p>
         <div class="result-box stack">
           <h3><Ico name="chat"/>接着上次的话题聊</h3>
           <p>安安可以在回复时约好下次联系的时间。没有预约时按随机间隔计时。对方发来消息后，取消旧计划并重新计时。</p>
-          <p>名单中的私聊也要开启酒馆。保存后默认等对方发来第一条消息。</p>
+          <p>名单中的私聊也要开启酒馆。手动触发无需等待新消息，生成时沿用当前对话、人设和记忆。</p>
           <button class="jump-link" @click="go('policy','sessions')">检查酒馆开关<Ico name="next"/></button>
         </div>
       </template>
@@ -153,10 +188,11 @@ onUnmounted(() => { serial++; clearTimeout(timer); clearInterval(clock) })
             <small>本地时间 {{ when.format(r.due * 1000) }}</small>
           </div>
           <p v-if="r.quiet || r.note">{{ [r.quiet ? '免打扰中' : '', r.note].filter(Boolean).join(' · ') }}</p>
+          <small v-if="r.manual" role="status">{{ manualStatus(r) }}</small>
           <div class="actions wrap">
             <button :disabled="loading || dirty" @click="control(r.origin, r.paused ? 'resume' : 'pause')">{{ r.paused ? '恢复' : '暂停' }}</button>
             <button :disabled="loading || dirty || r.paused || r.kind === '生成中'" @click="control(r.origin, 'reset')">重置计时</button>
-            <button :disabled="loading || dirty || r.paused || r.quiet || r.limited || r.kind === '生成中'" @click="control(r.origin, 'send')">立即联系</button>
+            <button :disabled="loading || !!blocked(r)" @click="control(r.origin, 'send')"><Ico name="play"/>立即生成一次</button>
           </div>
         </article>
       </div>

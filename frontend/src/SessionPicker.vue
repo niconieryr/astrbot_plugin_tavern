@@ -52,16 +52,19 @@ if (draft.active_chats.length) refresh()
     <button aria-haspopup="dialog" @click="open"><Ico name="users" />选择会话</button>
   </div>
   <div class="dm-list" v-if="draft.active_chats.length">
-    <div v-for="(origin, i) in draft.active_chats" :key="i" class="dm-item">
-      <span class="flex">
-        <strong>{{ label(origin) }}</strong>
-        <small>{{ origin }}</small>
-        <small v-if="!String(origin).includes(':FriendMessage:')" class="warning">非私聊，已忽略。请移除后再保存。</small>
-      </span>
-      <button class="plain" :aria-label="'移除 ' + origin"
-        @click="draft.active_chats = draft.active_chats.filter((_, index) => index !== i)">
-        <Ico name="close" />
-      </button>
+    <div v-for="(origin, i) in draft.active_chats" :key="i" class="dm-item dm-target">
+      <div class="row">
+        <span class="flex">
+          <strong>{{ label(origin) }}</strong>
+          <small>{{ origin }}</small>
+          <small v-if="!String(origin).includes(':FriendMessage:')" class="warning">非私聊，已忽略。请移除后再保存。</small>
+        </span>
+        <button class="plain" :aria-label="'移除 ' + origin"
+          @click="draft.active_chats = draft.active_chats.filter((_, index) => index !== i)">
+          <Ico name="close" />
+        </button>
+      </div>
+      <slot :origin="origin" />
     </div>
   </div>
   <p v-else>尚未选择会话。名单为空时，安安不会主动发消息。</p>
