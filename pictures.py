@@ -5,12 +5,17 @@ import re
 SESSION = "astrbot_plugin_artroom:images:v1"
 SEARCH_LABELS = {
     "image_search": "[搜图候选拼图 · 仅本轮，不计入图像编号]",
+    "image_extract": "[网页配图拼图 · 仅本轮，不计入图像编号]",
     "image_view": "[搜图 · 放大查看]",
     "image_send": "[搜图 · 已发送选图]",
 }
-SEARCH_KINDS = dict(
-    zip(SEARCH_LABELS.values(), ("search_grid", "search_view", "search_sent"))
-)
+SEARCH_KINDS = {
+    SEARCH_LABELS["image_search"]: "search_grid",
+    SEARCH_LABELS["image_extract"]: "search_web_grid",
+    SEARCH_LABELS["image_view"]: "search_view",
+    SEARCH_LABELS["image_send"]: "search_sent",
+}
+GRID_KINDS = {"search_grid", "search_web_grid"}
 
 
 def search_images(groups):

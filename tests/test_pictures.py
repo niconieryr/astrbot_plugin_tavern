@@ -95,12 +95,17 @@ class HistoryPictures(unittest.TestCase):
         self.history = [
             user("找图", "YWJk"),
             *delivery("image_search", "grid.jpg"),
+            *delivery("image_extract", "page.jpg"),
             *delivery("image_view", "view.jpg"),
         ]
         text = self.project(t)
-        t.playback.reset.assert_called_with(["input", "search_grid", "search_view"])
-        self.assertEqual(t.playback.total, 3)
+        t.playback.reset.assert_called_with(
+            ["input", "search_grid", "search_grid", "search_view"]
+        )
+        self.assertEqual(t.playback.total, 4)
         self.assertIn("搜图候选拼图", text)
+        self.assertIn("网页配图拼图", text)
+        self.assertNotIn("page.jpg", text)
         self.assertIn("放大查看", text)
         self.assertNotIn("grid.jpg", text)
         self.assertNotIn("view.jpg", text)

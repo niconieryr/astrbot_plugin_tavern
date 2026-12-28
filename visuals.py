@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from .pictures import NOTICE, SEARCH_KINDS
+from .pictures import GRID_KINDS, NOTICE, SEARCH_KINDS
 
 ROUNDS = 3
 MEDIA_RULE = (
@@ -54,7 +54,9 @@ def live_images(groups):
                     continue
                 if i:
                     label = parts[pos - 1].get("text", "") if pos else ""
-                    result.append(SEARCH_KINDS.get(label, "tool"))
+                    # Native Media uses one transient kind for all candidate sheets.
+                    kind = SEARCH_KINDS.get(label, "tool")
+                    result.append("search_grid" if kind in GRID_KINDS else kind)
                 else:
                     result.append("quote" if n < len(labels) and labels[n] else "input")
                 n += 1

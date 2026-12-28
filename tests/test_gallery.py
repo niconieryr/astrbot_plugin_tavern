@@ -293,6 +293,43 @@ class GalleryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(old["history"][0]["age"], 2)
 
+    def test_web_grids_are_distinct_from_selections_for_both_provider_layouts(self):
+        from astrbot_plugin_tavern.pictures import SEARCH_LABELS
+
+        body = dict(
+            contents=[
+                dict(
+                    role="user",
+                    parts=[
+                        dict(
+                            functionResponse=dict(
+                                name="image_extract", parts=[inline("green")]
+                            )
+                        ),
+                        dict(text=SEARCH_LABELS["image_extract"]),
+                        inline("blue"),
+                        dict(text=SEARCH_LABELS["image_search"]),
+                        inline("red"),
+                    ],
+                )
+            ]
+        )
+        refs = request_pictures(body, self.store, [])
+        images = [
+            dict(id=x[5], msg=x[0], step=step, kind=x[2], width=200, height=200)
+            for step in (2, 3)
+            for x in refs
+        ]
+        gallery = turn_gallery(images, {2: "gemini", 3: "gemini"})
+        self.assertEqual(
+            [r["kind"] for r in gallery["grids"]],
+            ["search_web_grid", "search_web_grid", "search_grid"],
+        )
+        self.assertTrue(all(r["steps"] == [2, 3] for r in gallery["grids"]))
+        self.assertFalse(
+            gallery.get("selected") or gallery["viewed"] or gallery["sent"]
+        )
+
     async def test_restrict_local_files_and_handle_artroom(self):
         t = await self.capture()
         folder = self.path.parent.parent / "astrbot_plugin_artroom" / "media"

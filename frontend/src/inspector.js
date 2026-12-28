@@ -988,12 +988,14 @@ export function attachInspector(go, modules) {
     if (name === 'native_media_review') return '重看媒体'
     const titles = {
       image_search: '搜狗搜图',
+      image_extract: '网页取图',
       image_view: '放大查看',
       image_send: '发送选图',
       artroom_draw: '画图',
       artroom_selfie: '自拍',
       artroom_edit: '改图',
       web_search_deepseek: '网页搜索',
+      deepseek_fetch_web_page: '读取网页',
       recall_long_term_memory: '查询长期记忆',
       get_group_message_history: '查询群聊历史',
       bili_search: '搜索 B 站',
@@ -2001,6 +2003,7 @@ export function attachInspector(go, modules) {
       }
     }
   }
+  const isGrid = (p) => p.kind === 'search_grid' || p.kind === 'search_web_grid'
   const photoTitle = (p) =>
     ({
       quote: '引用图片',
@@ -2011,7 +2014,8 @@ export function attachInspector(go, modules) {
       input: '用户来图',
       context: '上下文图片',
       tool: '工具图片',
-      search_grid: '候选拼图',
+      search_grid: '搜狗搜图',
+      search_web_grid: '网页配图',
       search_view: '放大查看',
       search_sent: '选图发送',
       review: '主动重看',
@@ -2043,7 +2047,7 @@ export function attachInspector(go, modules) {
   }
   function photoInfo(p) {
     const labels = [photoTitle(p)]
-    if (p.kind === 'search_grid') labels.push('仅本轮，不回放')
+    if (isGrid(p)) labels.push('仅本轮，不回放')
     if (p.age) labels.push(retention(p))
     if (p.summary) labels.push(p.summary)
     if (p.steps?.length) labels.push(photoSteps(p.steps))
@@ -2056,8 +2060,8 @@ export function attachInspector(go, modules) {
       visuals.filter((v) => v.digest && v.status === 'original').map((v) => [v.digest, v]),
     )
     for (const [key, title] of [
-      ['grids', '搜图候选 · 仅本轮'],
-      ['selected', '搜图选中的图片'],
+      ['grids', '候选拼图 · 仅本轮'],
+      ['selected', '选中的图片'],
       ['viewed', '本轮新图'],
       ['review', '主动重看的图片'],
       ['history', '历史图片回放'],
@@ -2257,13 +2261,13 @@ export function attachInspector(go, modules) {
           .catch(failed)
       button.append(img)
       if (p.kind?.startsWith('search_')) {
-        const label = p.kind === 'search_grid'
-          ? (p.steps?.length ? '第 ' + p.steps[0] + ' 步 · 候选' : '候选拼图')
+        const label = isGrid(p)
+          ? photoTitle(p) + (p.steps?.length ? ' · 第 ' + p.steps[0] + ' 步' : '')
           : p.sent_steps?.length ? '已发 QQ' : photoTitle(p)
         button.append(el('span', label, 'photo-caption'))
       } else if (small || p.kind === 'quote') button.append(el('span', photoTitle(p), 'photo-caption'))
       if (p.age) button.append(el('span', p.age + '/3', 'photo-age'))
-      if (p.steps && images.length > 1 && p.kind !== 'search_grid')
+      if (p.steps && images.length > 1 && !isGrid(p))
         button.append(el('span', String(index + 1), 'photo-num'))
       button.onclick = () => {
         slides = images

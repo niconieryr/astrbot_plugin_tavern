@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .input_view import parts_of
-from .pictures import INLINE, SEARCH_KINDS, SEARCH_LABELS
+from .pictures import GRID_KINDS, INLINE, SEARCH_KINDS, SEARCH_LABELS
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 24_000_000
@@ -293,7 +293,7 @@ def turn_gallery(images, sources, visuals=()):
             item["kind"] = kind
         kind = item["kind"]
         if kind in SEARCH_KINDS.values():
-            group = "grids" if kind == "search_grid" else "selected"
+            group = "grids" if kind in GRID_KINDS else "selected"
             gallery.setdefault(group, [])
         elif kind in ("input", "quote", "artwork", "tool"):
             group = "viewed"
