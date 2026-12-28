@@ -62,6 +62,7 @@ export const fields = {
   delta: '增量同步',
   director: '当轮指令',
   inspect_body: '记录详情',
+  url_context_proxy_port: 'Google 跳转解析代理端口',
   extra: '末尾提醒',
   b_edits: '模块修改',
 }

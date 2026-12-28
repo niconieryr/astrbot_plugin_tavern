@@ -842,6 +842,94 @@ export function attachInspector(go, modules) {
     }
     return rows
   }
+  const nativeTool = (name) => name === 'google_search_native' || name === 'google_url_context'
+  const isRedirect = (url) =>
+    url.startsWith('https://vertexaisearch.cloud.google.com/grounding-api-redirect/')
+  const resolutions = new WeakMap()
+  function resolveTargets(step) {
+    if (!resolutions.has(step)) {
+      const targets = bridge
+        .apiPost('detail', { id: step.detail_id, room: selectedRoom, url_targets_only: true })
+        .catch(() => ({}))
+      resolutions.set(step, targets)
+    }
+    return resolutions.get(step)
+  }
+  function urlText(url) {
+    try {
+      return decodeURI(url)
+    } catch {
+      return url
+    }
+  }
+  function urlLink(url) {
+    const link = el('a', urlText(url), 'native-url')
+    try {
+      const parsed = new URL(url)
+      if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password &&
+          !url.includes('〔已隐藏〕')) {
+        link.href = parsed.href
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+      }
+    } catch {
+      // Keep malformed or redacted values visible as plain text.
+    }
+    return link
+  }
+  function urlRow(step, call, index) {
+    const pages = call.result
+    const labels = {
+      SUCCESS: '访问成功',
+      ERROR: '访问失败',
+      PAYWALL: '需要付费',
+      UNSAFE: '安全限制',
+      UNSPECIFIED: '状态未知',
+    }
+    const codes = pages.map(({ status }) => String(status || '').replace(/^URL_RETRIEVAL_STATUS_/, ''))
+    const ok = codes.filter((code) => code === 'SUCCESS').length
+    const describe = (code) => labels[code] || code || '未返回状态'
+    const status = new Set(codes).size === 1 && ok === 0
+      ? describe(codes[0])
+      : pages.length === 1 ? describe(codes[0]) : ok + '/' + pages.length + ' 成功'
+    const args = pages.map(({ url }) => (isRedirect(url) ? 'Google 跳转链接' : urlText(url))).join(' · ')
+    return {
+      title: '工具 ' + index + ' · ' + toolTitle(call.name),
+      tool: true,
+      toolName: call.name,
+      status,
+      warning: ok !== pages.length,
+      args,
+      preview: args + ' · ' + status,
+      pages,
+      step,
+      fields: [
+        ...pages.map(({ url, status }, i) => [
+          '网页 ' + (i + 1) + ' · ' + describe(codes[i]),
+          url,
+          null,
+          status,
+        ]),
+        ['Google 原生网页访问', (call.reconstructed ? '从下一步请求还原。' :
+          call.status === 'metadata' ? '仅收到网址元数据。' : '') + '不占用外部 WebSearch 次数。'],
+      ],
+    }
+  }
+  function showUrl(group, row, url, status) {
+    const target = el('div')
+    group.append(target)
+    if (isRedirect(url)) {
+      target.textContent = '正在解析跳转地址…'
+      const original = el('details', '', 'native-original')
+      original.append(el('summary', 'Google 原始链接'), urlLink(url))
+      group.append(original)
+      resolveTargets(row.step).then((targets) => {
+        if (targets?.[url]) target.replaceChildren(urlLink(targets[url]))
+        else target.textContent = '暂时无法解析跳转地址'
+      })
+    } else target.append(urlLink(url))
+    if (status) group.append(el('small', String(status), 'native-code'))
+  }
   function outputRows(step) {
     const o = step.output,
       rows = []
@@ -907,6 +995,10 @@ export function attachInspector(go, modules) {
         continue
       }
       if (call.source === 'google_native') {
+        if (call.name === 'google_url_context') {
+          rows.push(urlRow(step, call, ++index))
+          continue
+        }
         const queries = call.args.queries
         const [status, note] = {
           returned: ['已返回', 'Gemini 已在本次请求内返回搜索响应。'],
@@ -1017,6 +1109,7 @@ export function attachInspector(go, modules) {
       artroom_selfie: '自拍',
       artroom_edit: '改图',
       google_search_native: 'Google 原生搜索',
+      google_url_context: 'Google 原生网页访问',
       web_search_deepseek: 'DeepSeek 网页搜索',
       deepseek_fetch_web_page: '读取网页',
       recall_long_term_memory: '查询长期记忆',
@@ -1030,11 +1123,13 @@ export function attachInspector(go, modules) {
     return Object.hasOwn(titles, name) ? titles[name] : name
   }
   function stepTitle(step) {
-    const name = 'google_search_native'
-    const count = step.tools?.filter((n) => n === name).length
+    const native = step.tools?.filter(nativeTool) || []
     const title = replyTitle(step)
-    if (!count || (step.transport === '工具调用' && !step.interrupted)) return title
-    return toolTitle(name) + (count > 1 ? ' × ' + count : '') + ' → ' + title
+    if (!native.length || (step.transport === '工具调用' && !step.interrupted)) return title
+    return [...new Set(native)].map((name) => {
+      const count = native.filter((n) => n === name).length
+      return toolTitle(name) + (count > 1 ? ' × ' + count : '')
+    }).join('、') + ' → ' + title
   }
   function replyTitle(step) {
     if (step.error_type) return '请求失败 · ' + step.error_type
@@ -1166,10 +1261,11 @@ export function attachInspector(go, modules) {
       if (row.meta) heading.append(el('span', row.meta, 'msg-meta'))
       if (row.preview) heading.append(el('span', row.preview.slice(0, 160), 'msg-preview'))
       box.append(heading)
-      for (const [label, value, photo] of row.fields) {
+      for (const [label, value, photo, status] of row.fields) {
         const group = el('div', '', label.startsWith('引用') ? 'part quote' : 'part')
         if (label) group.append(el('div', label, 'part-label'))
-        if (photo) group.append(photoStrip([photo]))
+        if (row.pages && photo === null) showUrl(group, row, value, status)
+        else if (photo) group.append(photoStrip([photo]))
         else {
           const field = el('pre', value, mode === 'json' ? 'json' : '')
           if (mode === 'input' && typeof value === 'string' && value.includes('【猫神 · ')) {
@@ -1431,11 +1527,21 @@ export function attachInspector(go, modules) {
       const list = el('div', '', 'rq-groups')
       const results = el('div', '', 'rq-results')
       for (const row of calls) {
-        results.append(
-          fold(toolTitle(row.toolName), row.args, row.status, 'tools', (body) =>
-            drawRows(body, [{ ...row, open: true }], '', 'output'),
-          ),
+        const card = fold(toolTitle(row.toolName), row.args, row.status, 'tools', (body) =>
+          drawRows(body, [{ ...row, open: true }], '', 'output'),
         )
+        if (row.pages) card.classList.add('native-access')
+        if (row.warning) card.classList.add('native-warning')
+        if (row.pages?.some((page) => isRedirect(page.url))) {
+          resolveTargets(row.step).then((targets) => {
+            const hint = card.querySelector('.rq-hint')
+            hint.textContent = row.pages.map(({ url }) =>
+              isRedirect(url) && !targets?.[url] ? 'Google 跳转链接' : urlText(targets?.[url] || url)
+            ).join(' · ')
+            hint.title = hint.textContent
+          })
+        }
+        results.append(card)
       }
       list.append(sectionHead('调用与返回', '展开查看参数和结果'), results)
       pane.append(list)
@@ -1495,7 +1601,7 @@ export function attachInspector(go, modules) {
 
   function railTitle(step) {
     const names = [...new Set(step.tools || [])]
-    if (names.includes('google_search_native')) return stepTitle(step)
+    if (names.some(nativeTool)) return stepTitle(step)
     if (step.error_type || step.interrupted) return stepTitle(step)
     if (step.transport === '结构化回复') return '生成回复'
     if (step.transport !== '工具调用' || !names.length) return stepTitle(step)
@@ -2618,7 +2724,7 @@ export function attachInspector(go, modules) {
         ),
       )
       const symbol =
-        s.transport !== '工具调用' && !s.tools?.includes('google_search_native')
+        s.transport !== '工具调用' && !s.tools?.some(nativeTool)
           ? 'chat'
           : name.includes('图')
             ? 'photo'

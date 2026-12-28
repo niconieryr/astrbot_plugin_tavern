@@ -480,6 +480,31 @@ button.rq-step {
 .rq-results .rq-fold > summary > small {
   color: var(--ok);
 }
+.rq-results .native-warning > summary > small {
+  color: var(--warn);
+}
+.native-url,
+.native-code {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.native-url[href] {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+.native-code,
+.trace-content .native-original > summary {
+  font-size: 12px;
+  color: var(--muted);
+}
+.trace-content .native-original {
+  border: none;
+  background: none;
+}
+.trace-content .native-original > summary {
+  padding: 4px 0;
+}
 #turnHits mark {
   background: var(--tint);
   color: var(--accent);
@@ -585,6 +610,20 @@ button.rq-step {
   }
   .rq-results summary > small {
     display: none;
+  }
+  .trace-content .rq-results > .native-access > summary {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .rq-results .native-access > summary > small {
+    display: block;
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .rq-results .native-access > summary > .rq-hint {
+    grid-column: 2 / 4;
+  }
+  .rq-results .native-access > summary > svg:last-child {
+    grid-column: 4;
   }
   .rq-results summary > b {
     max-width: none;

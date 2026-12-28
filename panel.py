@@ -11,6 +11,7 @@ from .guides import MODULES, SLOTS, overrides
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
 from .inspection import chat_identity, clean
+from .url_targets import Targets
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
@@ -93,6 +94,8 @@ def validate(values):
         if isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     proactive_settings(values)
+    if not 0 <= values["url_context_proxy_port"] <= 65535:
+        raise ValueError("网页访问跳转代理端口应在 0 到 65535 之间。")
     if not 500 <= values["say_interval_ms"] <= 60000:
         raise ValueError("发送间隔应在 500 到 60000 毫秒之间。")
     if not 1 <= values["scan"] <= 12:
@@ -257,6 +260,7 @@ class Panel:
     def __init__(self, plugin):
         self.plugin = plugin
         self.closed = False
+        self.targets = Targets()
 
     def register(self):
         for path, handler, method, title in (
@@ -323,6 +327,18 @@ class Panel:
             return error_response("已暂停记录。", status_code=200)
         if detail is None:
             return error_response("找不到这条请求记录。", status_code=200)
+        if data.get("url_targets_only") is True:
+            trace = next(t for t in detail["timeline"] if t["detail_id"] == key)
+            targets = await self.targets.resolve(
+                trace["output"].get("calls", []),
+                self.plugin.config.get("url_context_proxy_port", 0),
+            )
+            if self.closed or not self.plugin.config.get("inspect_body"):
+                return error_response("已暂停记录。", status_code=200)
+            return json_response(
+                {k: clean(v) for k, v in targets.items()},
+                headers={"Cache-Control": "no-store"},
+            )
         return json_response(detail, headers={"Cache-Control": "no-store"})
 
     async def picture(self):

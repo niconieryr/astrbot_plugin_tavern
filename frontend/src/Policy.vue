@@ -23,6 +23,7 @@ const info = {
   force_reply: '强制模式要求 Gemini 每步选择工具，允许先执行搜索等操作。',
   intermediate_reply: '等待耗时工具时可以先发一句，最终回复仍按顺序发送。',
   say_interval_ms: '每个会话独立排队，取值 500–60000 毫秒。',
+  url_context_proxy_port: '仅供回放页向 Google 查询跳转地址。0 为直连，也可填本机 HTTP 代理端口。',
   summaries: '最终回复可附留言。小总结参与归档，工具调用单独记摘要。',
   chapters: '归档前一轮生成阶段总结。缺失时保留逐轮摘要。',
   replay: '保留消息首次入账时的时间和群名。',
@@ -66,8 +67,9 @@ const toggles = computed(() =>
           'summaries',
           'chapters',
           'replay',
+          'url_context_proxy_port',
         ]
-      : ['structured'],
+      : ['structured', 'url_context_proxy_port'],
 )
 const commands = {
   状态: '查看开关和最近统计',
@@ -192,11 +194,11 @@ function budget() {
               <option :value="true">强制调用</option>
             </select>
             <input
-              v-else-if="k === 'say_interval_ms'"
+              v-else-if="k === 'say_interval_ms' || k === 'url_context_proxy_port'"
               v-model="draft[k]"
               type="number"
-              min="500"
-              max="60000"
+              :min="k === 'say_interval_ms' ? 500 : 0"
+              :max="k === 'say_interval_ms' ? 60000 : 65535"
             />
             <input v-else-if="k !== 'director'" type="checkbox" role="switch" v-model="draft[k]" />
           </label>

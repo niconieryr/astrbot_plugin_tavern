@@ -13,7 +13,7 @@ from .gallery import request_pictures, turn_gallery
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
-from .native_search import Searches, observe_stream
+from .native_search import Searches, observe_stream, restore_urls
 from .visuals import report as visual_report
 
 _CURRENT = ContextVar("tavern_request", default=None)
@@ -353,7 +353,7 @@ class Inspector:
         media = []
         visuals = []
         sources = {}
-        for step in steps:
+        for index, step in enumerate(steps):
             data = self.get(step["detail_id"])
             media = data.get("media", media)
             visuals = data.get("visuals", visuals)
@@ -373,7 +373,9 @@ class Inspector:
             previous = data
             if timeline and timeline[-1]["step"] + 1 == step["step"]:
                 attach_returns(timeline[-1]["output"]["calls"], data)
-            info = {k: step[k] for k in ("step", "at", "transport")} | {
+                with suppress(AttributeError, LookupError, TypeError, ValueError):
+                    restore_urls(timeline[-1], steps[index - 1], data)
+            info = {k: step[k] for k in ("step", "at", "transport", "detail_id")} | {
                 "output": data["output"]
             }
             if images:

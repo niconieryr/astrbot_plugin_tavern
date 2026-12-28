@@ -177,6 +177,12 @@
     "default": false,
     "hint": "仅限可信后台使用。聊天、人设、记忆、工具参数及返回经敏感字段过滤后保存在插件数据目录，同时保留来图和回图的静态预览，不自动清理。关闭后停止记录并隐藏已有详情。"
   },
+  "url_context_proxy_port": {
+    "type": "int",
+    "description": "Google 网页访问 · 跳转解析代理端口",
+    "default": 0,
+    "hint": "只用于透视页解析 Google 跳转链接。0 为直连，其他值为本机 HTTP 代理端口。"
+  },
   "active_chats": {
     "type": "list",
     "_special": "umo",
