@@ -415,10 +415,11 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.seen), 2)
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
+            tools_text = str(wire.get("tools"))
             self.assertEqual(text.count("【猫神 · 发消息的习惯】"), 1)
             self.assertEqual(text.count("【猫神 · 安安的眼睛和耳朵】"), 1)
-            self.assertEqual(text.count("【图像1感受】"), 1)
-            self.assertIn("同一次响应先调 say", text)
+            self.assertEqual(tools_text.count("【图像1感受】"), 1)
+            self.assertIn("先用 say 接一句", tools_text)
         if fallback != "compatible":
             self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
         self.assertGreater(turn.steps[0]["sse_comments"], 0)

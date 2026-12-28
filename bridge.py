@@ -21,6 +21,7 @@ from .streaming import StreamTap, Batch
 
 NAME = SAY
 SEARCH_LIMIT = 5
+HIDDEN_TOOLS = frozenset({"send_message_to_user", "future_task"})
 REPAIR = (
     "上次未提交有效正文。不要重复已执行的操作。现在只调用 say，"
     "在 text 中写给对方的公开回复。禁止附带普通文本或分析。"
@@ -70,7 +71,11 @@ def keep_calls(reply, keep):
 
 REPLY = FunctionTool(
     name=NAME,
-    description="发送一条 QQ 消息。可在同一响应调用多次，也可与查询并用。整轮结束时只在最后一条填写总结、留言和归档。",
+    description=(
+        "发送一条独立 QQ 消息。可在同一次响应按顺序调用多次（优先一句一个气泡），"
+        "预计搜索、画图或看视频需等待时也可先用 say 接一句再并行调用真实工具。"
+        "中途和非末条的归档字段填空字符串，整轮结束时只在最后一条填写总结、留言和归档。"
+    ),
     parameters={
         "type": "object",
         "properties": {
@@ -105,7 +110,14 @@ def reply_tool(turn):
     # Keep the declaration identical before and after a tool returns.
     props["tool_summary"] = {
         "type": "string",
-        "description": "中途和非末条填空字符串。最后一条若本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。",
+        "description": (
+            "中途和非末条填空字符串。最后一条若本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。"
+            "有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。"
+            "按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。"
+            "若有印象深的细节，可在客观描述标签外另写一句安安当时的主观感受，"
+            "用【图像1感受】…【/图像1感受】或【媒体1感受】…【/媒体1感受】（按实际编号替换，每份最多一句、限60字，无感受就省略）。"
+            "画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。"
+        ),
     }
 
     props["chapter"] = {
@@ -273,7 +285,14 @@ class Bridge:
                 )
             # Canonical order on the provider copy only. The host remains
             # authoritative for permissions and enabled tools on every step.
-            ordered = sorted(tools.tools, key=lambda tool: tool.name) if tools else []
+            ordered = (
+                sorted(
+                    (tool for tool in tools.tools if tool.name not in HIDDEN_TOOLS),
+                    key=lambda tool: tool.name,
+                )
+                if tools
+                else []
+            )
             if tools and not turn.structured:
                 request["func_tool"] = ToolSet(
                     tools=[tool for tool in ordered if tool is not turn.say]

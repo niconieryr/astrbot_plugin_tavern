@@ -342,3 +342,67 @@ class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
                 later = bridge.preset.project(t, history, True)
                 self.assertEqual(after, later[: len(after)])
                 self.assertIn("other.png", dumps(later))
+
+    def test_other_sender_paths_stripped_and_expired_uploads_skip_selection(self):
+        bridge = Bridge()
+        self.addCleanup(bridge.close)
+        first = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "看图"},
+                {
+                    "type": "text",
+                    "text": "<system_reminder>User ID: 301, Nickname: 甲\nCurrent datetime: 2026-12-28 02:43 (CST), Weekday: Monday</system_reminder>",
+                },
+                {
+                    "type": "text",
+                    "text": "[Image 1: original path /home/secret/temp.png]",
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,YWJj"},
+                },
+            ],
+        }
+        t1 = turn(1, "301")
+        bridge.preset.project(t1, [first], True)
+        bridge.preset.remember(t1, "看到了", "小结")
+        # Another user speaks 1 minute later: path must not leak, stays unnumbered.
+        second = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "聊点别的"},
+                {
+                    "type": "text",
+                    "text": "<system_reminder>User ID: 302, Nickname: 乙\nCurrent datetime: 2026-12-28 02:44 (CST), Weekday: Monday</system_reminder>",
+                },
+            ],
+        }
+        t2 = turn(0, "302")
+        out2 = dumps(
+            bridge.preset.project(
+                t2, [first, {"role": "assistant", "content": "看到了"}, second], True
+            )
+        )
+        self.assertNotIn("/home/secret/temp.png", out2)
+        self.assertIn("[用户来图]", out2)
+        self.assertNotIn("image_selection", out2)
+        # Same user speaks after >=10 min idle gap: old upload expired -> no ghost image_selection.
+        third = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "在吗"},
+                {
+                    "type": "text",
+                    "text": "<system_reminder>User ID: 301, Nickname: 甲\nCurrent datetime: 2026-12-28 03:30 (CST), Weekday: Monday</system_reminder>",
+                },
+            ],
+        }
+        t3 = turn(0, "301")
+        out3 = dumps(
+            bridge.preset.project(
+                t3, [first, {"role": "assistant", "content": "看到了"}, third], True
+            )
+        )
+        self.assertNotIn("image_selection", out3)
+        self.assertFalse(t3.artroom.targets)

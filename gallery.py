@@ -15,7 +15,7 @@ from .pictures import GRID_KINDS, INLINE, SEARCH_KINDS, SEARCH_LABELS
 MAX_BYTES = 16 * 1024 * 1024
 MAX_PIXELS = 24_000_000
 CAPTION = re.compile(r"\[Image \d+( in quoted message)?: original path [^\]\r\n]+\]")
-NUMBER = re.compile(r"^\[图片 \d+ · (引用图|用户来图)\]$")
+NUMBER = re.compile(r"^\[(?:图片 \d+ · )?(引用图|用户来图)\]$")
 
 
 def encoded(value):

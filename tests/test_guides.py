@@ -2,11 +2,11 @@ import json
 from types import SimpleNamespace
 import unittest
 
+from astrbot_plugin_tavern.bridge import reply_tool
 from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
-from astrbot_plugin_tavern.speech import BEFORE_TOOL_RULE, HABIT_RULE, SAY_RULE, SayTool
-from astrbot_plugin_tavern.visuals import MEDIA_RULE
+from astrbot_plugin_tavern.speech import SayTool
 
 
 def config(**kw):
@@ -51,7 +51,7 @@ class GuideChecks(unittest.TestCase):
             for m in result["messages"]
             if m.get("tool_call_id") == "call_init_context_00"
         )
-        self.assertIn("召唤术", init["instructions"])
+        self.assertTrue(init["instructions"].startswith("【猫神 · 召唤术】"))
         self.assertIn("情绪与活人感", init["guide_rules"])
         self.assertEqual(result["messages"][-3]["content"], INDEX["return"]["text"])
 
@@ -175,8 +175,14 @@ class GuideChecks(unittest.TestCase):
         module = INDEX["media_guide"]
         self.assertLess(text.index(INDEX["tools"]["text"]), text.index(module["text"]))
         self.assertLess(text.index(module["text"]), text.index(INDEX["format"]["text"]))
-        self.assertEqual(text.count(MEDIA_RULE), 1)
         self.assertTrue(active["stats"]["media_guide"])
+        # Reaction tag format lives in say.tool_summary schema instead of the opening text.
+        t_on = Turn(config(), "demo", {"chat": "群聊"}, [], "cid", None)
+        Preset().project(t_on, [dict(role="user", content="看图")], True)
+        self.assertIn(
+            "【图像1感受】",
+            reply_tool(t_on).parameters["properties"]["tool_summary"]["description"],
+        )
         edits = {"media_guide": {"text": "自订视听对白"}}
         custom = simulate(validate(config(b_edits=dumps(edits))))
         self.assertIn("自订视听对白", guide_text(custom))
@@ -189,7 +195,6 @@ class GuideChecks(unittest.TestCase):
             simulate(config(structured=False)),
         ):
             self.assertNotIn("media_guide", r["stats"])
-            self.assertNotIn(MEDIA_RULE, dumps(r["messages"]))
             self.assertNotIn("自订视听对白", dumps(r["messages"]))
             self.assertNotIn(module["title"], dumps(r["messages"]))
 
@@ -200,15 +205,12 @@ class GuideChecks(unittest.TestCase):
         self.assertLess(text.index(INDEX["length"]["text"]), text.index(m["text"]))
         self.assertLess(text.index(m["text"]), text.index(INDEX["end"]["text"]))
         self.assertEqual(result["stats"]["message_habits"], "mixed")
-        self.assertNotIn("也可静默查", text)
-        for part in (m["text"], m["before_tool"], HABIT_RULE, BEFORE_TOOL_RULE):
+        for part in (m["text"], m["before_tool"]):
             self.assertEqual(text.count(part), 1)
         # Turning off tool chatter keeps the final QQ bubbles.
         quiet = simulate(config(intermediate_reply=False))
         self.assertEqual(quiet["stats"]["message_habits"], "final")
-        self.assertIn(HABIT_RULE, guide_text(quiet))
         self.assertIn(m["text"], guide_text(quiet))
-        self.assertNotIn(BEFORE_TOOL_RULE, guide_text(quiet))
         self.assertNotIn(m["before_tool"], guide_text(quiet))
         self.assertEqual(quiet["schema"], result["schema"])
 
@@ -221,15 +223,13 @@ class GuideChecks(unittest.TestCase):
         self.assertNotIn(INDEX["message_habits"]["before_tool"], text)
         edits["message_habits"]["enabled"] = False
         off = simulate(config(b_edits=dumps(edits)))
-        self.assertIn(SAY_RULE, guide_text(off))
-        self.assertIn("也可静默查", guide_text(off))
         self.assertEqual(simulate(config())["schema"], off["schema"])
         for r in (
             off,
             simulate({**values, "structured": False}),
         ):
             self.assertNotIn("message_habits", r["stats"])
-            for s in ("自订节奏", "自订接话", HABIT_RULE, BEFORE_TOOL_RULE):
+            for s in ("自订节奏", "自订接话"):
                 self.assertNotIn(s, dumps(r["messages"]))
 
     def test_habits_follow_request_and_frozen_prefix(self):
@@ -239,12 +239,18 @@ class GuideChecks(unittest.TestCase):
         # A request without a runnable say acknowledgement can only speak at the end.
         quiet = p.project(turn, msg, True)
         old = turn.base_key
-        self.assertIn(HABIT_RULE, dumps(quiet))
-        self.assertNotIn(BEFORE_TOOL_RULE, dumps(quiet))
+        self.assertEqual(turn.stats["message_habits"], "final")
+        self.assertIn("优先一句一个气泡", reply_tool(turn).description)
+        self.assertNotIn(
+            INDEX["message_habits"]["before_tool"], guide_text({"messages": quiet})
+        )
         turn.say = SayTool()
         first = p.project(turn, msg, True)
         self.assertNotEqual(old, turn.base_key)
-        self.assertIn(BEFORE_TOOL_RULE, dumps(first))
+        self.assertEqual(turn.stats["message_habits"], "mixed")
+        self.assertIn(
+            INDEX["message_habits"]["before_tool"], guide_text({"messages": first})
+        )
         self.assertEqual(first, p.project(turn, msg, True))
         self.assertEqual(turn.stats["baseline"], "reused")
         fallback = p.project(turn, msg, True, context_tools=False)
@@ -252,7 +258,7 @@ class GuideChecks(unittest.TestCase):
         turn.config["b_edits"] = dumps({"message_habits": {"enabled": False}})
         disabled = p.project(turn, msg, True)
         self.assertEqual(turn.stats["baseline"], "changed")
-        self.assertNotIn(HABIT_RULE, dumps(disabled))
+        self.assertNotIn("message_habits", turn.stats)
         self.assertNotIn("发消息的习惯", dumps(disabled))
 
     def test_bad_drafts(self):

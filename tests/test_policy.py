@@ -157,7 +157,7 @@ class PolicyTests(unittest.TestCase):
         )
         self.assertEqual(t.stats["memory_items"], 1)
         self.assertEqual(t.stats["memory_omitted"], 1)
-        self.assertIn("主语", payload(out[3])["instructions"])
+        self.assertEqual(payload(out[-1])["memory_clues"], ["含账号，核对主语"])
         t.config["memory_budget"] = 0
         out = Preset().project(t, history, True)
         self.assertEqual(t.stats["memory_items"], 2)
@@ -213,3 +213,78 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("demo_calendar 查询三次", dumps(data["messages"]))
         for row in stats["budgets"].values():
             self.assertLessEqual(row["after"], row["limit"])
+
+    def test_group_filters_unmatched_private_memory_and_matches_id_tail(self):
+        tag = "<RAG-Faiss-Memory>\n"
+        end = "</RAG-Faiss-Memory>"
+        priv = (
+            "记忆 #1 · 重要性 0.60 · 2025-01-01 08:00 · 话题 私密互动\n"
+            "Participants: 小林#1111、我 | Source time: 2025-01-01\n"
+            "私聊内容。\n"
+        )
+        group = (
+            "记忆 #2 · 重要性 0.60 · 2025-01-02 09:00 · 话题 游戏\n"
+            "Participants: 阿林#1111、阿明#2222 | Source time: 2025-01-02\n"
+            "群聊游戏记录。\n"
+        )
+        block = tag + priv + group + end
+        # Another group member should not receive 1-on-1 private memories.
+        other = Turn(
+            {},
+            "scope",
+            {"name": "小雨", "id": "10002", "chat": "群聊"},
+            [],
+            "cid",
+            None,
+            group_id="20001",
+        )
+        out = Preset().project(
+            other, [user([text("安安在吗"), text(block, _no_save=True)])], True
+        )
+        sync = payload(out[-1])
+        self.assertNotIn("私聊内容", dumps(sync))
+        self.assertIn("群聊游戏记录", dumps(sync))
+        self.assertEqual(other.stats["memory_items"], 1)
+        self.assertEqual(other.stats["memory_omitted"], 1)
+        # Same user (#1111) speaking in group matches tail ID (mild mode keeps it).
+        owner = Turn(
+            {},
+            "scope",
+            {"name": "阿林", "id": "11111", "chat": "群聊"},
+            [],
+            "cid",
+            None,
+            group_id="20001",
+        )
+        out_owner = Preset().project(
+            owner, [user([text("安安"), text(block, _no_save=True)])], True
+        )
+        sync_owner = payload(out_owner[-1])
+        self.assertIn("私聊内容", dumps(sync_owner))
+        self.assertEqual(
+            sync_owner["memory_clues"], ["含账号，核对主语", "含账号，核对主语"]
+        )
+        # Private chat keeps everything untouched.
+        dm = Turn(
+            {},
+            "scope",
+            {"name": "陌生人", "id": "19999", "chat": "私聊"},
+            [],
+            "cid",
+            None,
+        )
+        out_dm = Preset().project(
+            dm, [user([text("hi"), text(block, _no_save=True)])], True
+        )
+        self.assertIn("私聊内容", dumps(payload(out_dm[-1])))
+        # When all items are filtered out, boilerplate mentioning 「用户档案」 must not leave an empty shell.
+        only_priv = (
+            "<RAG-Faiss-Memory>\n以下是过往记忆参考（其中「用户档案」仅属于本轮当前发言者）：\n\n"
+            + priv
+            + "\n</RAG-Faiss-Memory>"
+        )
+        out_empty = Preset().project(
+            other, [user([text("在吗"), text(only_priv, _no_save=True)])], True
+        )
+        self.assertNotIn("memory_briefing", payload(out_empty[-1]))
+        self.assertNotIn("memory_clues", payload(out_empty[-1]))

@@ -1,11 +1,14 @@
-"""Three logical turns, including the one where the model saw the item."""
+"""Batch media eviction and observation tracking for prompt-cache stability."""
 
 import re
 from collections import Counter
+from datetime import datetime
 
 from .pictures import GRID_KINDS, NOTICE, SEARCH_KINDS
 
 ROUNDS = 3
+IDLE_MINUTES = 10
+MEDIA_BATCH = 4
 MEDIA_RULE = (
     "本轮收到新附件编号时，最后一次 say 的 tool_summary 先写齐各编号的客观描述。"
     "若有印象深的细节，再在描述标签外单独写安安当时的感受，"
@@ -21,7 +24,73 @@ ORPHAN = re.compile(r"【/(?:图像|媒体)[0-9]+感受】")
 PRIVATE = re.compile(
     r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image)_[a-f0-9]{24}"
 )
-LABEL = re.compile(r"^\[图片 \d+ · (?:引用图|用户来图)\]$")
+LABEL = re.compile(r"^\[(?:图片 \d+ · )?(?:引用图|用户来图)\]$")
+CLOCK_PREFIX = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d)")
+
+
+def _parse_clock(value):
+    if not isinstance(value, str):
+        return None
+    match = CLOCK_PREFIX.match(value.strip())
+    if not match:
+        return None
+    try:
+        return datetime.strptime(match[1], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
+def eviction_set(rounds, fields, cutoff, active_start, sources, current_time=""):
+    """Return historical round indices whose media should be replaced with summaries.
+
+    Evicts in cache-friendly batches instead of mutating mid-conversation every 3 turns:
+    1. All historical media before the latest >=10-minute idle gap (cache already cold).
+    2. During continuous hot chats without an idle gap, batch-evicts oldest media in
+       chunks of MEDIA_BATCH once total live media weight exceeds MEDIA_BATCH.
+    """
+    times = {}
+    for i in range(cutoff, active_start + 1):
+        raw = fields[i].get("time") if i < len(fields) else None
+        if i == active_start and not raw:
+            raw = current_time
+        if dt := _parse_clock(raw):
+            times[i] = dt
+    idle_at = cutoff
+    for j in range(cutoff + 1, active_start + 1):
+        if j in times and (j - 1) in times:
+            if (times[j] - times[j - 1]).total_seconds() >= IDLE_MINUTES * 60:
+                idle_at = j
+    evicted = set(range(cutoff, idle_at))
+    media_turns = []
+    for i in range(idle_at, active_start):
+        weight = 0
+        if i in sources:
+            rows = sources[i][0]
+            weight = sum(2 if "media" in r else 1 for r in rows)
+        else:
+            parts = rounds[i][0].get("content")
+            if isinstance(parts, list):
+                weight = sum(1 for p in parts if p.get("type") == "image_url")
+        if weight > 0:
+            media_turns.append((i, weight))
+    total = sum(w for _, w in media_turns)
+    if total > MEDIA_BATCH:
+        drop_target = ((total - 1) // MEDIA_BATCH) * MEDIA_BATCH
+        dropped = 0
+        for i, w in media_turns:
+            if dropped + w <= drop_target:
+                evicted.add(i)
+                dropped += w
+            else:
+                break
+        if total - dropped > MEDIA_BATCH:
+            for i, w in media_turns:
+                if i not in evicted:
+                    evicted.add(i)
+                    dropped += w
+                    if total - dropped <= MEDIA_BATCH:
+                        break
+    return evicted
 
 
 def age_map(replies, active, notes, briefs):
@@ -153,10 +222,11 @@ def summarize(turn, summary):
     )
 
 
-def replace(turn, parts, source, age, short):
+def replace(turn, parts, source, age, short, *, expired=None):
     """Keep image captions/positions while live, never replay historical tool calls."""
     view = turn.playback
     rows, brief = source or ([], "")
+    is_expired = (age > ROUNDS) if expired is None else bool(expired)
 
     def slot(row):
         text = row.get("summary")
@@ -168,13 +238,21 @@ def replace(turn, parts, source, age, short):
         if "media" in row and not text:
             # past_tools may have omitted the brief to respect the tool budget.
             row = dict(row, turn_summary=bool(brief))
-        return view.placeholder(row, age, bool(text and text in brief))
+        in_brief = bool(text and text in brief)
+        if expired is None:
+            return view.placeholder(row, age, in_brief)
+        try:
+            return view.placeholder(row, age, in_brief, expired=is_expired)
+        except TypeError:
+            return view.placeholder(
+                row, ROUNDS + 1 if is_expired else min(age, ROUNDS), in_brief
+            )
 
     direct = iter(r for r in rows if r["kind"] in ("input", "quote"))
     result = []
     for part in parts:
         text = part.get("text", "")
-        if age > ROUNDS and (NOTICE.fullmatch(text) or LABEL.fullmatch(text)):
+        if is_expired and (NOTICE.fullmatch(text) or LABEL.fullmatch(text)):
             continue
         if part.get("type") != "image_url":
             result.append(part)
@@ -182,7 +260,7 @@ def replace(turn, parts, source, age, short):
         item = next(direct, None)
         if item and view:
             result.append(slot(item))
-        elif age <= ROUNDS:
+        elif not is_expired:
             result.append(part)
         else:
             # Pre-upgrade chats have no per-image notes; never invent a caption.

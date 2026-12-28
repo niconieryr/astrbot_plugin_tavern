@@ -117,6 +117,18 @@ def clean_previews(parts, tool, paths):
     return result
 
 
+def strip_upload_paths(parts):
+    """Replace raw host upload path notices with neutral labels without numbering."""
+    result = []
+    for part in parts:
+        if part.get("type") == "text" and (m := NOTICE.fullmatch(part.get("text", ""))):
+            kind = "引用图" if m[1] else "用户来图"
+            result.append({"type": "text", "text": f"[{kind}]"})
+        else:
+            result.append(part)
+    return result
+
+
 class PictureIndex:
     def __init__(self, turn):
         self.turn = turn
@@ -130,7 +142,7 @@ class PictureIndex:
         self.numbers[key] = number
         return number
 
-    def annotate(self, parts, saved, current, token):
+    def annotate(self, parts, saved, current, token, *, expired=False):
         """Annotate provider copies only, after snapshot matching and history trimming."""
         turn = self.turn
         if not turn.artroom or turn.cleared:
@@ -140,7 +152,7 @@ class PictureIndex:
             not turn.sender.get("id")
             or (original.get("sender") or {}).get("id") != turn.sender["id"]
         ):
-            return parts, []
+            return strip_upload_paths(parts), []
         output = turn.artroom.delivered if current else original.get("artwork", {})
         if output.get("command"):
             # The command carries its own artwork in a synthetic user request.
@@ -152,6 +164,8 @@ class PictureIndex:
                     if p.get("type") != "image_url"
                     and not NOTICE.fullmatch(p.get("text", ""))
                 ]
+        elif not current and expired:
+            parts = strip_upload_paths(parts)
         else:
             qq = turn.qq if current else original.get("qq", {})
             parts = self.uploads(parts, qq.get("image_sources", []), token, current)

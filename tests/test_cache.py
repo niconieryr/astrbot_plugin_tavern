@@ -298,3 +298,63 @@ class CacheReportTests(unittest.TestCase):
         self.assertEqual(one["comparison"]["previous_at"], 100)
         self.assertEqual(two["comparison"]["status"], "append")
         self.assertNotIn("comparison", store.steps("4")[0])
+
+    def test_tool_media_native_mode_and_filtering(self):
+        bridge = Bridge()
+        self.addCleanup(bridge.close)
+        t = turn()
+        t.provider = SimpleNamespace(
+            provider_config={"type": "googlegenai_chat_completion"}
+        )
+        bridge.active[id(t)] = t
+        sys_msg = msg(
+            "<persona_instructions>人设</persona_instructions>\n"
+            "<skills_instructions>\n## Skills\n- pdf\n"
+            "User has not enabled the Computer Use feature.\n"
+            "</skills_instructions>\n",
+            "system",
+        )
+        marker = "[nm:" + "a" * 32 + "] media_1 有声视频 已载入"
+        ctx = [
+            sys_msg,
+            msg("看看这个视频"),
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "call1",
+                        "function": {"name": "bili_understand", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "name": "bili_understand",
+                "tool_call_id": "call1",
+                "content": marker,
+            },
+        ]
+        tools = ToolSet(
+            tools=[
+                FunctionTool(name=n, description=n, parameters={"type": "object"})
+                for n in ("bili_understand", "send_message_to_user", "future_task")
+            ]
+        )
+        _, req = bridge.prepare(
+            t.provider,
+            dict(
+                func_tool=tools,
+                conversation_id=t.cid,
+                extra_user_content_parts=t.parts,
+                contexts=ctx,
+            ),
+        )
+        self.assertTrue(t.stats["context_tools"])
+        names = [tool.name for tool in req["func_tool"].tools]
+        self.assertIn("bili_understand", names)
+        self.assertIn("say", names)
+        self.assertNotIn("send_message_to_user", names)
+        self.assertNotIn("future_task", names)
+        wire = dumps(req["contexts"])
+        self.assertNotIn("<skills_instructions>", wire)
+        self.assertIn("<persona_instructions>", wire)

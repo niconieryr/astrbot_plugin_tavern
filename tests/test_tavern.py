@@ -49,7 +49,7 @@ class PresetTests(unittest.TestCase):
         self.assertIn("当前人设", init["instructions"])
         self.assertIn("|小猫之神|", init["instructions"])
         self.assertIn("小鱼干", init["guide_rules"])
-        self.assertIn("你就是夏目安安", init["instructions"])
+        self.assertTrue(init["instructions"].startswith("【猫神 · 召唤术】"))
         self.assertIn("|夏目安安|", a[-3]["content"])
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
@@ -160,7 +160,8 @@ class PresetTests(unittest.TestCase):
         x = turn()
         r = Preset().project(x, [user(parts), tool, result], True)
         self.assertEqual(r[-2:], [tool, result])
-        self.assertEqual(r[1]["content"][1:-1], parts[1:])
+        self.assertTrue(x.stats["context_tools"])
+        self.assertEqual(r[-3]["content"], parts[1:])
         self.assertEqual(dumps(r).count("模拟记忆"), 1)
         self.assertTrue(x.structured)
 

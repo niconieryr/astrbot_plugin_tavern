@@ -17,6 +17,8 @@ CLOCK = re.compile(
 )
 USER = re.compile(r"User ID: (\d+), Nickname: (.*)")
 MEMORY = re.compile(r"(?m)^记忆\s*#\s*(\d+)\b")
+PARTICIPANTS = re.compile(r"(?m)^Participants:\s*([^|\r\n]+)")
+SELF_PARTICIPANTS = frozenset({"我", "安安", "夏目安安"})
 
 
 def dump(v):
@@ -143,9 +145,29 @@ def normalize(msg, latest, counts):
 def matches(text, sender):
     uid = str(sender.get("id") or "")
     name = str(sender.get("name") or "").strip()
-    if uid and re.search(r"(?<!\d)" + re.escape(uid) + r"(?!\d)", text):
+    if uid and (
+        re.search(r"(?<!\d)" + re.escape(uid) + r"(?!\d)", text)
+        or (len(uid) >= 4 and re.search(r"#" + re.escape(uid[-4:]) + r"(?!\d)", text))
+    ):
         return 2
     return int(bool(name and name in text))
+
+
+def _private_other_memory(text, bot_id):
+    """Return True when a memory explicitly lists only one non-self participant."""
+    match = PARTICIPANTS.search(text)
+    if not match:
+        return False
+    bot_tail = f"#{bot_id[-4:]}" if bot_id and len(bot_id) >= 4 else ""
+    others = []
+    for raw in re.split(r"[、,，]", match[1]):
+        token = raw.strip()
+        if not token or token in SELF_PARTICIPANTS:
+            continue
+        if bot_id and (token == bot_id or (bot_tail and token.endswith(bot_tail))):
+            continue
+        others.append(token)
+    return len(others) == 1
 
 
 def trim_memory(live, turn, stats):
@@ -170,10 +192,16 @@ def trim_memory(live, turn, stats):
                 block[end:],
             )
         )
+    is_group = turn.sender.get("chat") == "群聊" or bool(turn.group_id)
     order = []
+    filtered = 0
     for index, (_, items, _) in enumerate(rows):
         for j, s in enumerate(items):
-            order.append((matches(s, turn.sender), index, j))
+            score = matches(s, turn.sender)
+            if is_group and score == 0 and _private_other_memory(s, turn.bot_id):
+                filtered += 1
+                continue
+            order.append((score, index, j))
     priority = turn.config.get("attribute_memory", True)
     if priority:
         order.sort(key=lambda x: -x[0])
@@ -193,21 +221,24 @@ def trim_memory(live, turn, stats):
     kept = [
         h + "".join(s for j, s in enumerate(items) if (i, j) in selected) + tail
         for i, (h, items, tail) in enumerate(rows)
-        if i in headers
+        if i in headers or re.search(r"(?m)^用户档案：", h)
     ]
     if kept:
         live["memory_briefing"] = kept
-        if priority:
+        if priority and selected:
             live["memory_clues"] = [
                 ["未匹配", "仅昵称，可能重名", "含账号，核对主语"][score]
                 for score, i, j in sorted(order, key=lambda item: item[1:])
                 if (i, j) in selected
             ]
+        else:
+            live.pop("memory_clues", None)
     else:
         live.pop("memory_briefing", None)
+        live.pop("memory_clues", None)
     stats.update(
         memory_items=len(selected),
-        memory_omitted=len(order) - len(selected),
+        memory_omitted=filtered + len(order) - len(selected),
         memory_mentions=mentions,
     )
     return {"limit": cap, "before": before, "after": sum(tokens(s) for s in kept)}

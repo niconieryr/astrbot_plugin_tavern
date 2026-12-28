@@ -5,6 +5,7 @@ from astrbot_plugin_tavern.speech import spoken_text
 from astrbot_plugin_tavern.visuals import (
     age_map,
     captions,
+    eviction_set,
     live_images,
     observations,
     replace,
@@ -112,3 +113,31 @@ class WindowTests(unittest.TestCase):
         summarize(turn, summary + "【媒体2】雨声【/媒体2】")
         self.assertEqual(rows[1]["summary"], "雨声")
         self.assertNotIn("turn_summary", rows[1])
+
+    def test_batch_eviction_idle_gap_and_hot_batch(self):
+        img = [
+            {
+                "role": "user",
+                "content": [{"type": "image_url", "image_url": {"url": "x"}}],
+            }
+        ]
+        txt = [{"role": "user", "content": "hi"}]
+        # Hot turns (<10 min apart, <=4 images) stay live for cache stability.
+        rounds = [img, txt, txt, txt, txt]
+        fields = [
+            {"time": "2026-12-28 02:40"},
+            {"time": "2026-12-28 02:41"},
+            {"time": "2026-12-28 02:42"},
+            {"time": "2026-12-28 02:43"},
+            {"time": "2026-12-28 02:44"},
+        ]
+        self.assertEqual(eviction_set(rounds, fields, 0, 4, {}), set())
+        # A >=10-minute idle gap evicts everything before the gap in one sweep.
+        fields[4] = {"time": "2026-12-28 02:55"}
+        self.assertEqual(eviction_set(rounds, fields, 0, 4, {}), {0, 1, 2, 3})
+        # Continuous hot streak with >4 images evicts in batches of 4.
+        hot_rounds = [img] * 6 + [txt]
+        hot_fields = [{"time": f"2026-12-28 02:4{i}"} for i in range(7)]
+        self.assertEqual(eviction_set(hot_rounds, hot_fields, 0, 4, {}), set())
+        self.assertEqual(eviction_set(hot_rounds, hot_fields, 0, 5, {}), {0, 1, 2, 3})
+        self.assertEqual(eviction_set(hot_rounds, hot_fields, 0, 6, {}), {0, 1, 2, 3})
