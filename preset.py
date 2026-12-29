@@ -410,6 +410,8 @@ class Turn:
     media_summary: str = field(default="", repr=False)
     playback: object | None = field(default=None, repr=False)
     legacy_images: list = field(default_factory=list, repr=False)
+    search_slots: dict = field(default_factory=dict, repr=False)
+    before_search: str = field(default="", repr=False)
 
     @property
     def strict(self):
@@ -598,7 +600,7 @@ class Preset:
         turn.inputs = []
         keys, notes, replies = self.match_history(turn, rounds, fields)
         turn.legacy_images.clear()
-        search_images(rounds[active_start:])
+        selections = search_images(rounds[active_start:])
         if turn.playback:
             turn.playback.reset(visuals.live_images(rounds[active_start:]))
         # The ledger and image references are keyed by the original final reply.
@@ -718,7 +720,7 @@ class Preset:
         sync_before = None
         initial_payload = {}
         first = cutoff
-        pictures = PictureIndex(turn)
+        pictures = PictureIndex(turn, notes)
         for i, group in enumerate(rounds):
             latest = i == len(rounds) - 1
             # Keep the live text/image sequence on replay, even when the
@@ -821,13 +823,15 @@ class Preset:
                 else (saved or {}).get("upload_key")
             )
             expired = i < active_start and i in evicted
-            rest, labels = pictures.annotate(
+            rest, artwork = pictures.annotate(
                 rest, saved, i == active_start, upload_key, expired=expired
             )
             if i < active_start:
+                source = pictures.replay(sources.get(i), expired)
                 rest = visuals.replace(
-                    turn, rest, sources.get(i), ages[i], summary, expired=expired
+                    turn, rest, source, ages[i], summary, expired=expired
                 )
+            labels = pictures.labels(artwork, i == active_start)
             # Fold only adjacent inputs on the wire. Keep original indices for
             # history lookup, budgets, archives and the current trigger.
             entry = {"user_input": user, **fields[i]}
@@ -909,11 +913,11 @@ class Preset:
                     sync["guide_end"] = tail
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
-                if pictures.targets:
+                if pictures.targets or turn.search_slots:
                     sync["image_selection"] = GUIDE
                 if pictures.command:
                     sync["current_artwork"] = pictures.command
-                pictures.attach_delivery(rounds[active_start:])
+                pictures.attach_tools(rounds[active_start:], selections)
             sizes["本轮消息" if latest else "历史对话"] += size(
                 {k: v for k, v in payload.items() if k != "archived_chapters"}
             )

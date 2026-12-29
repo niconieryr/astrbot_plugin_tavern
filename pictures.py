@@ -1,5 +1,7 @@
 """Number only the images in the outgoing history. No files or provider calls."""
 
+import base64
+import hashlib
 import re
 
 SESSION = "astrbot_plugin_artroom:images:v1"
@@ -16,24 +18,31 @@ SEARCH_KINDS = {
     SEARCH_LABELS["image_send"]: "search_sent",
 }
 GRID_KINDS = {"search_grid", "search_web_grid"}
+SELECTIONS = {"search_view": "搜图放大", "search_sent": "搜图选图"}
 
 
 def search_images(groups):
     """Replace host resend hints only for a verified tool result and its own cache entry."""
+    selections = {}
     for group in groups:
         names = {}
         paths = {}
+        batch = []
         for msg in group[1:]:
+            if msg["role"] == "assistant":
+                batch.clear()
+                paths.clear()
             for call in msg.get("tool_calls") or []:
                 if isinstance(call, dict):
                     names[call.get("id")] = (call.get("function") or {}).get("name")
             if msg["role"] == "tool":
+                batch.append(msg)
                 name = msg.get("name") or names.get(msg.get("tool_call_id"))
                 content = msg.get("content")
                 if name not in SEARCH_LABELS or not isinstance(content, str):
                     continue
                 if match := CACHE_NOTICE.match(content):
-                    paths[match[1]] = name
+                    paths[match[1]] = (name, msg)
                     msg["content"] = content[match.end() :]
             elif (
                 paths and msg["role"] == "user" and isinstance(msg.get("content"), list)
@@ -43,15 +52,28 @@ def search_images(groups):
                     text = part.get("text") or ""
                     image = part.get("image_url")
                     if isinstance(image, dict) and image.get("id") in paths:
-                        name = paths[image["id"]]
-                        clean.append({"type": "text", "text": SEARCH_LABELS[name]})
+                        name, owner = paths[image["id"]]
+                        kind = SEARCH_KINDS[SEARCH_LABELS[name]]
+                        index = image.get("tool_result_index")
+                        label = SEARCH_LABELS[name]
+                        if kind in SELECTIONS:
+                            if (
+                                type(index) is int
+                                and 0 <= index < len(batch)
+                                and batch[index] is owner
+                            ):
+                                selections[id(owner)] = (kind, image.get("url"))
+                            else:
+                                # Do not promote an ambiguous result on the next replay.
+                                label = "[搜图单图 · 未匹配调用]"
+                        clean.append({"type": "text", "text": label})
                         part = {
                             **part,
                             "image_url": {k: v for k, v in image.items() if k != "id"},
                         }
                     elif any(
                         text.startswith(f"[Image from tool '{tool}', path='{p}'")
-                        for p, tool in paths.items()
+                        for p, (tool, _) in paths.items()
                     ):
                         if "(omitted:" in text:
                             clean.append(
@@ -64,6 +86,7 @@ def search_images(groups):
                     clean.append(part)
                 msg["content"] = clean
                 paths.clear()
+    return selections
 
 
 MODES = {"bot": "自拍", "text": "画图", "edit": "改图"}
@@ -76,11 +99,39 @@ NOTICE = re.compile(
 )
 INLINE = re.compile(r"^data:image/(?:png|jpeg|jpg|webp);base64,", re.IGNORECASE)
 GUIDE = (
-    "本次请求中带有「图片 N」标签的用户来图和画室作品按时间统一编号。"
-    "用户按内容或顺序指定时，从相应记录选取 N 传给 artroom_edit 的 image_number。"
-    "以当前标签为准，历史正文中的旧编号可能已失效。没有匹配项或有歧义时先确认。"
+    "来图、引用图、搜图单图和画室作品共用当前「图片 N」编号。"
+    "改图底图用 image_number。按图换装或参考场景等，把指定图的 N 按顺序填入 reference_images，"
+    "自拍人设自动附上。拼图格号和摘要的【图像N】不能用作图片编号。"
+    "只用当前标签，历史正文中的旧编号可能已失效。没有匹配项或有歧义时先确认。"
     "images 是历史附注，不要在聊天正文复述标签。"
 )
+SEARCH_HINT = (
+    "按这张图换装或绘画时将该图片编号填入 reference_images，改这张图用 image_number。"
+)
+MAX_SELECTION = 32 * 1024 * 1024  # Same input bound as Native Media and ArtRoom.
+
+
+def selection_key(data):
+    return "search/" + hashlib.sha256(data).hexdigest()
+
+
+def bind_replayed(turn):
+    """Only Native Media's successful replay for this request can unlock a slot."""
+    session, view = turn.artroom, turn.playback
+    if not session or not view or turn.cleared or not turn.search_slots:
+        return
+    for row in view.history:
+        number = turn.search_slots.get((row.get("ref"), row.get("label")))
+        if not number or row.get("status") != "original" or number in session.targets:
+            continue
+        data = getattr(view, "cache", {}).get(row["ref"])
+        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_SELECTION:
+            continue
+        key = selection_key(data)
+        if key != "search/" + row["digest"]:
+            continue
+        url = f"data:{row['mime']};base64," + base64.b64encode(data).decode("ascii")
+        session.targets[number] = {"key": key, "upload": url, "current": False}
 
 
 def record_images(turn, note):
@@ -90,6 +141,8 @@ def record_images(turn, note):
     output = turn.artroom.delivered
     if output:
         note["artwork"] = {k: output[k] for k in ("ids", "mode", "parent", "command")}
+        if turn.before_search:
+            note["artwork"]["before_search"] = turn.before_search
 
 
 def clean_previews(parts, tool, paths):
@@ -130,29 +183,110 @@ def strip_upload_paths(parts):
 
 
 class PictureIndex:
-    def __init__(self, turn):
+    def __init__(self, turn, notes=()):
         self.turn = turn
         self.targets = {}
         self.numbers = {}
         self.command = []
+        turn.search_slots = {}
+        turn.before_search = ""
+        # age_map keeps the original list but may move it to the trigger of
+        # a multi-message turn. Check the owner of that exact matched note.
+        self.owned = {
+            id(note["visuals"]): note.get("artwork", {})
+            for note in notes
+            if note
+            and note.get("visuals")
+            and note.get("scope") == turn.scope
+            and turn.sender.get("id")
+            and (note.get("sender") or {}).get("id") == turn.sender["id"]
+        }
+
+    def reserve(self, key):
+        return self.numbers.setdefault(key, len(self.numbers) + 1)
 
     def add(self, key, **target):
-        number = len(self.targets) + 1
+        number = self.reserve(key)
         self.targets[number] = {"key": key, **target}
-        self.numbers[key] = number
         return number
+
+    def replay(self, source, expired):
+        """Put the number on a copy of the restored image caption, never on its summary."""
+        turn = self.turn
+        if (
+            not source
+            or expired
+            or not turn.artroom
+            or turn.cleared
+            or not turn.playback
+            or id(source[0]) not in self.owned
+        ):
+            return source
+        rows, brief = source
+        artwork = self.owned[id(rows)]
+        result = []
+        for row in rows:
+            kind = row.get("kind")
+            if (
+                kind in SELECTIONS
+                and row.get("image")
+                and row.get("ref")
+                and row["ref"] == row.get("id")
+                and re.fullmatch(r"[a-f0-9]{64}", row.get("digest") or "")
+                and row.get("mime") in ("image/png", "image/jpeg", "image/webp")
+            ):
+                key = "search/" + row["digest"]
+                if key == artwork.get("before_search"):
+                    for asset in artwork["ids"]:
+                        self.reserve(asset)
+                n = self.reserve(key)
+                label = f"[图片 {n} · {SELECTIONS[kind]}] {row['id']}"
+                turn.search_slots[row["ref"], label] = n
+                row = dict(row, label=label)
+            result.append(row)
+        return result, brief
+
+    def selected(self, item, kind, url):
+        if (
+            not self.turn.sender.get("id")
+            or not isinstance(url, str)
+            or not INLINE.match(url)
+        ):
+            return
+        if len(url) > 4 * ((MAX_SELECTION + 2) // 3) + 32:
+            return
+        try:
+            data = base64.b64decode(url.partition(",")[2], validate=True)
+        except ValueError:
+            return
+        if not 0 < len(data) <= MAX_SELECTION:
+            return
+        key = selection_key(data)
+        output = self.turn.artroom.delivered
+        if (
+            output
+            and not self.turn.before_search
+            and key not in self.numbers
+            and any(asset in self.numbers for asset in output["ids"])
+        ):
+            # Preserve "draw, then search" order without saving an ordinal.
+            self.turn.before_search = key
+        number = self.add(key, upload=url, current=False)
+        item["content"] = (
+            f"[图片 {number} · {SELECTIONS[kind]}] {SEARCH_HINT}\n" + item["content"]
+        )
 
     def annotate(self, parts, saved, current, token, *, expired=False):
         """Annotate provider copies only, after snapshot matching and history trimming."""
         turn = self.turn
         if not turn.artroom or turn.cleared:
-            return parts, []
+            return parts, None
         original = saved or {}
         if not current and (
             not turn.sender.get("id")
             or (original.get("sender") or {}).get("id") != turn.sender["id"]
         ):
-            return strip_upload_paths(parts), []
+            return strip_upload_paths(parts), None
         output = turn.artroom.delivered if current else original.get("artwork", {})
         if output.get("command"):
             # The command carries its own artwork in a synthetic user request.
@@ -172,11 +306,16 @@ class PictureIndex:
         # Tool output did not exist when sync was first sent. Register it
         # after sync, unlike command artwork which arrives with the user input.
         if not output or (current and not output.get("command")):
-            return parts, []
+            return parts, None
+        return parts, output
+
+    def labels(self, output, current):
+        if not output:
+            return []
         labels = self.register(output)
         if current:
             self.command = labels
-        return parts, labels
+        return labels
 
     def register(self, output):
         parent = self.numbers.get(output["parent"])
@@ -186,13 +325,15 @@ class PictureIndex:
             for asset in output["ids"]
         ]
 
-    def attach_delivery(self, groups):
-        """Annotate the successful response on the provider copy of this turn."""
+    def attach_tools(self, groups, selections):
+        """Append labels in tool order without rewriting the preceding sync."""
         session = self.turn.artroom
-        if not session or self.turn.cleared or self.command or not session.delivered:
+        if not session or self.turn.cleared:
             return
         output = session.delivered
-        tool = TOOLS[output["mode"]]
+        tool = TOOLS[output["mode"]] if output and not self.command else None
+        if not tool and not selections:
+            return
         calls = {}
         paths = set()
         for group in groups:
@@ -200,9 +341,17 @@ class PictureIndex:
                 if paths and item["role"] == "user":
                     if isinstance(item.get("content"), list):
                         item["content"] = clean_previews(item["content"], tool, paths)
-                    return
+                    paths.clear()
+                    tool = None
+                    continue
+                if selection := selections.get(id(item)):
+                    self.selected(item, *selection)
+                    continue
+                if not tool:
+                    continue
                 for call in item.get("tool_calls") or []:
-                    calls[call.get("id")] = call["function"]["name"]
+                    if isinstance(call, dict):
+                        calls[call.get("id")] = (call.get("function") or {}).get("name")
                 if item["role"] != "tool" or paths:
                     continue
                 name = item.get("name") or calls.get(item.get("tool_call_id"))

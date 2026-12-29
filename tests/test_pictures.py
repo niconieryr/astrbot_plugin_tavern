@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -7,7 +8,6 @@ from types import SimpleNamespace
 
 from astrbot.api.provider import LLMResponse
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
-
 from astrbot_plugin_tavern.bridge import NAME, Bridge
 from astrbot_plugin_tavern.ledger import Ledger
 from astrbot_plugin_tavern.preset import Turn, dumps
@@ -110,6 +110,173 @@ class HistoryPictures(unittest.TestCase):
         self.assertNotIn("grid.jpg", text)
         self.assertNotIn("view.jpg", text)
         self.assertNotIn("Use send_message_to_user", text)
+        self.assertIn("[图片 2 · 搜图放大]", text)
+        self.assertEqual(list(t.artroom.targets), [1, 2])
+        self.assertFalse(t.artroom.targets[2]["current"])
+        self.assertNotIn("position", t.artroom.targets[2])
+
+    def test_search_is_bound_to_its_tool_and_not_to_text_or_missing_media(self):
+        for url, index in (
+            ("file:///fake.png", 0),
+            ("https://example.invalid/a", 0),
+            ("data:image/png;base64,!", 0),
+            ("data:image/png;base64,YWJj", 1),
+            ("data:image/png;base64,YWJj", None),
+        ):
+            t = turn()
+            tool = delivery("image_send", "chosen.jpg", index)
+            tool[-1]["content"][-1]["image_url"]["url"] = url
+            self.history = [user("[搜图 · 已发送选图]"), *tool]
+            self.project(t)
+            self.assertFalse(t.artroom.targets)
+        t = turn()
+        self.history = [user("看看"), *delivery("image_view", "omit.jpg")]
+        parts = self.history[-1]["content"]
+        parts.pop()
+        parts[0]["text"] = parts[0]["text"][:-1] + " (omitted: too big)]"
+        self.assertIn("搜图附件未载入", self.project(t))
+        self.assertFalse(t.artroom.targets)
+        self.history = [user("看看"), *delivery("lookup", "unrelated.jpg")]
+        self.assertNotIn("reference_images", self.project(t))
+        self.assertFalse(t.artroom.targets)
+
+    def test_search_and_draw_sync_is_stable_with_and_without_artroom(self):
+        t = turn()
+        self.history = [user("找一件衣服")]
+        before = self.bridge.preset.project(t, self.history, True)
+        self.history.extend(delivery("image_view", "look.jpg"))
+        after = self.bridge.preset.project(t, self.history, True)
+        self.assertEqual(before, after[: len(before)])
+        self.assertIn("[图片 1 · 搜图放大]", dumps(after))
+        self.assertNotIn("image_selection", dumps(after))
+        self.assertIn("reference_images", dumps(after))
+        # A view followed by a send may return only a receipt or the same bytes.
+        self.history.extend(delivery("image_send", "send.jpg"))
+        self.assertIn("[图片 1 · 搜图选图]", self.project(t))
+        self.assertEqual(list(t.artroom.targets), [1])
+        self.history.extend(delivery("artroom_edit", "result.jpg"))
+        t.artroom.delivered = output("e" * 32, t.artroom.targets[1]["key"])
+        result = self.bridge.preset.project(t, self.history, True)
+        self.assertEqual(after, result[: len(after)])
+        self.assertIn("[图片 2 · 改图，源自图片 1]", dumps(result))
+        self.assertEqual(list(t.artroom.targets), [1, 2])
+        t.artroom = None
+        wire = self.project(t)
+        self.assertNotIn("reference_images", wire)
+        self.assertIn("[搜图 · 放大查看]", wire)
+
+    def test_replay_requires_the_actual_scoped_bytes_and_owner(self):
+        class View:
+            def __init__(self):
+                self.current = []
+                self.cache = {}
+
+            def reset(self, images):
+                self.history = []
+
+            def placeholder(self, row, age, brief, *, expired):
+                self.history.append(
+                    {**row, "status": "summary" if expired else "pending"}
+                )
+                return {"type": "text", "text": "placeholder"}
+
+        self.history = [user("找衣服"), *delivery("image_send", "chosen.png")]
+        t = turn()
+        t.playback = View()
+        self.project(t)
+        key = t.artroom.targets[1]["key"]
+        t.playback.current = [
+            {
+                "kind": "search_sent",
+                "id": "image_test",
+                "ref": "image_test",
+                "mime": "image/png",
+                "image": 1,
+                "digest": hashlib.sha256(b"abc").hexdigest(),
+            }
+        ]
+        self.finish(t, "发给你了", "【图像1】蓝色外套【/图像1】")
+        records = {t.pending[0]: t.pending[1]}
+        original = deepcopy(records)
+        self.bridge.preset.notes.clear()
+        self.history = [self.history[0], self.history[-1], user("就穿这套", "ZGVm")]
+        for who, status, data, ok in (
+            ("301", "original", b"abc", True),
+            ("302", "original", b"abc", False),
+            ("301", "pending", b"abc", False),
+            ("301", "summary", b"abc", False),
+            ("301", "unavailable", b"abc", False),
+            ("301", "original", b"xyz", False),
+            ("301", "original", None, False),
+        ):
+            t = turn(1, who)
+            t.playback = View()
+            t.records = records
+            wire = self.project(t)
+            self.assertIn("蓝色外套", wire)
+            row = t.playback.history[0]
+            self.assertEqual("label" in row, who == "301")
+            if who == "301":
+                self.assertIn("[图片 1 · 搜图选图]", row["label"])
+                self.assertIn("[图片 2 · 用户来图]", wire)
+                self.assertNotIn(1, t.artroom.targets)
+            row["status"] = status
+            t.playback.cache["image_test"] = data
+            self.bridge.complete(
+                t,
+                LLMResponse(
+                    "tool",
+                    tools_call_name=["artroom_selfie"],
+                    tools_call_ids=["s"],
+                    tools_call_args=[{"prompt": "换装", "reference_images": [1]}],
+                ),
+            )
+            self.assertEqual(key in [v["key"] for v in t.artroom.targets.values()], ok)
+            if ok:
+                self.assertEqual(
+                    t.artroom.targets[1]["upload"], "data:image/png;base64,YWJj"
+                )
+                self.assertFalse(t.artroom.targets[1]["current"])
+        self.assertEqual(records, original)
+        t = turn(1, history_budget=1)
+        t.playback, t.records = View(), records
+        self.project(t)
+        self.assertFalse(t.search_slots)
+        self.assertEqual(list(t.artroom.targets), [1])
+        self.assertTrue(t.artroom.targets[1]["current"])
+
+    def test_search_after_drawing_preserves_order_when_replayed(self):
+        from unittest.mock import Mock
+
+        t = turn()
+        t.artroom.delivered = output("c" * 32)
+        self.history = [
+            user("画一幅，再找对比图"),
+            *delivery("artroom_selfie", "first.png"),
+            *delivery("image_send", "later.png"),
+        ]
+        row = {
+            "kind": "search_sent",
+            "image": 2,
+            "id": "image_demo",
+            "ref": "image_demo",
+            "digest": hashlib.sha256(b"abc").hexdigest(),
+            "mime": "image/png",
+        }
+        t.playback = Mock(current=[row])
+        self.assertIn("[图片 2 · 搜图选图]", self.project(t))
+        self.finish(t, "两张都好了")
+        self.assertNotIn("[图片 ", dumps(t.pending))
+        self.history.append(user("改第一张"))
+        t = turn()
+        t.playback = Mock(
+            current=[],
+            placeholder=lambda row, *args, **kw: {"type": "text", "text": row["label"]},
+        )
+        wire = self.project(t)
+        self.assertIn("[图片 1 · 自拍]", wire)
+        self.assertIn("[图片 2 · 搜图选图]", wire)
+        self.assertEqual(t.artroom.targets[1], {"key": "c" * 32})
 
     def setUp(self):
         self.bridge = Bridge()
@@ -265,6 +432,37 @@ class HistoryPictures(unittest.TestCase):
 
 
 class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
+    async def test_parallel_grid_and_selection_labels_follow_function_response(self):
+        t = turn()
+        grid, result, preview = delivery("image_extract", "sheet.jpg")
+        chosen, selected, image = delivery("image_send", "pick.jpg", 1)
+        chosen["tool_calls"][0]["id"] = selected["tool_call_id"] = "pick"
+        grid["tool_calls"].extend(chosen["tool_calls"])
+        image["content"][-1]["image_url"]["url"] = "data:image/png;base64,ZGVm"
+        preview["content"].extend(image["content"])
+        b = Bridge()
+        self.addCleanup(b.close)
+        projected = b.preset.project(
+            t, [user("找图"), grid, result, selected, preview], True
+        )
+        self.assertEqual(list(t.artroom.targets), [1])
+        self.assertTrue(t.artroom.targets[1]["upload"].endswith("ZGVm"))
+        for model in ("gemini-2.5-flash", "gemini-3", "gemini-helium"):
+            wire = await ProviderGoogleGenAI._prepare_conversation(
+                None, {"messages": projected, "model": model}
+            )
+            parts = wire[-1].parts
+            responses = [p.function_response for p in parts if p.function_response]
+            self.assertNotIn("[图片 ", responses[0].response["content"])
+            self.assertIn("[图片 1 · 搜图选图]", responses[1].response["content"])
+            blobs = [
+                p.inline_data.data
+                for part in parts
+                for p in (getattr(part.function_response, "parts", None) or [part])
+                if p.inline_data
+            ]
+            self.assertEqual(blobs, [b"abc", b"def"])
+
     async def test_say_keeps_preview_bound_to_drawing(self):
         for pos in (0, 1):
             t = turn()

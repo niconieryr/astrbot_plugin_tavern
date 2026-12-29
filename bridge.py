@@ -15,6 +15,7 @@ from .dialogue_card import MOODS, mood
 from .metrics import metrics, record
 from .followups import restore_flags
 from .inspection import Inspector, clean
+from .pictures import TOOLS, bind_replayed
 from .visuals import observations, summarize
 from .preset import Preset
 from .speech import SAY, SayTool, install, arguments, spoken_text
@@ -361,6 +362,8 @@ class Bridge:
         images = turn.playback and turn.playback.current
         has_results = bool(turn.tool_names or artwork or media or images)
         names = reply.tools_call_name
+        if any(name in TOOLS.values() for name in names):
+            bind_replayed(turn)
         speaking = False
         batch = turn.batch
         deliveries = batch.rows if batch else []
