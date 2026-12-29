@@ -100,6 +100,7 @@ NOTICE = re.compile(
 INLINE = re.compile(r"^data:image/(?:png|jpeg|jpg|webp);base64,", re.IGNORECASE)
 GUIDE = (
     "来图、引用图、搜图单图和画室作品共用当前「图片 N」编号。"
+    "同群同一对话中可以选任何成员的图，结合上下文、发言人、画面和先后顺序判断用户指哪张。"
     "改图底图用 image_number。按图换装或参考场景等，把指定图的 N 按顺序填入 reference_images，"
     "自拍人设自动附上。拼图格号和摘要的【图像N】不能用作图片编号。"
     "只用当前标签，历史正文中的旧编号可能已失效。没有匹配项或有歧义时先确认。"
@@ -182,6 +183,17 @@ def strip_upload_paths(parts):
     return result
 
 
+def same_chat(turn, note):
+    """Scope already includes bot, message origin and conversation ID."""
+    sender = turn.sender.get("id")
+    author = (note.get("sender") or {}).get("id")
+    if not sender or not author or not turn.cid or note.get("scope") != turn.scope:
+        return False
+    if turn.group_id or note.get("group_id"):
+        return bool(turn.group_id) and note.get("group_id") == turn.group_id
+    return author == sender
+
+
 class PictureIndex:
     def __init__(self, turn, notes=()):
         self.turn = turn
@@ -191,15 +203,11 @@ class PictureIndex:
         turn.search_slots = {}
         turn.before_search = ""
         # age_map keeps the original list but may move it to the trigger of
-        # a multi-message turn. Check the owner of that exact matched note.
-        self.owned = {
+        # a multi-message turn. Check the scope of that exact matched note.
+        self.replayable = {
             id(note["visuals"]): note.get("artwork", {})
             for note in notes
-            if note
-            and note.get("visuals")
-            and note.get("scope") == turn.scope
-            and turn.sender.get("id")
-            and (note.get("sender") or {}).get("id") == turn.sender["id"]
+            if note and note.get("visuals") and same_chat(turn, note)
         }
 
     def reserve(self, key):
@@ -219,11 +227,11 @@ class PictureIndex:
             or not turn.artroom
             or turn.cleared
             or not turn.playback
-            or id(source[0]) not in self.owned
+            or id(source[0]) not in self.replayable
         ):
             return source
         rows, brief = source
-        artwork = self.owned[id(rows)]
+        artwork = self.replayable[id(rows)]
         result = []
         for row in rows:
             kind = row.get("kind")
@@ -282,10 +290,7 @@ class PictureIndex:
         if not turn.artroom or turn.cleared:
             return parts, None
         original = saved or {}
-        if not current and (
-            not turn.sender.get("id")
-            or (original.get("sender") or {}).get("id") != turn.sender["id"]
-        ):
+        if not current and not same_chat(turn, original):
             return strip_upload_paths(parts), None
         output = turn.artroom.delivered if current else original.get("artwork", {})
         if output.get("command"):
@@ -307,6 +312,10 @@ class PictureIndex:
         # after sync, unlike command artwork which arrives with the user input.
         if not output or (current and not output.get("command")):
             return parts, None
+        if not current and turn.group_id:
+            # ArtRoom can verify older sender-indexed gallery records. Keep
+            # this information off the wire and out of the stored artwork.
+            output = dict(output, legacy_sender=original["sender"]["id"])
         return parts, output
 
     def labels(self, output, current):
@@ -320,8 +329,13 @@ class PictureIndex:
     def register(self, output):
         parent = self.numbers.get(output["parent"])
         origin = f"，源自图片 {parent}" if parent else ""
+        target = (
+            {"legacy_sender": output["legacy_sender"]}
+            if "legacy_sender" in output
+            else {}
+        )
         return [
-            f"[图片 {self.add(asset)} · {MODES[output['mode']]}{origin}]"
+            f"[图片 {self.add(asset, **target)} · {MODES[output['mode']]}{origin}]"
             for asset in output["ids"]
         ]
 

@@ -165,7 +165,7 @@ class HistoryPictures(unittest.TestCase):
         self.assertNotIn("reference_images", wire)
         self.assertIn("[搜图 · 放大查看]", wire)
 
-    def test_replay_requires_the_actual_scoped_bytes_and_owner(self):
+    def test_replay_requires_the_actual_scoped_bytes_and_matching_chat(self):
         class View:
             def __init__(self):
                 self.current = []
@@ -200,23 +200,28 @@ class HistoryPictures(unittest.TestCase):
         original = deepcopy(records)
         self.bridge.preset.notes.clear()
         self.history = [self.history[0], self.history[-1], user("就穿这套", "ZGVm")]
-        for who, status, data, ok in (
-            ("301", "original", b"abc", True),
-            ("302", "original", b"abc", False),
-            ("301", "pending", b"abc", False),
-            ("301", "summary", b"abc", False),
-            ("301", "unavailable", b"abc", False),
-            ("301", "original", b"xyz", False),
-            ("301", "original", None, False),
+        for who, group, saved_group, status, data, visible in (
+            ("301", "", "", "original", b"abc", True),
+            ("302", "", "", "original", b"abc", False),
+            ("302", "777", "777", "original", b"abc", True),
+            ("302", "777", "888", "original", b"abc", False),
+            ("301", "777", "", "original", b"abc", False),
+            ("302", "777", "777", "pending", b"abc", True),
+            ("302", "777", "777", "summary", b"abc", True),
+            ("302", "777", "777", "unavailable", b"abc", True),
+            ("302", "777", "777", "original", b"xyz", True),
+            ("302", "777", "777", "original", None, True),
         ):
             t = turn(1, who)
+            t.group_id = group
             t.playback = View()
-            t.records = records
+            t.records = deepcopy(records)
+            t.records[next(iter(records))]["group_id"] = saved_group
             wire = self.project(t)
             self.assertIn("蓝色外套", wire)
             row = t.playback.history[0]
-            self.assertEqual("label" in row, who == "301")
-            if who == "301":
+            self.assertEqual("label" in row, visible)
+            if visible:
                 self.assertIn("[图片 1 · 搜图选图]", row["label"])
                 self.assertIn("[图片 2 · 用户来图]", wire)
                 self.assertNotIn(1, t.artroom.targets)
@@ -231,6 +236,7 @@ class HistoryPictures(unittest.TestCase):
                     tools_call_args=[{"prompt": "换装", "reference_images": [1]}],
                 ),
             )
+            ok = visible and status == "original" and data == b"abc"
             self.assertEqual(key in [v["key"] for v in t.artroom.targets.values()], ok)
             if ok:
                 self.assertEqual(
@@ -377,6 +383,81 @@ class HistoryPictures(unittest.TestCase):
         t = turn(1)
         self.project(t)
         self.assertFalse(t.artroom.targets)
+
+    def test_group_members_share_inputs_quotes_and_gallery_with_attribution(self):
+        alice = turn(2)
+        alice.group_id = "777"
+        alice.qq["image_sources"][1] = {"source": "quote", "id": "303"}
+        self.history = [user("参考这两张", "YWJj", "ZGVm")]
+        self.history[0]["content"][2]["text"] = (
+            "[Image 2 in quoted message: original path fake.png]"
+        )
+        self.project(alice)
+        alice.artroom.delivered = output("a" * 32, alice.artroom.targets[1]["key"])
+        self.finish(alice, "画好了", "橘色的猫")
+        key, note = alice.pending
+        original = deepcopy(note)
+        self.bridge.preset.notes.clear()
+        self.history.append(user("给刚才那只猫换背景"))
+        bob = turn(0, "302")
+        bob.group_id = "777"
+        bob.records = {key: note}
+        wire = self.project(bob)
+        self.assertIn("[图片 1 · 用户来图]", wire)
+        self.assertIn("[图片 2 · 引用图]", wire)
+        self.assertIn("[图片 3 · 改图，源自图片 1]", wire)
+        self.assertIn("橘色的猫", wire)
+        self.assertIn("301", wire)
+        self.assertIn("302", wire)
+        self.assertNotIn("legacy_sender", wire)
+        self.assertNotIn("fake.png", wire)
+        self.assertNotIn("a" * 32, wire)
+        self.assertEqual(note, original)
+        self.assertFalse(bob.artroom.targets[1]["current"])
+        self.assertNotIn("position", bob.artroom.targets[1])
+        self.assertTrue(bob.artroom.targets[2]["upload"].endswith("ZGVm"))
+        self.assertEqual(
+            bob.artroom.targets[3], {"key": "a" * 32, "legacy_sender": "301"}
+        )
+        bob.artroom.delivered = output("b" * 32, "a" * 32)
+        self.finish(bob, "换好啦")
+        self.history.append(user("再换一下"))
+        carol = turn(0, "303")
+        carol.group_id = "777"
+        carol.records = bob.records
+        self.assertIn("[图片 4 · 改图，源自图片 3]", self.project(carol))
+        self.assertEqual(carol.artroom.targets[4]["legacy_sender"], "302")
+
+    def test_group_history_rejects_unverified_or_different_chat(self):
+        alice = turn(1)
+        alice.group_id = "777"
+        self.history = [user("看图", "YWJj")]
+        self.project(alice)
+        alice.artroom.delivered = output("a" * 32)
+        self.finish(alice, "看到了")
+        key, note = alice.pending
+        self.bridge.preset.notes.clear()
+        self.history.append(user("改那张"))
+        for override in (
+            {"group_id": "888"},
+            {"group_id": ""},
+            {"scope": "other"},
+            {"sender": None},
+        ):
+            t = turn(0, "302")
+            t.group_id = "777"
+            t.records = {key: {**note, **override}}
+            wire = self.project(t)
+            self.assertFalse(t.artroom.targets)
+            self.assertNotIn("original path", wire)
+            self.assertNotIn("image_selection", wire)
+        for group, scope in (("", "test"), ("888", "test"), ("777", "different")):
+            t = turn()
+            t.group_id = group
+            t.scope = scope
+            t.records = {key: note}
+            self.project(t)
+            self.assertFalse(t.artroom.targets)
 
     def test_command_and_plain_fallback(self):
         self.history.append(user("自拍", "dGVzdA=="))
