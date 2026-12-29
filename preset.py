@@ -25,7 +25,7 @@ from .context_policy import (
     parse_result,
 )
 from .metrics import size
-from .pictures import GUIDE, PictureIndex, record_images, search_images
+from .pictures import GUIDE, REVIEW_GUIDE, PictureIndex, record_images, search_images
 from . import visuals
 from .guides import assemble
 from .speech import (
@@ -501,6 +501,12 @@ class Preset:
             record_images(turn, note)
             if turn.playback and turn.playback.current:
                 note["visuals"] = [dict(r) for r in turn.playback.current]
+                reviewed = getattr(turn.playback, "reviewed", None)
+                if turn.artroom and isinstance(reviewed, dict) and reviewed:
+                    refs = {ref for ref, _ in reviewed}
+                    for row in note["visuals"]:
+                        if row.get("kind") == "review" and row.get("id") in refs:
+                            row["reference"] = True
             turn.pending = (k, note)
             self.notes[k] = note
             self.notes.move_to_end(k)
@@ -913,8 +919,10 @@ class Preset:
                     sync["guide_end"] = tail
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
-                if pictures.targets or turn.search_slots:
-                    sync["image_selection"] = GUIDE
+                if pictures.targets or turn.search_slots or pictures.reviewable:
+                    sync["image_selection"] = GUIDE + (
+                        REVIEW_GUIDE if pictures.reviewable else ""
+                    )
                 if pictures.command:
                     sync["current_artwork"] = pictures.command
                 pictures.attach_tools(rounds[active_start:], selections)

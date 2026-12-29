@@ -251,6 +251,120 @@ class HistoryPictures(unittest.TestCase):
         self.assertEqual(list(t.artroom.targets), [1])
         self.assertTrue(t.artroom.targets[1]["current"])
 
+    def test_only_confirmed_review_of_a_visible_summary_can_supply_bytes(self):
+        from astrbot_plugin_tavern.pictures import PictureIndex, bind_replayed
+
+        ref = "image_" + "a" * 24
+        marker = "[nm:" + "b" * 32 + "]"
+        digest = hashlib.sha256(b"abc").hexdigest()
+        row = {
+            "id": ref,
+            "ref": ref,
+            "image": 1,
+            "kind": "search_sent",
+            "mime": "image/png",
+            "digest": digest,
+        }
+        note = {
+            "visuals": [row],
+            "scope": "test",
+            "group_id": "777",
+            "sender": {"id": "301"},
+        }
+        t = turn(0, "302")
+        t.group_id = "777"
+        t.playback = SimpleNamespace(review_labels={}, reviewed={}, history=[])
+        index = PictureIndex(t, [note])
+        source = note["visuals"], ""
+        self.assertEqual(index.replay(source, True), source)
+        self.assertFalse(index.numbers)
+        self.assertFalse(t.search_slots)
+        tool = "native_media_review"
+        call = {
+            "role": "assistant",
+            "tool_calls": [{"id": "r", "function": {"name": tool}}],
+        }
+        result = {
+            "role": "tool",
+            "tool_call_id": "r",
+            "content": f"{marker} {ref} 图片 已载入原图。",
+        }
+        for bad in (
+            {**result, "tool_call_id": "other"},
+            {**result, "name": "other"},
+            {**result, "content": "图片已过期"},
+            {**result, "content": f"{marker} image_{'c' * 24}"},
+        ):
+            index.attach_tools([[user("换装"), call, bad]], {})
+            self.assertFalse(t.playback.review_labels)
+        index.attach_tools([[user("换装"), call, result]], {})
+        _, expected, title = t.playback.review_labels[marker]
+        self.assertEqual(expected, digest)
+        self.assertIn("[图片 1 · 回看图]", title)
+        self.assertIn("reference_images", title)
+        bind_replayed(t)
+        self.assertFalse(t.artroom.targets)
+        clip = SimpleNamespace(key=ref, mime="image/png", data=b"abc")
+        t.playback.reviewed[ref, title] = clip
+        bind_replayed(t)
+        self.assertEqual(t.artroom.targets[1]["upload"], "data:image/png;base64,YWJj")
+        self.assertEqual(t.artroom.targets[1]["key"], "search/" + digest)
+        self.assertFalse(t.artroom.targets[1]["current"])
+        self.assertNotIn("label", row)
+        t.cleared = True
+        t.artroom.targets.clear()
+        bind_replayed(t)
+        self.assertFalse(t.artroom.targets)
+
+    def test_review_requires_matched_history_and_supported_original(self):
+        from astrbot_plugin_tavern.pictures import PictureIndex
+
+        ref = "image_" + "a" * 24
+        row = {
+            "id": ref,
+            "ref": ref,
+            "image": 1,
+            "mime": "image/png",
+            "digest": "f" * 64,
+        }
+        t = turn(0, "302")
+        t.group_id = "777"
+        t.playback = SimpleNamespace(review_labels={})
+        for kind in (
+            "input",
+            "quote",
+            "search_view",
+            "search_sent",
+            "tool",
+            "search_grid",
+            "review",
+        ):
+            data = [{**row, "kind": kind}]
+            note = {
+                "visuals": data,
+                "scope": "test",
+                "group_id": "777",
+                "sender": {"id": "301"},
+            }
+            for override in (
+                {},
+                {"scope": "other"},
+                {"group_id": "888"},
+                {"sender": None},
+            ):
+                index = PictureIndex(t, [{**note, **override}])
+                index.replay((data, ""), True)
+                self.assertEqual(
+                    ref in index.reviewable,
+                    not override
+                    and kind in ("input", "quote", "search_view", "search_sent"),
+                )
+        t.playback = SimpleNamespace()
+        data = [{**row, "kind": "search_sent"}]
+        index = PictureIndex(t, [{**note, "visuals": data}])
+        index.replay((data, ""), True)
+        self.assertFalse(index.reviewable)
+
     def test_search_after_drawing_preserves_order_when_replayed(self):
         from unittest.mock import Mock
 

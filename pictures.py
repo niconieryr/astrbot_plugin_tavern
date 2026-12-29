@@ -19,6 +19,7 @@ SEARCH_KINDS = {
 }
 GRID_KINDS = {"search_grid", "search_web_grid"}
 SELECTIONS = {"search_view": "搜图放大", "search_sent": "搜图选图"}
+REFERENCE_KINDS = {*SELECTIONS, "input", "quote"}
 
 
 def search_images(groups):
@@ -109,6 +110,12 @@ GUIDE = (
 SEARCH_HINT = (
     "按这张图换装或绘画时将该图片编号填入 reference_images，改这张图用 image_number。"
 )
+REVIEW_GUIDE = (
+    "要参考或修改的图片只剩摘要时，先用 native_media_review 回看对应历史附件的 image_ 编号，"
+    "一次一张。等看清并收到「图片 N · 回看图」后再调用画室工具，勿并行。"
+    "没有可用图片编号时请对方引用或重发，不能只凭摘要换装。"
+)
+REVIEW_RECEIPT = re.compile(r"^(\[nm:[0-9a-f]{32}\])\s+(image_[0-9a-f]{24})\b")
 MAX_SELECTION = 32 * 1024 * 1024  # Same input bound as Native Media and ArtRoom.
 
 
@@ -121,18 +128,28 @@ def bind_replayed(turn):
     session, view = turn.artroom, turn.playback
     if not session or not view or turn.cleared or not turn.search_slots:
         return
+    reviewed = getattr(view, "reviewed", None)
+    if isinstance(reviewed, dict):
+        for slot, clip in reviewed.items():
+            number = turn.search_slots.get(slot)
+            if number and number not in session.targets and clip.key == slot[0]:
+                bind_bytes(session, number, clip.data, clip.mime)
     for row in view.history:
         number = turn.search_slots.get((row.get("ref"), row.get("label")))
         if not number or row.get("status") != "original" or number in session.targets:
             continue
         data = getattr(view, "cache", {}).get(row["ref"])
-        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_SELECTION:
-            continue
-        key = selection_key(data)
-        if key != "search/" + row["digest"]:
-            continue
-        url = f"data:{row['mime']};base64," + base64.b64encode(data).decode("ascii")
-        session.targets[number] = {"key": key, "upload": url, "current": False}
+        bind_bytes(session, number, data, row["mime"], row["digest"])
+
+
+def bind_bytes(session, number, data, mime, expected=None):
+    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_SELECTION:
+        return
+    key = selection_key(data)
+    if expected is not None and key != "search/" + expected:
+        return
+    url = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+    session.targets[number] = {"key": key, "upload": url, "current": False}
 
 
 def record_images(turn, note):
@@ -202,6 +219,7 @@ class PictureIndex:
         self.command = []
         turn.search_slots = {}
         turn.before_search = ""
+        self.reviewable = {}
         # age_map keeps the original list but may move it to the trigger of
         # a multi-message turn. Check the scope of that exact matched note.
         self.replayable = {
@@ -223,7 +241,6 @@ class PictureIndex:
         turn = self.turn
         if (
             not source
-            or expired
             or not turn.artroom
             or turn.cleared
             or not turn.playback
@@ -235,20 +252,29 @@ class PictureIndex:
         result = []
         for row in rows:
             kind = row.get("kind")
-            if (
-                kind in SELECTIONS
-                and row.get("image")
+            reviewed = kind == "review" and row.get("reference") and row.get("media")
+            if not (
+                (reviewed or (kind in REFERENCE_KINDS and row.get("image")))
                 and row.get("ref")
                 and row["ref"] == row.get("id")
                 and re.fullmatch(r"[a-f0-9]{64}", row.get("digest") or "")
                 and row.get("mime") in ("image/png", "image/jpeg", "image/webp")
             ):
+                result.append(row)
+                continue
+            if expired:
+                if isinstance(
+                    getattr(turn.playback, "review_labels", None), dict
+                ) and re.fullmatch(r"image_[0-9a-f]{24}", row["id"]):
+                    self.reviewable[row["id"]] = row["digest"]
+            elif reviewed or kind in SELECTIONS:
                 key = "search/" + row["digest"]
                 if key == artwork.get("before_search"):
                     for asset in artwork["ids"]:
                         self.reserve(asset)
                 n = self.reserve(key)
-                label = f"[图片 {n} · {SELECTIONS[kind]}] {row['id']}"
+                title = "回看图" if reviewed else SELECTIONS[kind]
+                label = f"[图片 {n} · {title}] {row['id']}"
                 turn.search_slots[row["ref"], label] = n
                 row = dict(row, label=label)
             result.append(row)
@@ -270,6 +296,13 @@ class PictureIndex:
         if not 0 < len(data) <= MAX_SELECTION:
             return
         key = selection_key(data)
+        self.record_order(key)
+        number = self.add(key, upload=url, current=False)
+        item["content"] = (
+            f"[图片 {number} · {SELECTIONS[kind]}] {SEARCH_HINT}\n" + item["content"]
+        )
+
+    def record_order(self, key):
         output = self.turn.artroom.delivered
         if (
             output
@@ -279,10 +312,19 @@ class PictureIndex:
         ):
             # Preserve "draw, then search" order without saving an ordinal.
             self.turn.before_search = key
-        number = self.add(key, upload=url, current=False)
-        item["content"] = (
-            f"[图片 {number} · {SELECTIONS[kind]}] {SEARCH_HINT}\n" + item["content"]
-        )
+
+    def review(self, content):
+        # Reserve in tool order. A receipt alone cannot authorize an upload.
+        match = REVIEW_RECEIPT.match(content)
+        if not match or not (digest := self.reviewable.get(match[2])):
+            return
+        receipt, ref = match.groups()
+        key = "search/" + digest
+        self.record_order(key)
+        n = self.reserve(key)
+        label = f"[图片 {n} · 回看图] {SEARCH_HINT}"
+        self.turn.playback.review_labels[receipt] = (ref, digest, label)
+        self.turn.search_slots[ref, label] = n
 
     def annotate(self, parts, saved, current, token, *, expired=False):
         """Annotate provider copies only, after snapshot matching and history trimming."""
@@ -346,7 +388,7 @@ class PictureIndex:
             return
         output = session.delivered
         tool = TOOLS[output["mode"]] if output and not self.command else None
-        if not tool and not selections:
+        if not tool and not selections and not self.reviewable:
             return
         calls = {}
         paths = set()
@@ -361,16 +403,20 @@ class PictureIndex:
                 if selection := selections.get(id(item)):
                     self.selected(item, *selection)
                     continue
-                if not tool:
-                    continue
                 for call in item.get("tool_calls") or []:
                     if isinstance(call, dict):
                         calls[call.get("id")] = (call.get("function") or {}).get("name")
-                if item["role"] != "tool" or paths:
+                if item["role"] != "tool":
                     continue
-                name = item.get("name") or calls.get(item.get("tool_call_id"))
+                called = calls.get(item.get("tool_call_id"))
+                name = item.get("name") or called
                 content = item.get("content")
-                if name != tool or not isinstance(content, str):
+                if not isinstance(content, str):
+                    continue
+                if self.reviewable and called == name == "native_media_review":
+                    self.review(content)
+                    continue
+                if not tool or name != tool or paths:
                     continue
                 # Each image has its own automatic resend instruction, then
                 # ArtRoom's delivery status and mode-specific guidance follow.
