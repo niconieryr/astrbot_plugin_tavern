@@ -155,7 +155,7 @@ class HistoryPictures(unittest.TestCase):
         self.history.extend(delivery("image_send", "send.jpg"))
         self.assertIn("[图片 1 · 搜图选图]", self.project(t))
         self.assertEqual(list(t.artroom.targets), [1])
-        self.history.extend(delivery("artroom_edit", "result.jpg"))
+        self.history.extend(delivery("artroom", "result.jpg"))
         t.artroom.delivered = output("e" * 32, t.artroom.targets[1]["key"])
         result = self.bridge.preset.project(t, self.history, True)
         self.assertEqual(after, result[: len(after)])
@@ -232,9 +232,11 @@ class HistoryPictures(unittest.TestCase):
                 t,
                 LLMResponse(
                     "tool",
-                    tools_call_name=["artroom_selfie"],
+                    tools_call_name=["artroom"],
                     tools_call_ids=["s"],
-                    tools_call_args=[{"prompt": "换装", "reference_images": [1]}],
+                    tools_call_args=[
+                        {"mode": "selfie", "prompt": "换装", "images": [1]}
+                    ],
                 ),
             )
             ok = visible and status == "original" and data == b"abc"
@@ -645,6 +647,24 @@ class HistoryPictures(unittest.TestCase):
         t.artroom.delivered = {}
         self.assertEqual(self.project(t).count("send_message_to_user"), 2)
 
+    def test_unified_tool_uses_the_confirmed_mode_and_preserves_legacy_calls(self):
+        for mode, title, legacy in (
+            ("text", "画图", "artroom_draw"),
+            ("bot", "自拍", "artroom_selfie"),
+            ("edit", "改图", "artroom_edit"),
+        ):
+            for name in ("artroom", legacy):
+                with self.subTest(mode=mode, name=name):
+                    t = turn()
+                    t.artroom.delivered = {**output("a" * 32), "mode": mode}
+                    self.history = [user("来一张"), *delivery(name)]
+                    wire = self.project(t)
+                    self.assertIn(f"[图片 1 · {title}]", wire)
+                    self.assertNotIn("test-preview.png", wire)
+                    self.assertNotIn("send_message_to_user", wire)
+                    self.assertNotIn("image_selection", wire)
+                    self.assertEqual(t.artroom.targets[1]["key"], "a" * 32)
+
     def test_preview_omitted(self):
         t = turn()
         t.artroom.delivered = {**output("a" * 32), "mode": "text"}
@@ -698,7 +718,7 @@ class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
             t = turn()
             t.say = SayTool()
             t.artroom.delivered = output("a" * 32)
-            batch = delivery(index=1 - pos)
+            batch = delivery("artroom", index=1 - pos)
             batch[0]["content"] = "找个好角度。"
             batch[0]["tool_calls"].insert(
                 pos,
@@ -726,7 +746,7 @@ class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
             ]
             self.assertEqual(responses[pos].name, SAY)
             self.assertFalse(responses[pos].parts)
-            self.assertEqual(responses[1 - pos].name, "artroom_selfie")
+            self.assertEqual(responses[1 - pos].name, "artroom")
             self.assertIn("[图片 1 · 自拍]", responses[1 - pos].response["content"])
             self.assertEqual(responses[1 - pos].parts[0].inline_data.data, b"abc")
 

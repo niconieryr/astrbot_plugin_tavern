@@ -161,8 +161,14 @@ function resultCount(name, value) {
   return ''
 }
 
-export function toolTitle(name) {
+export function toolTitle(name, mode) {
   if (name === 'native_media_review') return '重看媒体'
+  if (name === 'artroom') {
+    if (mode === 'draw') return '画图'
+    if (mode === 'selfie') return '自拍'
+    if (mode === 'edit') return '改图'
+    return '光绘画室'
+  }
   const titles = {
     say: '发送消息',
     image_search: '搜狗搜图',

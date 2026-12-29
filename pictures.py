@@ -91,7 +91,9 @@ def search_images(groups):
 
 
 MODES = {"bot": "自拍", "text": "画图", "edit": "改图"}
-TOOLS = {"bot": "artroom_selfie", "text": "artroom_draw", "edit": "artroom_edit"}
+ARTROOM = "artroom"
+LEGACY_TOOLS = {"bot": "artroom_selfie", "text": "artroom_draw", "edit": "artroom_edit"}
+TOOLS = {ARTROOM, *LEGACY_TOOLS.values()}
 CACHE_NOTICE = re.compile(
     r"Image returned and cached at path='(.+?)'\. [^\r\n]*(?:\n\n|$)"
 )
@@ -370,9 +372,16 @@ class PictureIndex:
         if not session or self.turn.cleared:
             return
         output = session.delivered
-        tool = TOOLS[output["mode"]] if output and not self.command else None
-        if not tool and not selections and not self.reviewable:
+        # The confirmed delivery supplies the mode, including during a rolling
+        # upgrade when the old plugin still exposes one tool per mode.
+        expected = (
+            (ARTROOM, LEGACY_TOOLS[output["mode"]])
+            if output and not self.command
+            else ()
+        )
+        if not expected and not selections and not self.reviewable:
             return
+        tool = None
         calls = {}
         paths = set()
         for group in groups:
@@ -381,7 +390,7 @@ class PictureIndex:
                     if isinstance(item.get("content"), list):
                         item["content"] = clean_previews(item["content"], tool, paths)
                     paths.clear()
-                    tool = None
+                    expected = ()
                     continue
                 if selection := selections.get(id(item)):
                     self.selected(item, *selection)
@@ -399,7 +408,7 @@ class PictureIndex:
                 if self.reviewable and called == name == "native_media_review":
                     self.review(content)
                     continue
-                if not tool or name != tool or paths:
+                if name not in expected or paths:
                     continue
                 # Each image has its own automatic resend instruction, then
                 # ArtRoom's delivery status and mode-specific guidance follow.
@@ -407,6 +416,7 @@ class PictureIndex:
                     paths.add(match[1])
                     content = content[match.end() :]
                 if paths:
+                    tool = name
                     item["content"] = "\n".join([*self.register(output), content])
 
     def uploads(self, parts, sources, token, current):

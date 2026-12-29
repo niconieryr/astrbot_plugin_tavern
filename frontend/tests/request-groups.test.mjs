@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestGroups, orderedRows, resultSummary, pairLatest } from '../src/request-groups.mjs'
+import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from '../src/request-groups.mjs'
+
+test('ArtRoom uses the mode on new calls and preserves old tool names', () => {
+  for (const [mode, label] of [['draw', '画图'], ['selfie', '自拍'], ['edit', '改图']]) {
+    assert.equal(toolTitle('artroom', mode), label)
+    assert.equal(toolTitle('artroom_' + mode), label)
+  }
+  assert.deepEqual(['artroom', 'artroom'].map(toolTitle), ['光绘画室', '光绘画室'])
+})
 
 const response = { kind: 'return', msg: 9, toolName: 'lookup', callKey: 'lookup', lastBatch: true }
 const old = { ...response, msg: 7, lastBatch: false }

@@ -1094,6 +1094,7 @@ export function attachInspector(go, modules) {
       ].join(' · ')
       row.tool = true
       row.toolName = call.name
+      row.toolMode = call.args?.mode
       row.status = label
       row.args = call.args?.query ?? call.args?.keyword ?? asText(call.args)
     }
@@ -1541,7 +1542,7 @@ export function attachInspector(go, modules) {
       const list = el('div', '', 'rq-groups')
       const results = el('div', '', 'rq-results')
       for (const row of calls) {
-        const card = fold(toolTitle(row.toolName), row.args, row.status, 'tools', (body) =>
+        const card = fold(toolTitle(row.toolName, row.toolMode), row.args, row.status, 'tools', (body) =>
           drawRows(body, [{ ...row, open: true }], '', 'output'),
         )
         if (row.pages) card.classList.add('native-access')

@@ -362,7 +362,7 @@ class Bridge:
         images = turn.playback and turn.playback.current
         has_results = bool(turn.tool_names or artwork or media or images)
         names = reply.tools_call_name
-        if any(name in TOOLS.values() for name in names):
+        if any(name in TOOLS for name in names):
             bind_replayed(turn)
         speaking = False
         batch = turn.batch

@@ -87,7 +87,8 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
     async def run_case(self, reverse=False, error=False, stream=False, steer=False):
         events = []
 
-        async def draw(event, prompt):
+        async def draw(event, mode, prompt):
+            self.assertEqual(mode, "draw")
             events.append(prompt)
             if steer:
                 runner.follow_up(message_text="发到这里就好")
@@ -96,11 +97,14 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         original = ToolSet(
             tools=[
                 FunctionTool(
-                    name="artroom_draw",
+                    name="artroom",
                     description="画图",
                     parameters={
                         "type": "object",
-                        "properties": {"prompt": {"type": "string"}},
+                        "properties": {
+                            "mode": {"type": "string"},
+                            "prompt": {"type": "string"},
+                        },
                     },
                     handler=draw,
                 )
@@ -108,7 +112,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         )
         batch = [
             (SAY, {"text": "我先找支笔。<comment>仅后台</comment>"}),
-            ("artroom_draw", {"prompt": "白猫"}),
+            ("artroom", {"mode": "draw", "prompt": "白猫"}),
         ]
         if reverse:
             batch.reverse()
@@ -153,7 +157,7 @@ class SpeechTests(unittest.IsolatedAsyncioTestCase):
         first, second = p.requests
         self.assertEqual(first["func_tool"].names(), second["func_tool"].names())
         self.assertEqual(second["tool_choice"], "required")
-        self.assertEqual(t.tool_names, ["artroom_draw"])
+        self.assertEqual(t.tool_names, ["artroom"])
         if not steer:
             self.assertEqual(
                 first["contexts"], second["contexts"][: len(first["contexts"])]
