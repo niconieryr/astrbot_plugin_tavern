@@ -99,22 +99,6 @@ NOTICE = re.compile(
     r"^\[Image \d+( in quoted message)?: original path .+\]$", re.DOTALL
 )
 INLINE = re.compile(r"^data:image/(?:png|jpeg|jpg|webp);base64,", re.IGNORECASE)
-GUIDE = (
-    "来图、引用图、搜图单图和画室作品共用当前「图片 N」编号。"
-    "同群同一对话中可以选任何成员的图，结合上下文、发言人、画面和先后顺序判断用户指哪张。"
-    "改图底图用 image_number。按图换装或参考场景等，把指定图的 N 按顺序填入 reference_images，"
-    "自拍人设自动附上。拼图格号和摘要的【图像N】不能用作图片编号。"
-    "只用当前标签，历史正文中的旧编号可能已失效。没有匹配项或有歧义时先确认。"
-    "images 是历史附注，不要在聊天正文复述标签。"
-)
-SEARCH_HINT = (
-    "按这张图换装或绘画时将该图片编号填入 reference_images，改这张图用 image_number。"
-)
-REVIEW_GUIDE = (
-    "要参考或修改的图片只剩摘要时，先用 native_media_review 回看对应历史附件的 image_ 编号，"
-    "一次一张。等看清并收到「图片 N · 回看图」后再调用画室工具，勿并行。"
-    "没有可用图片编号时请对方引用或重发，不能只凭摘要换装。"
-)
 REVIEW_RECEIPT = re.compile(r"^(\[nm:[0-9a-f]{32}\])\s+(image_[0-9a-f]{24})\b")
 MAX_SELECTION = 32 * 1024 * 1024  # Same input bound as Native Media and ArtRoom.
 
@@ -298,9 +282,8 @@ class PictureIndex:
         key = selection_key(data)
         self.record_order(key)
         number = self.add(key, upload=url, current=False)
-        item["content"] = (
-            f"[图片 {number} · {SELECTIONS[kind]}] {SEARCH_HINT}\n" + item["content"]
-        )
+        label = f"[图片 {number} · {SELECTIONS[kind]}]"
+        item["content"] = label + "\n" + item["content"] if item["content"] else label
 
     def record_order(self, key):
         output = self.turn.artroom.delivered
@@ -322,7 +305,7 @@ class PictureIndex:
         key = "search/" + digest
         self.record_order(key)
         n = self.reserve(key)
-        label = f"[图片 {n} · 回看图] {SEARCH_HINT}"
+        label = f"[图片 {n} · 回看图]"
         self.turn.playback.review_labels[receipt] = (ref, digest, label)
         self.turn.search_slots[ref, label] = n
 

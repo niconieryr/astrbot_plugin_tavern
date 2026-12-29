@@ -149,7 +149,8 @@ class HistoryPictures(unittest.TestCase):
         self.assertEqual(before, after[: len(before)])
         self.assertIn("[图片 1 · 搜图放大]", dumps(after))
         self.assertNotIn("image_selection", dumps(after))
-        self.assertIn("reference_images", dumps(after))
+        self.assertNotIn("reference_images", dumps(after))
+        self.assertNotIn("image_number", dumps(after))
         # A view followed by a send may return only a receipt or the same bytes.
         self.history.extend(delivery("image_send", "send.jpg"))
         self.assertIn("[图片 1 · 搜图选图]", self.project(t))
@@ -251,6 +252,40 @@ class HistoryPictures(unittest.TestCase):
         self.assertEqual(list(t.artroom.targets), [1])
         self.assertTrue(t.artroom.targets[1]["current"])
 
+    def test_reviewable_summary_keeps_media_id_without_selection_prompt(self):
+        from unittest.mock import Mock
+
+        ref = "image_" + "a" * 24
+        row = {
+            "kind": "search_sent",
+            "image": 1,
+            "id": ref,
+            "ref": ref,
+            "digest": hashlib.sha256(b"abc").hexdigest(),
+            "mime": "image/png",
+        }
+        first = turn()
+        first.qq = {"time": "2026-12-15 10:00"}
+        first.playback = Mock(current=[row])
+        self.history = [user("搜一件外套"), *delivery("image_send", "coat.jpg")]
+        self.project(first)
+        self.finish(first, "看这件", "【图像1】蓝色外套【/图像1】")
+        self.history = [self.history[0], self.history[-1], user("聊点别的")]
+        later = turn()
+        later.qq = {"time": "2026-12-15 10:15"}
+        later.playback = Mock(
+            current=[],
+            review_labels={},
+            placeholder=Mock(return_value={"type": "text", "text": ref}),
+        )
+        wire = self.project(later)
+        self.assertTrue(later.playback.placeholder.call_args.kwargs["expired"])
+        self.assertIn(ref, wire)
+        self.assertFalse(later.artroom.targets)
+        self.assertNotIn("image_selection", wire)
+        self.assertNotIn("native_media_review", wire)
+        self.assertNotIn("reference_images", wire)
+
     def test_only_confirmed_review_of_a_visible_summary_can_supply_bytes(self):
         from astrbot_plugin_tavern.pictures import PictureIndex, bind_replayed
 
@@ -300,8 +335,7 @@ class HistoryPictures(unittest.TestCase):
         index.attach_tools([[user("换装"), call, result]], {})
         _, expected, title = t.playback.review_labels[marker]
         self.assertEqual(expected, digest)
-        self.assertIn("[图片 1 · 回看图]", title)
-        self.assertIn("reference_images", title)
+        self.assertEqual(title, "[图片 1 · 回看图]")
         bind_replayed(t)
         self.assertFalse(t.artroom.targets)
         clip = SimpleNamespace(key=ref, mime="image/png", data=b"abc")
@@ -520,6 +554,7 @@ class HistoryPictures(unittest.TestCase):
         self.assertIn("[图片 1 · 用户来图]", wire)
         self.assertIn("[图片 2 · 引用图]", wire)
         self.assertIn("[图片 3 · 改图，源自图片 1]", wire)
+        self.assertNotIn("image_selection", wire)
         self.assertIn("橘色的猫", wire)
         self.assertIn("301", wire)
         self.assertIn("302", wire)
@@ -714,7 +749,8 @@ class DeliveryPrefix(unittest.IsolatedAsyncioTestCase):
                 after = bridge.preset.project(t, history, True)
                 self.assertEqual(history, copy)
                 self.assertEqual(before, after[: len(before)])
-                self.assertEqual("image_selection" in dumps(before), bool(count))
+                self.assertNotIn("image_selection", dumps(before))
+                self.assertNotIn("image_selection", dumps(after))
                 self.assertNotIn("current_artwork", dumps(after))
                 self.assertNotIn("test-preview.png", dumps(after))
                 self.assertNotIn("send_message_to_user", dumps(after))

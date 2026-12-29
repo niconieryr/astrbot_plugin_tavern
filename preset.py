@@ -25,7 +25,7 @@ from .context_policy import (
     parse_result,
 )
 from .metrics import size
-from .pictures import GUIDE, REVIEW_GUIDE, PictureIndex, record_images, search_images
+from .pictures import PictureIndex, record_images, search_images
 from . import visuals
 from .guides import assemble
 from .speech import (
@@ -919,10 +919,6 @@ class Preset:
                     sync["guide_end"] = tail
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
-                if pictures.targets or turn.search_slots or pictures.reviewable:
-                    sync["image_selection"] = GUIDE + (
-                        REVIEW_GUIDE if pictures.reviewable else ""
-                    )
                 if pictures.command:
                     sync["current_artwork"] = pictures.command
                 pictures.attach_tools(rounds[active_start:], selections)
