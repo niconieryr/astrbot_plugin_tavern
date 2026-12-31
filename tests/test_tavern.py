@@ -317,3 +317,67 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("real", r.tools_call_extra_content)
         self.assertFalse(r.completion_text)
+
+    async def test_compact_memory_tool_wire_copy(self):
+        b = Bridge()
+        p = Fake()
+        t = turn(p)
+        b.start(t)
+        recall = FunctionTool(
+            name="recall_long_term_memory",
+            description="Long English description about investigating evidence.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "English query desc"},
+                    "target": {
+                        "type": "string",
+                        "enum": ["conversation", "current_speaker"],
+                        "description": "English target desc",
+                    },
+                    "future_param": {"type": "boolean", "description": "keep me"},
+                },
+                "required": [],
+            },
+        )
+        read = FunctionTool(
+            name="read_memory_evidence",
+            description="Deep-read memory evidence with lifecycle checks.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "memory_id": {"type": "integer", "description": "English id desc"},
+                },
+                "required": ["memory_id"],
+            },
+        )
+        tools = ToolSet(tools=[recall, read])
+        _, req = b.prepare(
+            p,
+            dict(
+                contexts=[user("你好")],
+                conversation_id="cid",
+                extra_user_content_parts=t.parts,
+                func_tool=tools,
+            ),
+        )
+        wire = req["func_tool"]
+        w_recall = wire.get_tool("recall_long_term_memory")
+        w_read = wire.get_tool("read_memory_evidence")
+        self.assertIn("回想脑海里", w_recall.description)
+        self.assertIn("细想某段记忆", w_read.description)
+        self.assertEqual(
+            w_recall.parameters["properties"]["target"]["enum"],
+            ["conversation", "current_speaker"],
+        )
+        self.assertEqual(
+            w_recall.parameters["properties"]["future_param"]["description"], "keep me"
+        )
+        self.assertEqual(w_read.parameters["required"], ["memory_id"])
+        # Original host tools must remain untouched.
+        self.assertIn("English", recall.description)
+        self.assertIn(
+            "English", recall.parameters["properties"]["query"]["description"]
+        )
+        self.assertIn("lifecycle", read.description)
+        b.close()

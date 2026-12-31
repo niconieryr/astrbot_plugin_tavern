@@ -358,7 +358,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(b.traces[0]["summary_chars"], 4)
         self.assertEqual(b.traces[0]["storage"], "待写入")
         self.assertNotIn("约定时间", dumps(list(b.traces)))
-        h = [user("约定"), answer("记得"), user("几点")]
+        question = "约定在蓝莓琴房几点集合"
+        h = [user("约定"), answer("记得"), user(question)]
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
             [m["role"] for m in msgs],
@@ -373,7 +374,7 @@ class ProtocolTests(unittest.TestCase):
             msgs[4]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
             HISTORY_MARKER,
         )
-        self.assertEqual(dumps(msgs).count("几点"), 1)
+        self.assertEqual(dumps(msgs).count(question), 1)
         self.assertNotIn("thought_signature", dumps(t.pending))
         self.assertTrue(b.retry_text(t, ValueError("signature invalid")))
         fallback = b.preset.project(t, h, True)
