@@ -120,6 +120,11 @@ def mode_name(value):
     return None
 
 
+def session_mode(value):
+    """Only the session command can override the assembly backend."""
+    return "开启" if value == "SillyTavern" else mode_name(value)
+
+
 def normalize_switches(config):
     """Return only changed settings. Preserve unrelated lines in raw routes."""
     changes = {}

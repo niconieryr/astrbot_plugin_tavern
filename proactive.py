@@ -15,7 +15,7 @@ from astrbot.api.agents import PlainInput
 from astrbot.api.event import filter
 
 from .inspection import clean
-from .preset import DEFAULTS, digest, mode_name, route
+from .preset import DEFAULTS, digest, route, session_mode
 from .trace_store import WAKE_INPUT
 
 PLUGIN = "astrbot_plugin_tavern"
@@ -333,7 +333,7 @@ class Proactive:
         ):
             return False
         key = "mode_" + digest(plan.bot, origin)
-        override = mode_name(await self.plugin.get_kv_data(key, None))
+        override = session_mode(await self.plugin.get_kv_data(key, None))
         return (
             override or route(self.plugin.config, "", origin.rsplit(":", 1)[1])
         ) == "开启"

@@ -144,7 +144,7 @@ function budget() {
     >
     <div class="pad stack" :key="ui.policy">
       <template v-if="ui.policy === 'backend'">
-        <h3>已开启酒馆的会话使用</h3>
+        <h3>已开启酒馆的会话默认使用</h3>
         <div class="switches">
           <button v-for="v in ['猫神引导', 'SillyTavern']" :key="v"
             :aria-pressed="draft.prompt_backend === v" @click="draft.prompt_backend = v">{{ v }}</button>
@@ -153,7 +153,7 @@ function budget() {
           <p>使用本机酒馆已保存的聊天补全预设、角色卡和世界书。QQ 的对话正文用于匹配世界书，不读取或保存酒馆聊天。</p>
           <label class="row">本机端口<input type="number" v-model="draft.st_port" min="1" max="65535" /></label>
           <label>角色卡<input v-model="draft.st_character" maxlength="255" placeholder="留空跟随当前角色，或填角色名、文件名" /></label>
-          <p>留空时，切换酒馆角色会影响所有已开启的会话。重名时请填完整的 .png 文件名。</p>
+          <p>留空时，使用 SillyTavern 的会话会跟随酒馆切换角色。重名时请填完整的 .png 文件名。</p>
           <div class="result-box stack">
             <h3>保存前先预览</h3>
             <p>点击下方按钮，用模拟消息检查角色、预设和排列顺序。连接失败或对话被截断时会暂停该轮回复。</p>
@@ -281,6 +281,9 @@ function budget() {
           <h3>{{ draft.prompt_backend }}</h3>
           <p v-if="draft.prompt_backend === 'SillyTavern'">只连接 AstrBot 所在机器的 127.0.0.1。角色卡替代 AstrBot 人设和猫神引导，跳过第三方扩展脚本。</p>
           <p v-else>使用插件内置组装，无需连接其他服务。</p>
+          <h3>单独试用</h3>
+          <p>管理员在目标聊天发送 /酒馆 ST 即可单独启用 SillyTavern。发送 /酒馆 跟随 恢复后台规则。</p>
+          <p>每个活跃会话独享一个页面，最多保留 4 个。空闲 15 分钟后自动释放。预览与真实聊天分开。</p>
           <h3>AstrBot</h3>
           <p>继续管理历史、记忆、图片、工具权限、模型调用与消息发送。资料注入和会话开关仍然有效。</p>
           <button class="jump-link" @click="ui.policy = 'sessions'">查看会话开关<Ico name="next" /></button>

@@ -25,7 +25,7 @@ from .message_time import event_timing, message_clock
 from .guides import overrides
 from .followups import observe
 from .qq_context import GROUP_FIELDS, group_rows, provenance
-from .preset import Turn, digest, entries, mode_name, normalize_switches, route
+from .preset import Turn, digest, entries, normalize_switches, route, session_mode
 
 TURN = "astrbot_plugin_tavern:turn"
 ECHOES = "astrbot_plugin_tavern:delivered"
@@ -113,17 +113,18 @@ class Tavern(Star):
         )
 
     async def current(self, event):
-        override = mode_name(await self.get_kv_data(session(event), None))
+        saved = await self.get_kv_data(session(event), None)
+        backend = self.config.get("prompt_backend", "猫神引导")
+        override = session_mode(saved)
         if override:
-            return override, "会话指定"
-        return route(
-            self.config, event.get_group_id(), event.get_sender_id()
-        ), "跟随后台"
+            return override, "会话指定", saved if saved == "SillyTavern" else backend
+        mode = route(self.config, event.get_group_id(), event.get_sender_id())
+        return mode, "跟随后台", backend
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("酒馆")
     async def choose(self, event: AstrMessageEvent, option: str = "状态"):
-        """管理当前聊天的酒馆开关，可填 开启、关闭、跟随、状态、重建账本、清除归档。"""
+        """管理当前聊天的酒馆，可填 ST、开启、关闭、跟随、状态、重建账本、清除归档。"""
         key = session(event)
         option = option.strip()
         if option in ("清除归档", "重建账本"):
@@ -165,19 +166,19 @@ class Tavern(Star):
             return
         if option == "跟随":
             await self.delete_kv_data(key)
+        elif option.lower() in ("st", "sillytavern"):
+            await self.put_kv_data(key, "SillyTavern")
         elif option in ("开启", "关闭"):
             await self.put_kv_data(key, option)
         elif option not in ("", "状态"):
             yield event.plain_result(
-                "用法 /酒馆 开启、关闭、跟随、状态、重建账本、清除归档"
+                "用法 /酒馆 ST、开启、关闭、跟随、状态、重建账本、清除归档"
             )
             return
-        mode, source = await self.current(event)
+        mode, source, backend = await self.current(event)
         if mode == "关闭" and event.unified_msg_origin in ListedPrivate.targets:
             await self.proactive.mode_changed(event.unified_msg_origin)
-        status = (
-            f"{self.config.get('prompt_backend', '猫神引导')} · 已{mode}（{source}）"
-        )
+        status = f"{backend} · 已{mode}（{source}）"
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
             status += "\n/酒馆 开启、关闭或跟随后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
@@ -253,7 +254,7 @@ class Tavern(Star):
         meta = event.get_extra("agent_metadata")
         proactive = isinstance(meta, dict) and KEY in meta
         timing = event_timing(event.message_obj, int(time()))
-        mode, _ = await self.current(event)
+        mode, _, backend = await self.current(event)
         if mode == "关闭":
             if proactive:
                 event.stop_event()
@@ -261,7 +262,7 @@ class Tavern(Star):
         provider = await selected_provider(self.context, event)
         key = session(event)
         cid = getattr(req.conversation, "cid", None)
-        config = dict(self.config)
+        config = dict(self.config, prompt_backend=backend)
         if proactive:
             if not self.proactive.prepare(event, cid, config, req):
                 event.stop_event()
@@ -517,6 +518,7 @@ class Tavern(Star):
                     info = "最近请求已暂停 · " + s["st_error"]
                 elif "st_prompts" in s:
                     info += f" · SillyTavern {s['st_prompts']} 段"
+                    info += f" · {'复用页面' if s['st_reused'] else '新建页面'} {s['st_ms']} ms"
                 if s["media"]:
                     info += " · 原生媒体"
                 if "summary_chars" in last:
@@ -534,4 +536,5 @@ class Tavern(Star):
         self.dialogue.close()
         await self.proactive.close()
         self.bridge.close()
+        await self.bridge.sillytavern.close()
         self.stats.clear()

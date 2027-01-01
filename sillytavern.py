@@ -1,8 +1,12 @@
 """Run SillyTavern's Chat Completion dry run against the host's loopback UI."""
 
 import asyncio
+import hashlib
 import json
+from contextlib import suppress
+from contextvars import Context
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
 from .context_policy import measure
@@ -52,7 +56,18 @@ EMPTY = {
 }
 
 
-async def read_only(route, origin):
+SNAPSHOTS = ("/api/settings/get", "/api/characters/all")
+
+
+async def revision(response):
+    # The settings response includes every preset. Use the server's ETag to
+    # avoid transferring that entire body from Playwright to Python each turn.
+    return (
+        response.headers.get("etag") or hashlib.sha256(await response.body()).digest()
+    )
+
+
+async def read_only(route, origin, snapshots=None):
     req = route.request
     path = urlsplit(req.url).path
     if not req.url.startswith(origin + "/"):
@@ -65,46 +80,205 @@ async def read_only(route, origin):
         if path == "/api/backgrounds/all":
             return await route.fulfill(json={"images": [], "config": {}})
         return await route.fulfill(json=[] if path in EMPTY else {})
-    if path != "/api/settings/get":
+    if path not in SNAPSHOTS:
         return await route.continue_()
     response = await route.fetch(max_redirects=0)
-    if response.status != 200:
-        return await route.abort()
-    data = await response.json()
-    settings = json.loads(data["settings"])
-    settings.update(firstRun=False, active_group=None)
-    settings.setdefault("power_user", {})["auto_load_chat"] = False
-    # No third-party scripts, stored chat variables or automatic connections.
-    settings["extension_settings"] = {}
-    data.update(enable_extensions=False, settings=json.dumps(settings))
-    await route.fulfill(json=data)
-
-
-async def dry_run(origin, character, rows):
     try:
-        from playwright.async_api import Error as BrowserError
-        from playwright.async_api import async_playwright
-    except ImportError:
-        raise AssemblyError("请为 AstrBot 安装 Playwright 和 Chromium。") from None
-    async with async_playwright() as driver:
+        if response.status != 200:
+            return await route.abort()
+        if snapshots is not None:
+            snapshots[path] = await revision(response)
+        raw = await response.body()
+        if path == "/api/characters/all":
+            return await route.fulfill(body=raw, content_type="application/json")
+        data = json.loads(raw)
+        settings = json.loads(data["settings"])
+        settings.update(firstRun=False, active_group=None)
+        settings.setdefault("power_user", {})["auto_load_chat"] = False
+        # No third-party scripts, stored chat variables or automatic connections.
+        settings["extension_settings"] = {}
+        data.update(enable_extensions=False, settings=json.dumps(settings))
+        await route.fulfill(json=data)
+    finally:
+        await response.dispose()
+
+
+class Session:
+    """One isolated browser context per conversation. Never move it to another."""
+
+    def __init__(self, browser, origin, character):
+        self.browser = browser
+        self.origin = origin
+        self.character = character
+        self.context = self.page = None
+        self.snapshots = {}
+        self.used = monotonic()
+
+    async def open(self):
+        self.context = await self.browser.new_context(service_workers="block")
+        await self.context.route(
+            "**/*", lambda route: read_only(route, self.origin, self.snapshots)
+        )
+        self.page = await self.context.new_page()
+        await self.page.goto(self.origin, wait_until="domcontentloaded")
+        await self.page.wait_for_function("window.SillyTavern?.getContext")
+        await self.page.evaluate("""() => new Promise(resolve => {
+            const ctx = SillyTavern.getContext()
+            ctx.eventSource.on(ctx.eventTypes.APP_READY, () => resolve(true))
+        })""")
+        self.headers = await self.page.evaluate(
+            "() => SillyTavern.getContext().getRequestHeaders()"
+        )
+
+    async def unchanged(self, path):
+        # Use this page's cookies and CSRF header only for these two loopback reads.
+        response = await self.context.request.post(
+            self.origin + path, headers=self.headers, data={}, max_redirects=0
+        )
         try:
-            browser = await driver.chromium.launch()
-        except BrowserError:
+            return response.ok and self.snapshots.get(path) == await revision(response)
+        finally:
+            await response.dispose()
+
+    async def matches(self, origin, character):
+        if (
+            self.origin != origin
+            or self.character != character
+            or self.page.is_closed()
+        ):
+            return False
+        checks = await asyncio.gather(
+            *(self.unchanged(p) for p in SNAPSHOTS), return_exceptions=True
+        )
+        return all(check is True for check in checks)
+
+    async def generate(self, rows):
+        return await self.page.evaluate(
+            SCRIPT, {"character": self.character, "rows": rows}
+        )
+
+    async def close(self):
+        if self.context is not None:
+            with suppress(Exception):
+                await self.context.close()
+
+
+class PagePool:
+    """Idle pages in LRU order. A busy key reserves one slot until its dry run ends."""
+
+    LIMIT = 4
+    PARALLEL = 2
+    IDLE = 15 * 60
+    INTERVAL = 30
+
+    def __init__(self):
+        self.gate = asyncio.Condition()
+        self.idle = {}
+        self.busy = set()
+        self.driver = self.browser = self.reaper = None
+        self.closed = False
+
+    async def launch(self):
+        if self.browser and self.browser.is_connected():
+            return
+        await self.stop_browser()
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError:
+            raise AssemblyError("请为 AstrBot 安装 Playwright 和 Chromium。") from None
+        self.driver = await async_playwright().start()
+        try:
+            self.browser = await self.driver.chromium.launch()
+        except asyncio.CancelledError:
+            await self.stop_browser()
+            raise
+        except Exception:
+            await self.stop_browser()
             raise AssemblyError(
                 "无法启动 Chromium，请检查 Playwright 的浏览器安装。"
             ) from None
+
+    async def stop_browser(self):
+        self.idle.clear()
+        if self.browser:
+            with suppress(Exception):
+                await self.browser.close()
+            self.browser = None
+        if self.driver:
+            with suppress(Exception):
+                await self.driver.stop()
+            self.driver = None
+
+    async def expire(self):
+        while True:
+            await asyncio.sleep(self.INTERVAL)
+            async with self.gate:
+                for key, session in list(self.idle.items()):
+                    if monotonic() - session.used >= self.IDLE:
+                        await self.idle.pop(key).close()
+                if not self.idle and not self.busy:
+                    await self.stop_browser()
+                    self.reaper = None
+                    return
+
+    async def close(self):
+        async with self.gate:
+            self.closed = True
+            self.gate.notify_all()
+            if self.reaper:
+                self.reaper.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self.reaper
+                self.reaper = None
+            await self.stop_browser()
+
+    async def acquire(self, key):
+        async with self.gate:
+            await self.gate.wait_for(
+                lambda: (
+                    self.closed
+                    or (key not in self.busy and len(self.busy) < self.PARALLEL)
+                )
+            )
+            if self.closed:
+                raise AssemblyError("酒馆插件正在重载，请稍后重试。")
+            await self.launch()
+            if not self.reaper:
+                self.reaper = asyncio.create_task(self.expire(), context=Context())
+            session = self.idle.pop(key, None)
+            if session is None and len(self.idle) + len(self.busy) >= self.LIMIT:
+                await self.idle.pop(next(iter(self.idle))).close()
+            self.busy.add(key)
+            return session
+
+    async def release(self, key, session, keep):
+        async with self.gate:
+            self.busy.remove(key)
+            self.gate.notify_all()
+            if keep and not self.closed and session.browser is self.browser:
+                session.used = monotonic()
+                self.idle[key] = session
+            elif session:
+                await session.close()
+
+    async def run(self, key, origin, character, rows):
+        session = await self.acquire(key)
+        keep = False
         try:
-            page = await browser.new_page(service_workers="block")
-            await page.route("**/*", lambda route: read_only(route, origin))
-            await page.goto(origin, wait_until="domcontentloaded")
-            await page.wait_for_function("window.SillyTavern?.getContext")
-            await page.evaluate("""() => new Promise(resolve => {
-                const ctx = SillyTavern.getContext()
-                ctx.eventSource.on(ctx.eventTypes.APP_READY, () => resolve(true))
-            })""")
-            return await page.evaluate(SCRIPT, {"character": character, "rows": rows})
+            reused = False
+            if session and monotonic() - session.used < self.IDLE:
+                reused = await session.matches(origin, character)
+            if not reused:
+                if session:
+                    await session.close()
+                session = Session(self.browser, origin, character)
+                await session.open()
+            result = await session.generate(rows)
+            keep = isinstance(result, dict) and bool(result.get("messages"))
+            return result, reused
         finally:
-            await browser.close()
+            # A timeout while waiting for the gate must not strand a busy key.
+            await asyncio.shield(self.release(key, session, keep))
 
 
 def combine(turn, projected, result):
@@ -155,20 +329,26 @@ def combine(turn, projected, result):
 
 class SillyTavern:
     def __init__(self):
-        self.capacity = asyncio.Semaphore(2)
+        self.pool = PagePool()
+
+    async def close(self):
+        await self.pool.close()
 
     async def assemble(self, turn, projected):
         origin, name = connection(turn.config)
         rows = tuple((role, text) for _, role, text in turn.st_rows)
-        # Reuse only inside this turn, e.g. after a search. A new user input
-        # or follow-up forces another scan, even with an identical session id.
+        # A result can only be reused within this turn. A warm page still scans
+        # fresh dialogue on each new request, even with an identical session id.
         key = (origin, name, rows)
         if turn.st_cache and turn.st_cache[0] == key:
-            result = turn.st_cache[1]
+            _, result, reused, elapsed = turn.st_cache
         else:
+            scope = ("preview",) if turn.simulate else ("chat", turn.scope)
+            started = monotonic()
             try:
-                async with asyncio.timeout(25), self.capacity:
-                    result = await dry_run(origin, name, rows)
+                async with asyncio.timeout(25):
+                    result, reused = await self.pool.run(scope, origin, name, rows)
+                elapsed = round((monotonic() - started) * 1000)
             except AssemblyError:
                 raise
             except TimeoutError:
@@ -180,7 +360,8 @@ class SillyTavern:
                     "无法读取本机 SillyTavern，请检查服务、端口及版本。"
                 ) from None
         messages = combine(turn, projected, result)
-        turn.st_cache = key, result
+        turn.st_cache = key, result, reused, elapsed
+        turn.stats.update(st_reused=reused, st_ms=elapsed)
         if turn.simulate:
             turn.stats.update(
                 st_character=result.get("character"), st_preset=result.get("preset")

@@ -66,7 +66,7 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
             "provider_settings": {"datetime_system_prompt": enabled},
         }
         plugin = SimpleNamespace(
-            current=AsyncMock(return_value=("开启", "")),
+            current=AsyncMock(return_value=("开启", "", "猫神引导")),
             bridge=bridge,
             context=context,
             config={"ledger": False, "inspect_body": True, **config},

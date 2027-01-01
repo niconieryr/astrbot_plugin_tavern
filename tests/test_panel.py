@@ -57,6 +57,15 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             plain_result=str,
         )
         plugin.current = lambda e: Tavern.current(plugin, e)
+        for option in ("ST", "状态"):
+            reply = [msg async for msg in Tavern.choose(plugin, event, option)]
+            self.assertIn("SillyTavern · 已开启", reply[0])
+        self.assertNotIn("prompt_backend", config)
+        event.unified_msg_origin = "other"
+        self.assertEqual(await plugin.current(event), ("关闭", "跟随后台", "猫神引导"))
+        event.unified_msg_origin = "demo"
+        reply = [msg async for msg in Tavern.choose(plugin, event, "跟随")]
+        self.assertIn("猫神引导 · 已关闭", reply[0])
         for option, expected in (
             ("状态", "关闭"),
             ("开启", "开启"),
@@ -68,11 +77,11 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("友人", reply[0])
         for legacy in ("A", "B"):
             store[next(iter(store))] = legacy
-            self.assertEqual(await plugin.current(event), ("开启", "会话指定"))
+            self.assertEqual(await plugin.current(event), ("开启", "会话指定", "猫神引导"))
         store.clear()
-        self.assertEqual(await plugin.current(event), ("关闭", "跟随后台"))
+        self.assertEqual(await plugin.current(event), ("关闭", "跟随后台", "猫神引导"))
         event.get_group_id = lambda: ""
-        self.assertEqual(await plugin.current(event), ("开启", "跟随后台"))
+        self.assertEqual(await plugin.current(event), ("开启", "跟随后台", "猫神引导"))
 
     async def test_stream_waits_for_updates_and_unsubscribes(self):
         store = TraceStore()

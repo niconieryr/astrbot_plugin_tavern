@@ -1,7 +1,8 @@
-// Runs in a fresh, read-only SillyTavern page. Never select/open a saved chat.
+// A read-only page belongs to one session. Never select/open a saved chat.
 async ({ character, rows }) => {
   const st = await import('/script.js')
   const { promptManager, oai_settings } = await import('/scripts/openai.js')
+  const { worldInfoCache } = await import('/scripts/world-info.js')
   const ctx = SillyTavern.getContext()
   if (st.main_api !== 'openai') return { error: 'api' }
   const target = character || st.active_character
@@ -19,6 +20,7 @@ async ({ character, rows }) => {
   st.setCharacterName(card.name)
   promptManager.handleCharacterSelected({ detail: { id: String(id), character: card } })
   ctx.updateChatMetadata({}, true)
+  worldInfoCache.clear()
   const chat = rows.map(([role, text]) => ({
     name: role === 'user' ? ctx.name1 : card.name,
     is_user: role === 'user',
@@ -29,10 +31,17 @@ async ({ character, rows }) => {
   }))
   ctx.chat.splice(0, ctx.chat.length, ...chat)
   let prompt
-  ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_DATA, (data, dryRun) => {
+  const capture = (data, dryRun) => {
     if (dryRun) prompt = data.prompt
-  })
-  await ctx.generate('normal', {}, true)
+  }
+  ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_DATA, capture)
+  try {
+    await ctx.generate('normal', {}, true)
+  } finally {
+    ctx.eventSource.removeListener(ctx.eventTypes.GENERATE_AFTER_DATA, capture)
+    ctx.chat.length = 0
+    ctx.updateChatMetadata({}, true)
+  }
   if (!Array.isArray(prompt) || !prompt.length) return { error: 'empty' }
 
   // Restrict matching to the native history collection. Example dialogue and
