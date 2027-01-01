@@ -151,6 +151,16 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             }
         )
 
+    async def test_only_guide_edits_can_exceed_the_string_limit(self):
+        body = self.panel.snapshot()
+        edits = json.dumps({"summon": {"text": "长" * 32001}}, ensure_ascii=False)
+        body["values"]["b_edits"] = edits
+        result = await self.save(body)
+        self.assertEqual(result["values"]["b_edits"], edits)
+        self.assertEqual(self.config.saved["b_edits"], edits)
+        with self.assertRaisesRegex(ValueError, "32000"):
+            validate({**DEFAULTS, "world": "长" * 32001})
+
     async def test_save_conflict(self):
         body = self.panel.snapshot()
         edits = '{"summon":{"text":"自定义"}}'

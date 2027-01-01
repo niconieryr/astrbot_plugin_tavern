@@ -62,8 +62,8 @@ def overrides(raw):
             raise ValueError(f"请检查「{title}」的模块开关与字段。")
         for field in fields & patch.keys():
             text = patch[field]
-            if not isinstance(text, str) or len(text) > 8000 or not text.strip():
-                raise ValueError(f"「{title}」每段需要 1 至 8000 字，停用请关闭开关。")
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(f"「{title}」正文不能为空，停用请关闭开关。")
             if "{{" in text or "}}" in text:
                 raise ValueError(
                     f"「{title}」不接受模板变量，资料和历史由插件自动插入。"

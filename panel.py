@@ -92,7 +92,7 @@ def validate(values):
             "options" in spec and val not in spec["options"]
         ):
             raise ValueError(f"请检查「{spec['description']}」的取值。")
-        if isinstance(val, str) and len(val) > 32000:
+        if key != "b_edits" and isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     proactive_settings(values)
     chats = values["dialogue_chats"]

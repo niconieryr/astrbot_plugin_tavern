@@ -444,19 +444,16 @@ function reset() {
         id="bText"
         aria-label="当前模块对白"
         placeholder="填写引导正文，或以 |小猫之神| 开始一段对白"
-        maxlength="8000"
         spellcheck="false"
         @click="follow"
         @keyup="follow"
         @blur="cursor = -1"
       />
       <div class="row hint wrap">
-        <span
-          >{{ edits[current.id]?.[field] !== undefined ? '自定义' : '内置' }} ·
-          {{ Array.from(text).length }} / 8,000 字</span
-        ><span :class="{ warning: Array.from(draft.b_edits).length > 32000 }"
-          >修改记录 {{ Array.from(draft.b_edits).length.toLocaleString() }} / 32,000</span
-        >
+        <span>
+          {{ edits[current.id]?.[field] !== undefined ? '自定义' : '内置' }} ·
+          {{ Array.from(text).length.toLocaleString() }} 字
+        </span>
       </div>
     </div>
     <template #result>

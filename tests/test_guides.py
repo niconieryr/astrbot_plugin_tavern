@@ -314,6 +314,18 @@ class GuideChecks(unittest.TestCase):
         )
         self.assertNotIn("因人接话", slots["rules"])
 
+    def test_long_guide_entries_reach_preview_intact(self):
+        edits = {
+            "gift": {"text": "礼" * 8001},
+            "message_habits": {"before_tool": "等" * 8001},
+            "custom_1": {"title": "称呼", "text": "好" * 40000 + "结束"},
+            "_layout": {"opening": ["custom_1"]},
+        }
+        text = guide_text(simulate(validate(config(b_edits=dumps(edits)))))
+        self.assertIn(edits["gift"]["text"], text)
+        self.assertIn(edits["message_habits"]["before_tool"], text)
+        self.assertIn(edits["custom_1"]["text"], text)
+
     def test_bad_layouts_and_custom_records(self):
         entry = {"title": "称呼", "text": "你好"}
         for layout in [
@@ -341,7 +353,6 @@ class GuideChecks(unittest.TestCase):
             dict(entry, enabled=1),
             dict(entry, need="group"),
             dict(entry, before_tool="隐藏段落"),
-            dict(entry, text="长" * 8001),
         ]:
             with self.subTest(bad=str(bad)[:30]), self.assertRaises(ValueError):
                 validate(
@@ -378,7 +389,6 @@ class GuideChecks(unittest.TestCase):
             '{"gift":{"enabled":0}}',
             '{"gift":{"text":" "}}',
             '{"gift":{"text":"{{history}}"}}',
-            dumps({"gift": {"text": "a" * 8001}}),
         ]:
             with self.subTest(v=v[:20]), self.assertRaises(ValueError):
                 validate(config(b_edits=v))
