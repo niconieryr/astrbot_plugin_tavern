@@ -1,6 +1,7 @@
 <script setup>
-import { ref, computed, shallowRef } from 'vue'
+import { ref, computed, shallowRef, watch } from 'vue'
 import SessionPicker from './SessionPicker.vue'
+import PresetList from './PresetList.vue'
 import { bridge } from './common'
 import Desk from './Desk.vue'
 import Rows from './Rows.vue'
@@ -19,7 +20,11 @@ import {
   test,
   simulate,
 } from './store'
-const pages = { backend: '提示词组装', reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const pages = { backend: '提示词组装', preset: '酒馆预设', reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const desk = ref()
+const presetPage = computed(() => ui.policy === 'preset')
+const entry = shallowRef(null)
+watch(presetPage, () => { ui.peek = false })
 const sessions = shallowRef(new Map())
 const stSessions = shallowRef(new Map())
 function stLabel(origin) {
@@ -120,7 +125,7 @@ function budget() {
 }
 </script>
 <template>
-  <Desk name="policy" left="配置" right="检查">
+  <Desk ref="desk" name="policy" :left="presetPage ? '条目' : '配置'" :right="presetPage ? '详情' : '检查'">
     <template #compact
       ><select aria-label="策略" v-model="ui.policy">
         <option v-for="(n, k) of pages" :key="k" :value="k">{{ n }}</option>
@@ -136,7 +141,7 @@ function budget() {
           :aria-current="ui.policy === k ? 'page' : null"
           @click="ui.policy = k"
         >
-          <Ico :name="{ backend: 'sparkle', reply: 'chat', dialogue: 'layers', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
+          <Ico :name="{ backend: 'sparkle', preset: 'layers', reply: 'chat', dialogue: 'photo', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
             name
           }}
         </button>
@@ -149,9 +154,10 @@ function budget() {
       </div>
     </template>
     <template #head
-      ><h2>{{ pages[ui.policy] }}</h2></template
+      ><h2>{{ pages[ui.policy] }} <span v-if="presetPage" class="tag">只读</span></h2></template
     >
-    <div class="pad stack" :key="ui.policy">
+    <PresetList v-if="presetPage" v-model="entry" @open="desk.showResult()" />
+    <div v-else class="pad stack" :key="ui.policy">
       <template v-if="ui.policy === 'backend'">
         <h3>已开启酒馆的会话默认使用</h3>
         <div class="switches">
@@ -168,6 +174,7 @@ function budget() {
         <p>在酒馆网页选好对话补全预设和世界书，保存后下轮生效。角色卡留空时跟随当前角色，重名时请填完整的 .png 文件名。</p>
         <label class="row">跟随酒馆启用的扩展<input type="checkbox" role="switch" v-model="draft.st_extensions" /></label>
         <p>在酒馆网页安装和管理扩展。扩展可以读取对话正文、修改提示词，请只启用可信扩展。需要联网、读写存档或实际生成的功能受限。</p>
+        <button class="jump-link" @click="ui.policy = 'preset'">查看当前预设条目<Ico name="next" /></button>
         <button v-if="draft.prompt_backend === 'SillyTavern'" class="primary" @click="lab('parts')">连接并预览</button>
         <SessionPicker v-model:sessions="stSessions" :label="stLabel" field="st_keep_chats" groups
           title="常驻会话" empty="未选择常驻会话。普通页面空闲 15 分钟后回收。" />
@@ -277,14 +284,40 @@ function budget() {
       <div class="pane-bar">
         <h2>
           {{
-            { backend: '职责分工', sessions: '开关优先级', dialogue: '立绘预览', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
+            { backend: '职责分工', preset: '条目详情', sessions: '开关优先级', dialogue: '立绘预览', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
               ui.policy
             ]
           }}
         </h2>
-        <button v-if="!['sessions', 'dialogue'].includes(ui.policy)" @click="lab()" class="link end">组装预览 ↗</button>
+        <button v-if="presetPage" class="link end" @click="ui.policy = 'backend'">提示词组装 ↗</button>
+        <button v-else-if="!['sessions', 'dialogue'].includes(ui.policy)" @click="lab()" class="link end">组装预览 ↗</button>
       </div>
-      <div class="pad stack" :key="ui.policy">
+      <div v-if="presetPage" class="pad stack" :key="entry?.identifier">
+        <template v-if="entry">
+          <div class="chips">
+            <span>{{ entry.position ? '第 ' + entry.position + ' 项' : '未编排' }}</span>
+            <span v-if="entry.position">{{ entry.enabled ? '已启用' : '已停用' }}</span>
+            <span v-if="entry.marker">动态占位</span>
+            <span v-if="entry.role">{{ entry.role }}</span>
+          </div>
+          <div>
+            <h2>{{ entry.name }}</h2>
+            <small v-if="entry.name !== entry.identifier">{{ entry.identifier }}</small>
+          </div>
+          <p v-if="entry.depth != null">插入历史 · 深度 {{ entry.depth }} · 顺序 {{ entry.order }}</p>
+          <p v-if="entry.triggers.length">触发条件 · {{ entry.triggers.join('、') }}</p>
+          <p v-if="entry.missing" class="warning">顺序中引用了这个标识，但已保存的条目中没有对应定义。</p>
+          <p v-else-if="entry.marker">酒馆会在组装时填入对应的角色、世界书或对话等内容。</p>
+          <template v-if="entry.content">
+            <h3>提示词原文 <small>{{ entry.content.length.toLocaleString() }} 字符</small></h3>
+            <pre>{{ entry.content }}</pre>
+          </template>
+          <p v-else-if="!entry.marker && !entry.missing">此条目没有填写正文。</p>
+          <p>这里只展示酒馆保存的条目。宏、世界书和扩展的实际组装结果可在「组装预览」中查看。</p>
+        </template>
+        <p v-else>选择预设条目查看原文。</p>
+      </div>
+      <div v-else class="pad stack" :key="ui.policy">
         <template v-if="ui.policy === 'backend'">
           <h3>{{ draft.prompt_backend }}</h3>
           <p v-if="draft.prompt_backend === 'SillyTavern'">只连接 AstrBot 所在机器的 127.0.0.1。角色卡替代 AstrBot 人设和猫神引导。{{ draft.st_extensions ? '跟随酒馆启用的扩展。' : '跳过扩展脚本。' }}</p>

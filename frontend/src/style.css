@@ -797,6 +797,52 @@ button.delete-entry {
   box-shadow: 0 1px 4px #22204b15;
   font-weight: 600;
 }
+.preset-tools {
+  display: grid;
+  gap: 11px;
+  padding: 16px var(--gap);
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 65%;
+}
+.preset-tools .row button,
+.preset-rows small {
+  flex: none;
+}
+.preset-tools .switches button {
+  padding-inline: 5px;
+}
+.preset-rows {
+  padding-top: 9px;
+}
+.preset-rows h3 {
+  margin: 16px 0 7px;
+  color: var(--muted);
+}
+.preset-rows button {
+  width: 100%;
+  border-color: transparent;
+  padding: 10px 6px;
+  gap: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.preset-rows button[aria-current] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.preset-rows .number {
+  width: 3ch;
+  text-align: center;
+}
+.preset-rows .enabled {
+  color: var(--ok);
+}
+.preset-rows .ico {
+  width: 14px;
+  color: var(--muted);
+}
 .book {
   background: linear-gradient(var(--paper), var(--window));
   padding-inline: clamp(14px, 2.1vw, 44px);

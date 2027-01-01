@@ -2,7 +2,7 @@ name: astrbot_plugin_tavern
 display_name: 安安酒馆
 desc: 为 QQ 聊天提供猫神引导或本机 SillyTavern 提示词组装、分层上下文、私聊主动消息与传话筒立绘对话。
 author: niconieryr
-version: "1.56.0"
+version: "1.57.0"
 repo: https://github.com/niconieryr/astrbot_plugin_tavern
 astrbot_version: ">=4.30.5,<4.31"
 support_platforms:

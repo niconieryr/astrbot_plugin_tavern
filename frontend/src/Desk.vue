@@ -18,6 +18,12 @@ onMounted(() => {
 onBeforeUnmount(() => ro.disconnect())
 const slim = computed(() => size.value < 960)
 const mobile = computed(() => size.value < 735)
+defineExpose({
+  showResult() {
+    focus.value = false
+    if (mobile.value) ui.peek = true
+  },
+})
 function resize(e) {
   if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
   const end = area.value.getBoundingClientRect().right

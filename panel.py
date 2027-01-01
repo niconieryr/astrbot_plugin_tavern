@@ -16,7 +16,8 @@ from .url_targets import Targets
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
-from .sillytavern import CHAT, connection, keep_chats
+from .sillytavern import CHAT, AssemblyError, connection, keep_chats
+from .st_preset import read_preset
 from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
@@ -296,6 +297,7 @@ class Panel:
             ("dialogue", self.dialogue, "POST", "预览传话筒立绘对话"),
             ("private_sessions", self.private_sessions, "GET", "选择已记录的 QQ 私聊"),
             ("st_sessions", self.st_sessions, "GET", "选择酒馆常驻会话"),
+            ("st_preset", self.st_preset, "GET", "查看酒馆当前预设条目"),
             ("proactive", self.proactive, "GET", "查看私聊主动消息任务"),
             ("control", self.control, "POST", "管理私聊主动消息任务"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
@@ -520,6 +522,17 @@ class Panel:
 
     async def st_sessions(self):
         return await self.list_sessions(groups=True)
+
+    async def st_preset(self):
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        try:
+            preset = await read_preset(self.plugin.config)
+        except AssemblyError as exc:
+            return error_response(str(exc), status_code=200)
+        if self.closed:
+            return error_response("插件已重载，请刷新页面。", status_code=200)
+        return json_response(preset, headers={"Cache-Control": "no-store"})
 
     async def list_sessions(self, groups):
         if self.closed:
