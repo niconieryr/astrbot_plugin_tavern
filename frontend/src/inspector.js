@@ -2052,6 +2052,7 @@ export function attachInspector(go, modules) {
       recent: '保留原文',
       archived: '归档轮次',
       chapters: '阶段总结',
+      ...(r.stats.archive_excerpts != null ? { archive_excerpts: '逐轮摘录' } : {}),
       matched: '历史快照匹配',
       replayed: '账本回复回放',
       frozen: '复用历史快照',

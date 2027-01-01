@@ -11,6 +11,7 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .bridge import Bridge
+from .chapters import Chapters
 from .dialogue import BOUND, Dialogue, RestoreQuotes, listed
 from .streaming import Delivery
 from .gallery import deliveries
@@ -79,6 +80,7 @@ class Tavern(Star):
             StarTools.get_data_dir("astrbot_plugin_tavern") / "notes.sqlite3"
         )
         self.lock = asyncio.Lock()
+        self.chapters = Chapters(self)
 
     async def initialize(self):
         changes = normalize_switches(self.config)
@@ -94,6 +96,8 @@ class Tavern(Star):
                         "酒馆配置迁移仅在本次加载生效 (%s)", type(exc).__name__
                     )
         self.panel.register()
+        if getattr(self, "chapters", None):
+            await self.chapters.start()
         if getattr(self, "dialogue", None):
             await self.dialogue.start()
         if getattr(self, "proactive", None):
@@ -138,12 +142,15 @@ class Tavern(Star):
                 yield event.plain_result(notice)
                 return
             async with self.lock:
-                await asyncio.to_thread(self.ledger.clear, scope)
+                pending = self.chapters.cancel(scope)
+                await asyncio.to_thread(self.ledger.clear, scope, pending)
                 self.bridge.preset.rebuild(scope)
                 for active in list(self.bridge.active.values()):
                     if active.scope == scope:
                         active.cleared = True
                         active.records.clear()
+                        active.chapters.clear()
+                        active.gaps.clear()
                 notes = self.bridge.preset.notes
                 for k in list(notes):
                     if notes[k]["scope"] == scope:
@@ -351,7 +358,9 @@ class Tavern(Star):
         if cid and config.get("ledger", True):
             try:
                 async with self.lock:
-                    turn.records = await asyncio.to_thread(self.ledger.read, turn.scope)
+                    turn.records, turn.chapters = await asyncio.to_thread(
+                        self.ledger.load, turn.scope
+                    )
             except Exception as exc:
                 logger.warning(
                     "酒馆摘要读取失败，沿用可见历史 (%s)", type(exc).__name__
@@ -468,6 +477,14 @@ class Tavern(Star):
                                 self.ledger.save, turn.scope, *turn.pending
                             )
                             last["storage"] = "已写入"
+                            if turn.pending[1].get("chapter"):
+                                turn.gaps.pop(turn.chapter_key, None)
+                            self.chapters.submit(
+                                turn.scope,
+                                event.unified_msg_origin,
+                                turn.bot_id,
+                                turn.gaps,
+                            )
                 except Exception as exc:
                     last["storage"] = "写入失败"
                     logger.warning("酒馆摘要写入失败 (%s)", type(exc).__name__)
@@ -503,6 +520,7 @@ class Tavern(Star):
 
     async def terminate(self):
         self.panel.closed = True
+        await self.chapters.close()
         self.dialogue.close()
         await self.proactive.close()
         self.bridge.close()

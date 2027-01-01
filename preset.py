@@ -372,6 +372,8 @@ class Turn:
     base_key: str = ""
     frozen_fields: dict = field(default_factory=dict)
     chapter_key: str = ""
+    chapters: dict = field(default_factory=dict, repr=False)
+    gaps: dict = field(default_factory=dict, repr=False)
     model: str = ""
     sizes: dict = field(default_factory=dict)
     steps: list = field(default_factory=list)
@@ -705,7 +707,44 @@ class Preset:
                     recalled += len(data["results"])
         keep, step = LEVELS.get(config.get("archive", "高"), (0, 0))
         turn.chapter_key = ""
-        chapters = {}
+        enabled = config.get("chapters", True) and not turn.cleared
+        chapters = dict(turn.chapters) if enabled else {}
+        turn.gaps.clear()
+        repair = (
+            enabled and turn.cid and not turn.simulate and config.get("ledger", True)
+        )
+
+        def collect(start, batch):
+            if not repair or start + step > active_start:
+                return
+            # Keep the source only until the background request finishes. Exclude
+            # system material, attachments, tool I/O, reasoning and live input.
+            rows = []
+            for j in range(start, start + step):
+                group = rounds[j]
+                message = group[0]
+                raw = user_parts(message, True)[0]
+                texts = (
+                    [v["user_input"] for v, _ in entries_for(message)]
+                    if message.get("_tickets")
+                    else [raw]
+                )
+                author = (notes[j] or {}).get("sender") or fields[j].get("sender") or {}
+                rows.append(
+                    dict(
+                        raw=raw,
+                        inputs=texts,
+                        sender=author.get("name", ""),
+                        reply=replies[j][0],
+                        alternate=user_parts(message, False)[0],
+                        final=visible(message_text(group[-1]))[0]
+                        if group[-1]["role"] == "assistant"
+                        and not group[-1].get("tool_calls")
+                        else "",
+                    )
+                )
+            turn.gaps[batch] = (start, rows)
+
         matched = replayed = cleaned = 0
         persona_chars = len(base_text)
         sizes = {
@@ -752,11 +791,15 @@ class Preset:
             if latest and (
                 step
                 and cutoff == archive_end
-                and config.get("chapters", True)
+                and enabled
                 and turn.structured
                 and len(keys) + 1 - cutoff == keep + step
+                and cutoff + step <= active_start
             ):
-                turn.chapter_key = digest(keys[cutoff : cutoff + step])
+                batch_key = digest(keys[cutoff : cutoff + step])
+                if batch_key not in chapters:
+                    turn.chapter_key = batch_key
+                    collect(cutoff, batch_key)
             sender = fields[i].get("sender")
             if i == active_start:
                 sender = turn.sender
@@ -788,8 +831,8 @@ class Preset:
             if saved:
                 matched += 1
                 active = saved["state"]
-                if saved.get("chapter") and config.get("chapters", True):
-                    chapters[saved["batch"]] = saved["chapter"]
+                if saved.get("chapter") and enabled:
+                    chapters.setdefault(saved["batch"], saved["chapter"])
             # An old message with no matching snapshot cannot establish a
             # state that was configured later. The preview has synthetic turns.
             state = previous_state
@@ -1057,10 +1100,12 @@ class Preset:
         if archive:
             compact = []
             for start in range(0, archive_end, step):
-                chapter = chapters.get(digest(keys[start : start + step]))
+                batch_key = digest(keys[start : start + step])
+                chapter = chapters.get(batch_key)
                 if chapter:
                     compact.append({"chapter": chapter, "turns": step})
                 else:
+                    collect(start, batch_key)
                     compact.extend(archive[start : start + step])
             if native:
                 baseline["archived_chapters"] = compact
@@ -1099,6 +1144,9 @@ class Preset:
             "matched": matched,
             "replayed": replayed,
             "chapters": sum("chapter" in x for x in compact) if archive else 0,
+            "archive_excerpts": sum("chapter" not in x for x in compact)
+            if archive
+            else 0,
             "memories": len(live.get("memory_briefing", [])),
             "temporary": sum(
                 len(v)
