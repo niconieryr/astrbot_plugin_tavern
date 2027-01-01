@@ -446,7 +446,10 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("【图像1感受】", tools_text)
             else:
                 self.assertEqual(tools_text.count("【图像1感受】"), 1)
-            self.assertIn("先用 say 接一句", tools_text)
+            self.assertIn(
+                "预计画图或看视频等可能需要较长等待时也可先用say接一句再并行调用真实工具。",
+                tools_text,
+            )
             self.assertIn("每条消息独立选择", tools_text)
             self.assertNotIn("每条消息独立选择", text)
             self.assertNotIn("shy", text)
