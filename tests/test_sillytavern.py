@@ -72,6 +72,11 @@ class STTests(unittest.IsolatedAsyncioTestCase):
     def test_settings(self):
         self.assertEqual(DEFAULTS["prompt_backend"], "猫神引导")
         for k, v in (
+            ("st_keep_chats", ["demo:GroupMessage:1"] * 2),
+            ("st_keep_chats", ["demo:FriendMessage:1_1"]),
+            ("st_keep_chats", ["demo:GroupMessage:"]),
+            ("st_keep_chats", ["demo:Stranger:1"]),
+            ("st_keep_chats", [None]),
             ("st_port", 0),
             ("st_port", 65536),
             ("st_port", True),
@@ -101,6 +106,43 @@ class STTests(unittest.IsolatedAsyncioTestCase):
                 await read_only(route, origin)
                 route.continue_.assert_not_awaited()
                 route.fetch.assert_not_awaited()
+
+    async def test_character_list_goes_directly_to_browser(self):
+        origin = "http://127.0.0.1:8000"
+        route = AsyncMock()
+        route.request = SimpleNamespace(
+            url=origin + "/api/characters/all", method="POST"
+        )
+        await read_only(route, origin, {})
+        route.continue_.assert_awaited_once_with()
+        route.fetch.assert_not_awaited()
+        route.fulfill.assert_not_awaited()
+
+    async def test_settings_are_still_filtered(self):
+        origin = "http://127.0.0.1:8000"
+        route = AsyncMock()
+        path = "/api/settings/get"
+        route.request = SimpleNamespace(url=origin + path, method="POST")
+        response = route.fetch.return_value
+        response.status = 200
+        response.headers = {"etag": "fresh"}
+        response.json.return_value = {
+            "enable_extensions": True,
+            "settings": json.dumps(
+                {"active_character": "小岚", "extension_settings": {"extra": 1}}
+            ),
+        }
+        snapshots = {}
+        await read_only(route, origin, snapshots)
+        self.assertEqual(snapshots, {path: "fresh"})
+        route.continue_.assert_not_awaited()
+        response.dispose.assert_awaited_once()
+        body = json.loads(route.fulfill.await_args.kwargs["body"])
+        self.assertFalse(body["enable_extensions"])
+        settings = json.loads(body["settings"])
+        self.assertEqual(settings["active_character"], "小岚")
+        self.assertEqual(settings["extension_settings"], {})
+        self.assertFalse(settings["power_user"]["auto_load_chat"])
 
     async def test_revision_does_not_copy_preset_bodies_with_etag(self):
         response = SimpleNamespace(headers={"etag": "v1"}, body=AsyncMock())
@@ -172,7 +214,7 @@ class STTests(unittest.IsolatedAsyncioTestCase):
                 self.provider, dict(kw, contexts=messages + batch)
             )
             native.assert_awaited_once_with(
-                ("chat", "test"), "http://127.0.0.1:8000", "demo.png", rows
+                ("chat", "test"), "http://127.0.0.1:8000", "demo.png", rows, chat=""
             )
             self.assertFalse(turn.stats["st_reused"])
             self.assertIn("st_ms", turn.stats)
@@ -181,7 +223,7 @@ class STTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req["contexts"].count(batch[-1]), 1)
 
     async def test_isolated_stream_and_changed_input(self):
-        async def generate(scope, origin, card, rows):
+        async def generate(scope, origin, card, rows, *, chat):
             data = result(rows)
             data["messages"][0]["content"] = "角色" + card
             return data, True
@@ -239,6 +281,7 @@ class STTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["stats"]["st_preset"], "示例")
             self.assertTrue(body["stats"]["st_reused"])
             self.assertEqual(native.await_args.args[0], ("preview",))
+            self.assertEqual(native.await_args.kwargs["chat"], "")
             self.assertIn("原生开头", dumps(body["messages"]))
             self.assertEqual(panel.plugin.config, DEFAULTS)
             self.assertFalse(self.provider.calls)
@@ -259,8 +302,68 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             patch.object(Session, "generate", return_value=result([0]))
         )
 
-    async def run_page(self, key, text="消息"):
-        return await self.pool.run(key, "http://127.0.0.1:8000", "", (("user", text),))
+    async def run_page(self, key, text="消息", chat=""):
+        return await self.pool.run(
+            key, "http://127.0.0.1:8000", "", (("user", text),), chat=chat
+        )
+
+    async def test_preload_never_generates_and_survives_eviction_and_expiry(self):
+        chat = "demo:GroupMessage:123"
+        self.pool.targets = {chat}
+        await self.pool.run("room", "http://127.0.0.1:8000", "", None, chat=chat)
+        self.generate.assert_not_awaited()
+        original = self.pool.idle["room"]
+        original.used -= self.pool.IDLE * 2
+        for key in "abcdef":
+            await self.run_page(key)
+        self.assertEqual(len(self.pool.idle), self.pool.LIMIT + 1)
+        self.assertTrue((await self.run_page("room", chat=chat))[1])
+        self.assertIs(original, self.pool.idle["room"])
+        original.used -= self.pool.IDLE * 2
+        self.pool.targets = set()
+        await self.pool.prune()
+        self.assertNotIn("room", self.pool.idle)
+        self.assertFalse(self.pool.owners)
+
+    async def test_residency_tracks_only_latest_cid_per_origin(self):
+        group, dm = "demo:GroupMessage:123", "demo:FriendMessage:123"
+        self.pool.targets = {group, dm}
+        await self.run_page("old", chat=group)
+        await self.run_page("new", chat=group)
+        await self.run_page("direct", chat=dm)
+        await self.run_page("preview")
+        self.assertEqual(self.pool.pinned(), {"new", "direct"})
+        for page in self.pool.idle.values():
+            page.used -= self.pool.IDLE * 2
+        self.pool.unpin(dm)
+        await self.pool.prune()
+        self.assertEqual(list(self.pool.idle), ["new"])
+        self.assertEqual(self.pool.owners, {"new": group})
+
+    async def test_preload_uses_selected_cid_and_respects_disabled_modes(self):
+        from astrbot_plugin_tavern.main import Tavern
+        from astrbot_plugin_tavern.preset import digest
+
+        group = "demo:GroupMessage:123"
+        self.pool.targets = {group, "demo:FriendMessage:456", "demo:FriendMessage:789"}
+        manager = SimpleNamespace(
+            get_curr_conversation_id=AsyncMock(return_value="cid")
+        )
+        plugin = SimpleNamespace(
+            config=dict(SETTINGS, mode="开启", routes="私:456=关闭"),
+            warm_pending=True,
+            proactive=SimpleNamespace(account=AsyncMock(return_value="88")),
+            context=SimpleNamespace(conversation_manager=manager),
+            panel=SimpleNamespace(closed=False),
+            bridge=SimpleNamespace(sillytavern=SimpleNamespace(pool=self.pool)),
+            get_kv_data=AsyncMock(side_effect=["", "关闭", ""]),
+        )
+        await Tavern.warm_pages(plugin)
+        manager.get_curr_conversation_id.assert_awaited_once_with(group)
+        key = ("chat", digest("mode_" + digest("88", group), "cid"))
+        self.assertEqual(self.pool.pinned(), {key})
+        self.generate.assert_not_awaited()
+        self.assertTrue((await self.run_page(key, chat=group))[1])
 
     async def test_lru_and_changed_settings(self):
         self.assertFalse((await self.run_page("a"))[1])

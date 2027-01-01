@@ -3,6 +3,8 @@
 import asyncio
 import json
 from collections import OrderedDict
+from contextlib import suppress
+from contextvars import Context as TaskContext
 from time import time
 
 from astrbot.api import AstrBotConfig, logger
@@ -26,6 +28,7 @@ from .guides import overrides
 from .followups import observe
 from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import Turn, digest, entries, normalize_switches, route, session_mode
+from .sillytavern import CHAT, connection, keep_chats
 
 TURN = "astrbot_plugin_tavern:turn"
 ECHOES = "astrbot_plugin_tavern:delivered"
@@ -72,6 +75,13 @@ class Tavern(Star):
         self.bridge = Bridge(
             StarTools.get_data_dir("astrbot_plugin_tavern") / "inspection.sqlite3"
         )
+        try:
+            self.bridge.sillytavern.pool.targets = keep_chats(
+                self.config.get("st_keep_chats", [])
+            )
+        except ValueError as exc:
+            logger.warning("酒馆页面常驻已暂停，%s", exc)
+        self.preloader = None
         self.stats = OrderedDict()
         self.panel = Panel(self)
         self.dialogue = Dialogue(self, StarTools.get_data_dir("astrbot_plugin_tavern"))
@@ -102,6 +112,8 @@ class Tavern(Star):
             await self.dialogue.start()
         if getattr(self, "proactive", None):
             await self.proactive.start()
+        if self.config.get("st_keep_chats"):
+            self.preload()
         try:
             entries(self.config.get("entries", ""))
         except ValueError as exc:
@@ -121,10 +133,79 @@ class Tavern(Star):
         mode = route(self.config, event.get_group_id(), event.get_sender_id())
         return mode, "跟随后台", backend
 
+    def preload(self):
+        """Schedule read-only startup for existing conversations without blocking saves."""
+        if self.panel.closed:
+            return
+        self.warm_pending = True
+        if not self.preloader or self.preloader.done():
+            self.preloader = asyncio.create_task(
+                self.warm_pages(), context=TaskContext()
+            )
+
+    async def warm_pages(self):
+        pool = self.bridge.sillytavern.pool
+        while self.warm_pending:
+            self.warm_pending = False
+            accounts = {}
+            for chat in sorted(pool.targets):
+                if self.warm_pending or self.panel.closed:
+                    break
+                try:
+                    platform, kind, target = chat.split(":")
+                    if platform not in accounts:
+                        accounts[platform] = await self.proactive.account(chat)
+                    bot = accounts[platform]
+                    if not bot or not bot.isdigit():
+                        continue
+                    key = "mode_" + digest(bot, chat)
+                    saved = await self.get_kv_data(key, None)
+                    group = target.split("_")[-1] if kind == "GroupMessage" else ""
+                    mode = session_mode(saved) or route(self.config, group, target)
+                    if mode != "开启" or (
+                        saved != "SillyTavern"
+                        and self.config.get("prompt_backend") != "SillyTavern"
+                    ):
+                        pool.unpin(chat)
+                        continue
+                    manager = self.context.conversation_manager
+                    cid = await manager.get_curr_conversation_id(chat)
+                    if not cid or self.warm_pending or chat not in pool.targets:
+                        continue
+                    async with asyncio.timeout(25):
+                        await pool.run(
+                            ("chat", digest(key, cid)),
+                            *connection(self.config),
+                            None,
+                            chat=chat,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "常驻页面预加载失败，下次使用时重试 (%s)", type(exc).__name__
+                    )
+            if not self.warm_pending:
+                logger.info("酒馆页面常驻 %d/%d", len(pool.pinned()), len(pool.targets))
+
+    def set_residency(self, origin, keep):
+        previous = self.config.get("st_keep_chats", [])
+        keep_chats(previous)
+        updated = [item for item in previous if item != origin]
+        if keep:
+            updated.append(origin)
+        targets = keep_chats(updated)
+        if set(previous) != targets:
+            self.config["st_keep_chats"] = updated
+            try:
+                self.config.save_config()
+            except Exception:
+                self.config["st_keep_chats"] = previous
+                raise ValueError("未能保存常驻名单，已保留原设置。") from None
+        self.bridge.sillytavern.pool.targets = targets
+
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("酒馆")
     async def choose(self, event: AstrMessageEvent, option: str = "状态"):
-        """管理当前聊天的酒馆，可填 ST、开启、关闭、跟随、状态、重建账本、清除归档。"""
+        """管理酒馆，可填 ST、常驻、取消常驻、开启、关闭、跟随、状态、重建账本、清除归档。"""
         key = session(event)
         option = option.strip()
         if option in ("清除归档", "重建账本"):
@@ -164,7 +245,20 @@ class Tavern(Star):
                 self.bridge.inspector.store.notify()
             yield event.plain_result("已清除当前会话的酒馆摘要和快照，原聊天记录保留。")
             return
-        if option == "跟随":
+        origin = event.unified_msg_origin
+        if option in ("常驻", "取消常驻"):
+            if event.get_platform_name() not in (
+                "aiocqhttp",
+                "onebot",
+            ) or not CHAT.fullmatch(origin):
+                yield event.plain_result("只支持为 QQ 群聊或私聊设置常驻。")
+                return
+            try:
+                self.set_residency(origin, option == "常驻")
+            except ValueError as exc:
+                yield event.plain_result(str(exc))
+                return
+        elif option == "跟随":
             await self.delete_kv_data(key)
         elif option.lower() in ("st", "sillytavern"):
             await self.put_kv_data(key, "SillyTavern")
@@ -172,16 +266,34 @@ class Tavern(Star):
             await self.put_kv_data(key, option)
         elif option not in ("", "状态"):
             yield event.plain_result(
-                "用法 /酒馆 ST、开启、关闭、跟随、状态、重建账本、清除归档"
+                "用法 /酒馆 ST、常驻、取消常驻、开启、关闭、跟随、状态、重建账本、清除归档"
             )
             return
         mode, source, backend = await self.current(event)
         if mode == "关闭" and event.unified_msg_origin in ListedPrivate.targets:
             await self.proactive.mode_changed(event.unified_msg_origin)
         status = f"{backend} · 已{mode}（{source}）"
+        active = mode == "开启" and backend == "SillyTavern"
+        if origin in self.config.get("st_keep_chats", []):
+            if active:
+                if option not in ("", "状态"):
+                    self.preload()
+                pool = self.bridge.sillytavern.pool
+                ready = any(
+                    pool.owners[k] == origin and k in pool.idle for k in pool.pinned()
+                )
+                status += " · 页面已常驻" if ready else " · 已设常驻"
+            else:
+                self.bridge.sillytavern.pool.unpin(origin)
+                status += "\n已在常驻名单中，发送 /酒馆 ST 启用后生效。"
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
             status += "\n/酒馆 开启、关闭或跟随后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
+        elif option == "常驻":
+            if active:
+                status += "\n有当前对话时自动预加载，空闲时也不会回收。"
+        elif option == "取消常驻":
+            status += "\n已恢复普通页面回收规则，组装方式不变。"
         else:
             self.stats.pop(key, None)
             status += "\n从下一条消息生效，原聊天记录保留。"
@@ -196,6 +308,8 @@ class Tavern(Star):
     @filter.on_platform_loaded()
     async def dialogue_platforms(self):
         self.dialogue.bind_platforms()
+        if self.config.get("st_keep_chats"):
+            self.preload()
 
     @filter.custom_filter(RestoreQuotes, False, priority=1000000)
     async def dialogue_quotes(self, event: AstrMessageEvent):
@@ -255,6 +369,9 @@ class Tavern(Star):
         proactive = isinstance(meta, dict) and KEY in meta
         timing = event_timing(event.message_obj, int(time()))
         mode, _, backend = await self.current(event)
+        if mode == "关闭" or backend != "SillyTavern":
+            if event.unified_msg_origin in self.config.get("st_keep_chats", []):
+                self.bridge.sillytavern.pool.unpin(event.unified_msg_origin)
         if mode == "关闭":
             if proactive:
                 event.stop_event()
@@ -311,6 +428,7 @@ class Tavern(Star):
             provider,
             request=req,
             bot_id=str(event.get_self_id() or ""),
+            st_origin=event.unified_msg_origin,
             group_id=str(event.get_group_id() or ""),
             group_name=getattr(
                 getattr(event.message_obj, "group", None), "group_name", ""
@@ -532,6 +650,10 @@ class Tavern(Star):
 
     async def terminate(self):
         self.panel.closed = True
+        if self.preloader:
+            self.preloader.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.preloader
         await self.chapters.close()
         self.dialogue.close()
         await self.proactive.close()

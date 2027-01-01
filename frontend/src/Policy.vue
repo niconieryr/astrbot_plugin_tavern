@@ -21,6 +21,12 @@ import {
 } from './store'
 const pages = { backend: '提示词组装', reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
 const sessions = shallowRef(new Map())
+const stSessions = shallowRef(new Map())
+function stLabel(origin) {
+  const item = stSessions.value.get(origin)
+  const kind = String(origin).includes(':GroupMessage:') ? '群聊' : '私聊'
+  return kind + ' · ' + (item?.alias || item?.name || String(origin).split(':').at(-1))
+}
 function label(origin) {
   const item = sessions.value.get(origin)
   return item?.alias || item?.name || String(origin).split(':').at(-1)
@@ -98,6 +104,9 @@ const toggles = computed(() =>
       : ['structured', 'url_context_proxy_port'],
 )
 const commands = {
+  ST: '当前聊天使用 SillyTavern',
+  常驻: '保留当前聊天的酒馆页面',
+  取消常驻: '恢复普通回收规则',
   状态: '查看开关和最近统计',
   开启: '当前聊天开启',
   关闭: '当前聊天关闭',
@@ -146,24 +155,21 @@ function budget() {
       <template v-if="ui.policy === 'backend'">
         <h3>已开启酒馆的会话默认使用</h3>
         <div class="switches">
-          <button v-for="v in ['猫神引导', 'SillyTavern']" :key="v"
+          <button v-for="v in ['SillyTavern', '猫神引导']" :key="v"
             :aria-pressed="draft.prompt_backend === v" @click="draft.prompt_backend = v">{{ v }}</button>
         </div>
-        <template v-if="draft.prompt_backend === 'SillyTavern'">
-          <p>使用本机酒馆已保存的聊天补全预设、角色卡和世界书。QQ 的对话正文用于匹配世界书，不读取或保存酒馆聊天。</p>
-          <label class="row">本机端口<input type="number" v-model="draft.st_port" min="1" max="65535" /></label>
-          <label>角色卡<input v-model="draft.st_character" maxlength="255" placeholder="留空跟随当前角色，或填角色名、文件名" /></label>
-          <p>留空时，使用 SillyTavern 的会话会跟随酒馆切换角色。重名时请填完整的 .png 文件名。</p>
-          <div class="result-box stack">
-            <h3>保存前先预览</h3>
-            <p>点击下方按钮，用模拟消息检查角色、预设和排列顺序。连接失败或对话被截断时会暂停该轮回复。</p>
-            <button class="primary" @click="lab('parts')">连接并预览</button>
-          </div>
-        </template>
-        <template v-else>
-          <p>使用 AstrBot 人设和本插件的引导词条。切换组装方式会保留已有改写与排版。</p>
+        <template v-if="draft.prompt_backend !== 'SillyTavern'">
+          <p>默认使用 AstrBot 人设和内置引导。下面的设置仍适用于单独开启 SillyTavern 的会话。</p>
           <button class="jump-link" @click="go('guide')">编辑猫神引导<Ico name="next" /></button>
         </template>
+        <h3>本机 SillyTavern</h3>
+        <label class="row">本机端口<input type="number" v-model="draft.st_port" min="1" max="65535" /></label>
+        <label>角色卡<input v-model="draft.st_character" maxlength="255" placeholder="留空跟随当前角色，或填角色名、文件名" /></label>
+        <p>使用酒馆已保存的预设和世界书。角色卡留空时跟随当前角色，重名时请填完整的 .png 文件名。</p>
+        <button v-if="draft.prompt_backend === 'SillyTavern'" class="primary" @click="lab('parts')">连接并预览</button>
+        <SessionPicker v-model:sessions="stSessions" :label="stLabel" field="st_keep_chats" groups
+          title="常驻会话" empty="未选择常驻会话。普通页面空闲 15 分钟后回收。" />
+        <p>保存后会预加载已使用 SillyTavern 的当前对话。每个会话常驻一个页面，额外占用内存。切换对话后旧页面恢复普通回收规则。名单不改变会话开关或组装方式。</p>
       </template>
       <template v-else-if="ui.policy === 'dialogue'">
         <p>将安安的回复显示成立绘对话图。仅对已开启酒馆的 QQ 私聊生效，群聊和主动消息名单不变。</p>
@@ -283,7 +289,9 @@ function budget() {
           <p v-else>使用插件内置组装，无需连接其他服务。</p>
           <h3>单独试用</h3>
           <p>管理员在目标聊天发送 /酒馆 ST 即可单独启用 SillyTavern。发送 /酒馆 跟随 恢复后台规则。</p>
-          <p>每个活跃会话独享一个页面，最多保留 4 个。空闲 15 分钟后自动释放。预览与真实聊天分开。</p>
+          <h3>页面管理</h3>
+          <p>常驻页面不参与空闲和满额回收。普通页面最多保留 4 个，含独立的预览页面，空闲 15 分钟后释放。</p>
+          <p>管理员也可用 /酒馆 常驻 和 /酒馆 取消常驻 修改名单。重载插件或更换角色、预设后会重新加载页面。</p>
           <h3>AstrBot</h3>
           <p>继续管理历史、记忆、图片、工具权限、模型调用与消息发送。资料注入和会话开关仍然有效。</p>
           <button class="jump-link" @click="ui.policy = 'sessions'">查看会话开关<Ico name="next" /></button>

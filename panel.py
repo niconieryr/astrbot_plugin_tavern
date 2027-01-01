@@ -16,7 +16,7 @@ from .url_targets import Targets
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
-from .sillytavern import connection
+from .sillytavern import CHAT, connection, keep_chats
 from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
@@ -24,8 +24,9 @@ from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_s
 from .proactive import ORIGIN, PLATFORMS, chat_list, settings as proactive_settings
 
 
-async def private_sessions(context):
-    """Merge known QQ origins without loading history or inferring DMs from groups."""
+async def session_choices(context, groups=False):
+    """Read QQ session metadata only. Never infer a DM from a group member."""
+    pattern = CHAT if groups else ORIGIN
     bots = {
         meta.id
         for platform in context.platform_manager.get_insts()
@@ -40,7 +41,7 @@ async def private_sessions(context):
     def record(origin, row):
         if (
             not origin
-            or not ORIGIN.fullmatch(origin)
+            or not pattern.fullmatch(origin)
             or origin.partition(":")[0] not in bots
         ):
             return None
@@ -59,7 +60,8 @@ async def private_sessions(context):
         )
         for sender, _ in senders:
             if item := record(sender.umo, sender):
-                item["name"] = item["name"] or sender.sender_name or ""
+                if ":FriendMessage:" in sender.umo:
+                    item["name"] = item["name"] or sender.sender_name or ""
         if len(senders) < size:
             break
         offset += size
@@ -70,7 +72,9 @@ async def private_sessions(context):
             page=page,
             page_size=size,
             platform_ids=sorted(bots),
-            message_types=["FriendMessage"],
+            message_types=["FriendMessage", "GroupMessage"]
+            if groups
+            else ["FriendMessage"],
             include_history=False,
             sort_by="updated_at",
         )
@@ -96,6 +100,7 @@ def validate(values):
         if key != "b_edits" and isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     connection(values)
+    keep_chats(values["st_keep_chats"])
     proactive_settings(values)
     chats = values["dialogue_chats"]
     if (
@@ -290,6 +295,7 @@ class Panel:
             ("settings", self.settings, "GET", "读取酒馆设置"),
             ("dialogue", self.dialogue, "POST", "预览传话筒立绘对话"),
             ("private_sessions", self.private_sessions, "GET", "选择已记录的 QQ 私聊"),
+            ("st_sessions", self.st_sessions, "GET", "选择酒馆常驻会话"),
             ("proactive", self.proactive, "GET", "查看私聊主动消息任务"),
             ("control", self.control, "POST", "管理私聊主动消息任务"),
             ("traces", self.traces, "GET", "查看脱敏的上下文统计"),
@@ -510,13 +516,19 @@ class Panel:
         return json_response(self.snapshot(), headers={"Cache-Control": "no-store"})
 
     async def private_sessions(self):
+        return await self.list_sessions(groups=False)
+
+    async def st_sessions(self):
+        return await self.list_sessions(groups=True)
+
+    async def list_sessions(self, groups):
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
         try:
-            items = await private_sessions(self.plugin.context)
+            items = await session_choices(self.plugin.context, groups)
         except Exception as exc:  # noqa: BLE001 - never expose database errors in the panel
-            logger.warning("读取酒馆私聊列表失败 (%s)", type(exc).__name__)
-            return error_response("读取私聊列表失败，请刷新重试。", status_code=200)
+            logger.warning("读取酒馆会话列表失败 (%s)", type(exc).__name__)
+            return error_response("读取会话列表失败，请刷新重试。", status_code=200)
         if self.closed:
             return error_response("插件已重载，请刷新页面。", status_code=200)
         return json_response({"sessions": items}, headers={"Cache-Control": "no-store"})
@@ -613,6 +625,15 @@ class Panel:
             return error_response(
                 "写入失败，已保留上次设置，请稍后再试。", status_code=200
             )
+        page_fields = (
+            "st_keep_chats", "st_port", "st_character", "prompt_backend", "mode", "routes"
+        )
+        if (values["st_keep_chats"] or before.get("st_keep_chats")) and any(
+            before.get(k, DEFAULTS[k]) != values[k] for k in page_fields
+        ):
+            pool = self.plugin.bridge.sillytavern.pool
+            pool.targets = keep_chats(values["st_keep_chats"])
+            self.plugin.preload()
         if getattr(self.plugin, "proactive", None):
             await self.plugin.proactive.configure()
             if any(before.get(k) != values[k] for k in ("mode", "routes")):

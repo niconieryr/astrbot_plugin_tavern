@@ -424,6 +424,7 @@ class Turn:
     # to provider copies which still own media, QQ metadata and tool calls.
     st_rows: list = field(default_factory=list, repr=False)
     st_cache: tuple | None = field(default=None, repr=False)
+    st_origin: str = field(default="", repr=False)
 
     @property
     def use_st(self):

@@ -88,6 +88,47 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.panel.snapshot()["values"]["active_chats"], [DM])
         self.config.save_config.assert_not_called()
 
+    async def test_resident_picker_includes_groups_and_leaves_dm_lists_alone(self):
+        now = datetime.now()
+        self.db.get_filtered_conversations.return_value = (
+            [NS(user_id=origin, updated_at=now) for origin in (GROUP, DM)],
+            2,
+        )
+        res = json.loads((await self.panel.st_sessions()).body)
+        self.assertEqual({i["origin"] for i in res["sessions"]}, {GROUP, DM})
+        self.assertFalse(
+            self.db.get_filtered_conversations.await_args.kwargs["include_history"]
+        )
+        res = json.loads((await self.panel.private_sessions()).body)
+        self.assertEqual([i["origin"] for i in res["sessions"]], [DM])
+        self.plugin.bridge = Mock()
+        self.plugin.preload = Mock()
+        payload = self.panel.snapshot()
+        payload["values"]["st_keep_chats"] = [GROUP, DM]
+        with patch(
+            "astrbot_plugin_tavern.panel.request",
+            NS(json=AsyncMock(return_value=payload)),
+        ):
+            saved = json.loads((await self.panel.save()).body)
+        self.assertEqual(saved["values"]["st_keep_chats"], [GROUP, DM])
+        self.assertEqual(saved["values"]["active_chats"], [])
+        self.assertEqual(saved["values"]["dialogue_chats"], [])
+        self.assertEqual(self.plugin.bridge.sillytavern.pool.targets, {GROUP, DM})
+        self.plugin.preload.assert_called_once()
+
+    async def test_residency_persistence_and_rollback(self):
+        self.plugin.bridge = Mock()
+        Tavern.set_residency(self.plugin, GROUP, True)
+        Tavern.set_residency(self.plugin, GROUP, True)
+        self.assertEqual(self.config["st_keep_chats"], [GROUP])
+        self.config.save_config.assert_called_once()
+        self.config.save_config.side_effect = OSError("no space")
+        with self.assertRaises(ValueError):
+            Tavern.set_residency(self.plugin, GROUP, False)
+        self.assertEqual(self.config["st_keep_chats"], [GROUP])
+        self.assertEqual(self.plugin.bridge.sillytavern.pool.targets, {GROUP})
+        self.assertEqual(self.config.save_config.call_count, 2)
+
     async def test_legacy_upgrade_and_explicit_save(self):
         self.config["active_chats"] = f" {DM}\r\n\n{OTHER} "
         self.plugin.panel = Mock()

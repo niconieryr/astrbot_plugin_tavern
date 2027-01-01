@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from contextlib import suppress
 from contextvars import Context
 from pathlib import Path
@@ -56,7 +57,24 @@ EMPTY = {
 }
 
 
-SNAPSHOTS = ("/api/settings/get", "/api/characters/all")
+SETTINGS = "/api/settings/get"
+CHARACTERS = "/api/characters/all"
+SNAPSHOTS = (SETTINGS, CHARACTERS)
+CHAT = re.compile(
+    r"[^:\s]+:(?:FriendMessage:|GroupMessage:(?:[1-9][0-9]{0,19}_)?)"
+    r"[1-9][0-9]{0,19}"
+)
+
+
+def keep_chats(values):
+    if (
+        not isinstance(values, list)
+        or any(not isinstance(v, str) or not CHAT.fullmatch(v) for v in values)
+        or len(set(values)) != len(values)
+        or len("\n".join(values)) > 32000
+    ):
+        raise ValueError("常驻名单无效或重复，请重新选择 QQ 群聊或私聊。")
+    return frozenset(values)
 
 
 async def revision(response):
@@ -80,7 +98,7 @@ async def read_only(route, origin, snapshots=None):
         if path == "/api/backgrounds/all":
             return await route.fulfill(json={"images": [], "config": {}})
         return await route.fulfill(json=[] if path in EMPTY else {})
-    if path not in SNAPSHOTS:
+    if path != SETTINGS:
         return await route.continue_()
     response = await route.fetch(max_redirects=0)
     try:
@@ -88,17 +106,19 @@ async def read_only(route, origin, snapshots=None):
             return await route.abort()
         if snapshots is not None:
             snapshots[path] = await revision(response)
-        raw = await response.body()
-        if path == "/api/characters/all":
-            return await route.fulfill(body=raw, content_type="application/json")
-        data = json.loads(raw)
+        data = await response.json()
         settings = json.loads(data["settings"])
         settings.update(firstRun=False, active_group=None)
         settings.setdefault("power_user", {})["auto_load_chat"] = False
         # No third-party scripts, stored chat variables or automatic connections.
         settings["extension_settings"] = {}
-        data.update(enable_extensions=False, settings=json.dumps(settings))
-        await route.fulfill(json=data)
+        data.update(
+            enable_extensions=False, settings=json.dumps(settings, ensure_ascii=False)
+        )
+        await route.fulfill(
+            body=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            content_type="application/json",
+        )
     finally:
         await response.dispose()
 
@@ -120,7 +140,14 @@ class Session:
             "**/*", lambda route: read_only(route, self.origin, self.snapshots)
         )
         self.page = await self.context.new_page()
-        await self.page.goto(self.origin, wait_until="domcontentloaded")
+        # Character lists can be tens of MB. Let Chromium receive the original
+        # response directly, observing only its version when an ETag is present.
+        async with self.page.expect_response(self.origin + CHARACTERS) as cards:
+            await self.page.goto(self.origin, wait_until="domcontentloaded")
+        response = await cards.value
+        if not response.ok:
+            raise AssemblyError(ERRORS["card"])
+        self.snapshots[CHARACTERS] = await revision(response)
         await self.page.wait_for_function("window.SillyTavern?.getContext")
         await self.page.evaluate("""() => new Promise(resolve => {
             const ctx = SillyTavern.getContext()
@@ -175,6 +202,9 @@ class PagePool:
         self.gate = asyncio.Condition()
         self.idle = {}
         self.busy = set()
+        self.targets = frozenset()
+        # Ordered by acquisition so a late completion cannot re-pin an old CID.
+        self.owners = {}
         self.driver = self.browser = self.reaper = None
         self.closed = False
 
@@ -200,6 +230,7 @@ class PagePool:
 
     async def stop_browser(self):
         self.idle.clear()
+        self.owners.clear()
         if self.browser:
             with suppress(Exception):
                 await self.browser.close()
@@ -209,13 +240,33 @@ class PagePool:
                 await self.driver.stop()
             self.driver = None
 
+    def pinned(self):
+        latest = {
+            chat: key for key, chat in self.owners.items() if chat in self.targets
+        }
+        return set(latest.values())
+
+    def unpin(self, chat):
+        for key, owner in list(self.owners.items()):
+            if chat == owner:
+                self.owners.pop(key)
+
+    async def prune(self, reserve=0):
+        pinned = self.pinned()
+        count = len(self.idle) + len(self.busy) - len(pinned) + reserve
+        for key, session in list(self.idle.items()):
+            if key in pinned:
+                continue
+            if count > self.LIMIT or monotonic() - session.used >= self.IDLE:
+                self.owners.pop(key, None)
+                count -= 1
+                await self.idle.pop(key).close()
+
     async def expire(self):
         while True:
             await asyncio.sleep(self.INTERVAL)
             async with self.gate:
-                for key, session in list(self.idle.items()):
-                    if monotonic() - session.used >= self.IDLE:
-                        await self.idle.pop(key).close()
+                await self.prune()
                 if not self.idle and not self.busy:
                     await self.stop_browser()
                     self.reaper = None
@@ -232,7 +283,7 @@ class PagePool:
                 self.reaper = None
             await self.stop_browser()
 
-    async def acquire(self, key):
+    async def acquire(self, key, chat):
         async with self.gate:
             await self.gate.wait_for(
                 lambda: (
@@ -245,9 +296,11 @@ class PagePool:
             await self.launch()
             if not self.reaper:
                 self.reaper = asyncio.create_task(self.expire(), context=Context())
+            await self.prune(int(key not in self.idle and chat not in self.targets))
             session = self.idle.pop(key, None)
-            if session is None and len(self.idle) + len(self.busy) >= self.LIMIT:
-                await self.idle.pop(next(iter(self.idle))).close()
+            if chat:
+                self.owners.pop(key, None)
+                self.owners[key] = chat
             self.busy.add(key)
             return session
 
@@ -258,21 +311,28 @@ class PagePool:
             if keep and not self.closed and session.browser is self.browser:
                 session.used = monotonic()
                 self.idle[key] = session
-            elif session:
-                await session.close()
+                await self.prune()
+            else:
+                self.owners.pop(key, None)
+                if session:
+                    await session.close()
 
-    async def run(self, key, origin, character, rows):
-        session = await self.acquire(key)
+    async def run(self, key, origin, character, rows, *, chat=""):
+        session = await self.acquire(key, chat)
         keep = False
         try:
             reused = False
-            if session and monotonic() - session.used < self.IDLE:
+            if session:
                 reused = await session.matches(origin, character)
             if not reused:
                 if session:
                     await session.close()
                 session = Session(self.browser, origin, character)
                 await session.open()
+            if rows is None:
+                # Preload the application only. No history, generation or model.
+                keep = True
+                return None, reused
             result = await session.generate(rows)
             keep = isinstance(result, dict) and bool(result.get("messages"))
             return result, reused
@@ -347,7 +407,13 @@ class SillyTavern:
             started = monotonic()
             try:
                 async with asyncio.timeout(25):
-                    result, reused = await self.pool.run(scope, origin, name, rows)
+                    result, reused = await self.pool.run(
+                        scope,
+                        origin,
+                        name,
+                        rows,
+                        chat="" if turn.simulate else turn.st_origin,
+                    )
                 elapsed = round((monotonic() - started) * 1000)
             except AssemblyError:
                 raise

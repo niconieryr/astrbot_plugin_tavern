@@ -34,6 +34,14 @@
     "default": "",
     "hint": "留空跟随酒馆保存的当前角色，或填写角色名、角色卡文件名（含 .png）。"
   },
+  "st_keep_chats": {
+    "type": "list",
+    "_special": "umo",
+    "items": { "type": "string" },
+    "description": "SillyTavern 常驻会话",
+    "default": [],
+    "hint": "可选 QQ 群聊和私聊。首次使用 SillyTavern 后保留该会话最近使用的一个页面，免于空闲和满额回收。每个常驻页面额外占用内存。不会改变组装方式或开关。"
+  },
   "b_edits": {
     "type": "text",
     "description": "猫神引导 · 模块修改记录",

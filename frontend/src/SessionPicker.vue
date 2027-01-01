@@ -6,6 +6,7 @@ import { draft } from './store'
 const sessions = defineModel('sessions', { required: true })
 const props = defineProps({
   label: { type: Function, required: true },
+  groups: Boolean,
   field: { type: String, default: 'active_chats' },
   title: { type: String, default: '允许安安主动联系的会话' },
   empty: { type: String, default: '尚未选择会话。名单为空时，安安不会主动发消息。' },
@@ -33,11 +34,11 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    const data = await bridge.apiGet('private_sessions')
+    const data = await bridge.apiGet(props.groups ? 'st_sessions' : 'private_sessions')
     if (!Array.isArray(data?.sessions)) throw Error()
     sessions.value = new Map(data.sessions.map(item => [item.origin, item]))
   } catch {
-    error.value = '暂时无法读取私聊，请刷新重试。已选会话会保留。'
+    error.value = '暂时无法读取会话，请刷新重试。已选会话会保留。'
   } finally {
     loading.value = false
   }
@@ -67,7 +68,7 @@ if (chats.value.length) refresh()
         <span class="flex">
           <strong>{{ label(origin) }}</strong>
           <small>{{ origin }}</small>
-          <small v-if="!String(origin).includes(':FriendMessage:')" class="warning">非私聊，已忽略。请移除后再保存。</small>
+          <small v-if="!groups && !String(origin).includes(':FriendMessage:')" class="warning">非私聊，已忽略。请移除后再保存。</small>
         </span>
         <button class="plain" :aria-label="'移除 ' + origin"
           @click="chats = chats.filter((_, index) => index !== i)">
@@ -81,7 +82,7 @@ if (chats.value.length) refresh()
   <dialog ref="dialog" class="dm-picker" :aria-labelledby="titleId">
     <div class="pane-bar">
       <h2 :id="titleId">选择会话来源</h2>
-      <span class="tag">QQ 私聊</span>
+      <span class="tag">{{ groups ? 'QQ 群聊与私聊' : 'QQ 私聊' }}</span>
       <button class="plain end" aria-label="关闭会话选择" @click="dialog.close()"><Ico name="close" /></button>
     </div>
     <div class="dm-columns">
@@ -91,7 +92,7 @@ if (chats.value.length) refresh()
           <button class="link" v-if="selected.length" @click="selected = []">清空</button>
         </div>
         <div class="dm-list">
-          <p v-if="!selected.length">暂未选择私聊</p>
+          <p v-if="!selected.length">暂未选择会话</p>
           <div v-for="origin in selected" :key="origin" class="dm-item">
             <span class="flex"><strong>{{ label(origin) }}</strong><small>{{ origin }}</small></span>
             <button class="plain" :aria-label="'取消选择 ' + origin"
@@ -104,16 +105,16 @@ if (chats.value.length) refresh()
       <section>
         <h3>已记录的会话来源</h3>
         <div class="line">
-          <input v-model="query" type="search" autofocus aria-label="搜索私聊"
-            placeholder="搜索昵称、别名、机器人或 QQ 号" />
-          <button class="plain" aria-label="刷新私聊" :disabled="loading" @click="refresh">
+          <input v-model="query" type="search" autofocus :aria-label="groups ? '搜索会话' : '搜索私聊'"
+            :placeholder="groups ? '搜索群号、QQ 号、别名或机器人' : '搜索昵称、别名、机器人或 QQ 号'" />
+          <button class="plain" :aria-label="groups ? '刷新会话' : '刷新私聊'" :disabled="loading" @click="refresh">
             <Ico name="refresh" />
           </button>
         </div>
         <p v-if="error" role="alert" class="warning">{{ error }}</p>
         <div class="dm-list" :aria-busy="loading">
           <p v-if="loading" role="status">正在读取私聊…</p>
-          <p v-else-if="!matches.length && !error">{{ query.trim() ? '没有匹配的私聊。' : '还没有记录。先和 QQ 机器人私聊一次，再刷新列表。' }}</p>
+          <p v-else-if="!matches.length && !error">{{ query.trim() ? '没有匹配的会话。' : groups ? '还没有记录。可在目标聊天发送 /酒馆 常驻。' : '还没有记录。先和 QQ 机器人私聊一次，再刷新列表。' }}</p>
           <label class="dm-item" v-for="item in matches.slice(0, limit)" :key="item.origin">
             <input type="checkbox" v-model="selected" :value="item.origin" />
             <span class="flex">
