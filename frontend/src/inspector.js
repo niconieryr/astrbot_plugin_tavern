@@ -1508,7 +1508,7 @@ export function attachInspector(go, modules) {
     const n = g.guide.filter((row) => row.kind === 'module' && / · (猫神|B) · /.test(row.title)).length
     group(
       g.guide,
-      '系统与猫神引导',
+      '系统与角色引导',
       'book',
       '系统指令、角色设定、引导对白',
       n ? n + ' 个模块' : '',
@@ -2764,8 +2764,9 @@ export function attachInspector(go, modules) {
     const grouped = groupTurns(steps)[0]
     let picked = steps.find((v) => v.step === stepNumber) || steps.at(-1)
     const modeButtons = []
-    const jump = el('button', '猫神引导', 'link')
-    jump.onclick = () => go('guide')
+    const external = picked?.stats?.st_prompts != null
+    const jump = el('button', external ? 'SillyTavern' : '猫神引导', 'link')
+    jump.onclick = () => external ? go('policy', 'backend') : go('guide')
     const shortcuts = el('div', '', 'inspect-tabs')
     const settings = el('button', '清洗与预算', 'link')
     settings.onclick = () => go('policy', 'budget')

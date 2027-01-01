@@ -106,7 +106,11 @@ class Tavern(Star):
             entries(self.config.get("entries", ""))
         except ValueError as exc:
             logger.warning("安安酒馆已暂停话题注入，%s", exc)
-        logger.info("安安酒馆就绪，猫神引导全局%s", self.config.get("mode", "关闭"))
+        logger.info(
+            "安安酒馆就绪，%s全局%s",
+            self.config.get("prompt_backend", "猫神引导"),
+            self.config.get("mode", "关闭"),
+        )
 
     async def current(self, event):
         override = mode_name(await self.get_kv_data(session(event), None))
@@ -119,7 +123,7 @@ class Tavern(Star):
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("酒馆")
     async def choose(self, event: AstrMessageEvent, option: str = "状态"):
-        """管理当前聊天的猫神引导，可填 开启、关闭、跟随、状态、重建账本、清除归档。"""
+        """管理当前聊天的酒馆开关，可填 开启、关闭、跟随、状态、重建账本、清除归档。"""
         key = session(event)
         option = option.strip()
         if option in ("清除归档", "重建账本"):
@@ -171,7 +175,9 @@ class Tavern(Star):
         mode, source = await self.current(event)
         if mode == "关闭" and event.unified_msg_origin in ListedPrivate.targets:
             await self.proactive.mode_changed(event.unified_msg_origin)
-        status = f"猫神引导 · 已{mode}（{source}）"
+        status = (
+            f"{self.config.get('prompt_backend', '猫神引导')} · 已{mode}（{source}）"
+        )
         if option in ("", "状态"):
             status += "\n" + self.stats.get(key, "暂未记录本次加载后的请求。")
             status += "\n/酒馆 开启、关闭或跟随后台设置。/酒馆 重建账本 可刷新当前会话的历史快照。"
@@ -507,6 +513,10 @@ class Tavern(Star):
             s = turn.stats
             if s:
                 info = f"最近请求 · 原文 {s['recent']} 轮 · 归档 {s['archived']} 轮 · 注入 {s['active']} 条"
+                if s.get("st_error"):
+                    info = "最近请求已暂停 · " + s["st_error"]
+                elif "st_prompts" in s:
+                    info += f" · SillyTavern {s['st_prompts']} 段"
                 if s["media"]:
                     info += " · 原生媒体"
                 if "summary_chars" in last:

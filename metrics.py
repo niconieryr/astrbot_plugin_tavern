@@ -22,7 +22,7 @@ def record(turn, reply, transport, called):
     turn.steps.append(
         {
             "at": int(time()),
-            "mode": "猫神引导",
+            "mode": turn.config.get("prompt_backend", "猫神引导"),
             "model": turn.model.rsplit(":", 1)[0],
             "fallback": bool(turn.providers and turn.provider is not turn.providers[0]),
             "scope": turn.scope[:8],

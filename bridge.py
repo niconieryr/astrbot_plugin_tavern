@@ -18,6 +18,7 @@ from .inspection import Inspector, clean
 from .pictures import TOOLS, bind_replayed
 from .visuals import MEDIA_SCHEMA, observations, summarize
 from .preset import Preset
+from .sillytavern import SillyTavern, AssemblyError
 from .speech import SAY, SayTool, install, arguments, spoken_text
 from .streaming import StreamTap, Batch
 
@@ -195,6 +196,14 @@ def reply_tool(turn):
 
     required.extend(["tool_summary", "chapter"])
     tool.parameters["propertyOrdering"] = list(props)
+    if turn.use_st:
+        for prop in props.values():
+            if "description" in prop:
+                prop["description"] = (
+                    prop["description"]
+                    .replace("夏目安安", "角色")
+                    .replace("安安", "角色")
+                )
     return tool
 
 
@@ -250,6 +259,7 @@ def mark_search_limit(messages):
 class Bridge:
     def __init__(self, path=None):
         self.preset = Preset()
+        self.sillytavern = SillyTavern()
         self.active = WeakValueDictionary()
         self.bindings = {}
         self.traces = deque(maxlen=40)
@@ -380,18 +390,36 @@ class Bridge:
                 if turn.config.get("force_reply"):
                     request["tool_choice"] = "required"
             turn.sizes = metrics(turn, request.get("func_tool"))
-            self.inspector.begin(turn)
+            if not turn.use_st:
+                self.inspector.begin(turn)
             return turn, request
         except Exception as exc:
             if turn.artroom:
                 turn.artroom.targets = {}
-            if turn.config.get("structured", True):
+            if turn.use_st or turn.config.get("structured", True):
                 logger.warning(
                     "酒馆组装异常，暂停本次模型输出 (%s)", type(exc).__name__
                 )
                 return turn, None
             logger.warning("安安酒馆组装失败，本次沿用原请求 (%s)", type(exc).__name__)
             return None, kwargs
+
+    async def prepare_request(self, provider, kwargs):
+        turn, request = self.prepare(provider, kwargs)
+        if not turn or not request or not turn.use_st:
+            return turn, request
+        try:
+            request["contexts"] = await self.sillytavern.assemble(
+                turn, request["contexts"]
+            )
+            if id(turn) not in self.active:
+                return turn, None
+            self.inspector.begin(turn)
+        except AssemblyError as exc:
+            turn.stats["st_error"] = str(exc)
+            logger.warning("暂停本轮回复，%s", exc)
+            return turn, None
+        return turn, request
 
     def complete(self, turn, reply, request=None, *, can_retry=False):
         turn.media_summary = ""
@@ -684,7 +712,7 @@ class Bridge:
             except Exception as exc:
                 if not self.retry_text(turn, exc):
                     raise
-                turn, request = self.prepare(provider, kwargs)
+                turn, request = await self.prepare_request(provider, kwargs)
                 if request is None:
                     return LLMResponse("assistant", completion_text="")
                 answer = (
@@ -706,14 +734,18 @@ class Bridge:
         @wraps(ask)
         async def chat(*args, **kwargs):
             turn, request = (
-                self.prepare(provider, kwargs) if not args else (None, kwargs)
+                await self.prepare_request(provider, kwargs)
+                if not args
+                else (None, kwargs)
             )
             return await respond(turn, request, args, kwargs)
 
         @wraps(stream)
         async def streaming(*args, **kwargs):
             turn, request = (
-                self.prepare(provider, kwargs) if not args else (None, kwargs)
+                await self.prepare_request(provider, kwargs)
+                if not args
+                else (None, kwargs)
             )
             if request is None:
                 yield LLMResponse("assistant", completion_text="")
@@ -744,7 +776,7 @@ class Bridge:
                 except Exception as exc:
                     if not retry or not self.retry_text(turn, exc):
                         raise
-                    _, request = self.prepare(provider, kwargs)
+                    _, request = await self.prepare_request(provider, kwargs)
                     if request is None:
                         yield LLMResponse("assistant", completion_text="")
                         return

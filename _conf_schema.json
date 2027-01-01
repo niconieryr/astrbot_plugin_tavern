@@ -1,7 +1,7 @@
 {
   "mode": {
     "type": "string",
-    "description": "全局猫神引导",
+    "description": "全局酒馆开关",
     "options": [
       "关闭",
       "开启"
@@ -14,6 +14,25 @@
     "description": "群聊和私聊开关",
     "default": "",
     "hint": "每行填写 群:123=开启 或 私:456=关闭。优先级为会话命令、此处、全局。"
+  },
+  "prompt_backend": {
+    "type": "string",
+    "description": "提示词组装",
+    "options": ["猫神引导", "SillyTavern"],
+    "default": "猫神引导",
+    "hint": "仅对已开启酒馆的会话生效。SillyTavern 使用本机酒馆保存的聊天补全预设，仍由 AstrBot 调用模型。"
+  },
+  "st_port": {
+    "type": "int",
+    "description": "本机 SillyTavern 端口",
+    "default": 8000,
+    "hint": "只连接 AstrBot 所在机器的 127.0.0.1。"
+  },
+  "st_character": {
+    "type": "string",
+    "description": "SillyTavern 角色卡",
+    "default": "",
+    "hint": "留空跟随酒馆保存的当前角色，或填写角色名、角色卡文件名（含 .png）。"
   },
   "b_edits": {
     "type": "text",

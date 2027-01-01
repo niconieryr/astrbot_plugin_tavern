@@ -16,6 +16,7 @@ from .url_targets import Targets
 from .input_view import describe, live_inputs
 from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
+from .sillytavern import connection
 from .speech import SayTool, strip_final_period
 from .metrics import metrics
 from .message_time import user_time
@@ -94,6 +95,7 @@ def validate(values):
             raise ValueError(f"请检查「{spec['description']}」的取值。")
         if key != "b_edits" and isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
+    connection(values)
     proactive_settings(values)
     chats = values["dialogue_chats"]
     if (
@@ -138,7 +140,7 @@ def validate(values):
     return values
 
 
-def preview(body):
+def preview_input(body):
     config = validate(body.get("values"))
     lines = body.get("messages")
     output = body.get("output", "")
@@ -186,6 +188,19 @@ def preview(body):
     if config.get("intermediate_reply", True):
         turn.say = SayTool()
     messages = preset.project(turn, history, True)
+    return turn, messages
+
+
+def preview(body):
+    turn, messages = preview_input(body)
+    if turn.use_st:
+        raise ValueError("请通过组装预览连接本机 SillyTavern。")
+    return preview_result(body, turn, messages)
+
+
+def preview_result(body, turn, messages):
+    config = turn.config
+    output = body.get("output", "")
     tool = reply_tool(turn) if turn.structured else None
     extras = {}
     tools = []
@@ -563,7 +578,13 @@ class Panel:
         try:
             if self.closed or not isinstance(data, dict):
                 raise ValueError("无法预览，请刷新页面。")
-            return json_response(preview(data), headers={"Cache-Control": "no-store"})
+            turn, messages = preview_input(data)
+            if turn.use_st:
+                messages = await self.plugin.bridge.sillytavern.assemble(turn, messages)
+            return json_response(
+                preview_result(data, turn, messages),
+                headers={"Cache-Control": "no-store"},
+            )
         except ValueError as exc:
             return error_response(str(exc), status_code=200)
 

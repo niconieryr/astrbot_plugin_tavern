@@ -4,13 +4,15 @@
 
 ## 快速开始
 
-适用于 AstrBot `>=4.30.5,<4.31`、QQ（aiocqhttp）、原生 Agent 和 Google Gemini 原生供应商。安装时无需额外依赖。
+适用于 AstrBot `>=4.30.5,<4.31`、QQ（aiocqhttp）、原生 Agent 和 Google Gemini 原生供应商。默认的猫神引导无需额外依赖。
 
 1. 在 AstrBot 插件管理中选择从仓库安装，粘贴 `https://github.com/niconieryr/astrbot_plugin_tavern`。
 2. 给测试群或私聊选好夏目安安人设和 Gemini。全局默认关闭，请用管理员账号在该聊天发送 `/酒馆 开启`。
 3. 按平时的方式唤醒机器人，等回复后发送 `/酒馆 状态`，确认本轮是否经过酒馆。
 
 想先看效果，可以直接打开 **扩展功能 → 安安酒馆 → 组装预览**。填一条虚构消息，点「运行预览」即可检查上下文，不调用模型，也不向 QQ 发消息。
+
+**借用本机 SillyTavern 组装提示词**　到「运行策略 → 提示词组装」选择 SillyTavern，点击「连接并预览」。确认角色、预设和提示词顺序后再保存。酒馆负责角色卡、世界书和预设，AstrBot 继续调用模型、使用工具和收发消息。[安装与使用说明](docs/sillytavern.md)
 
 ## 调试台
 

@@ -19,7 +19,7 @@ import {
   test,
   simulate,
 } from './store'
-const pages = { reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
+const pages = { backend: '提示词组装', reply: '回复与工具', dialogue: '传话筒', history: '历史与记忆', budget: '清洗与预算', sessions: '会话开关' }
 const sessions = shallowRef(new Map())
 function label(origin) {
   const item = sessions.value.get(origin)
@@ -127,7 +127,7 @@ function budget() {
           :aria-current="ui.policy === k ? 'page' : null"
           @click="ui.policy = k"
         >
-          <Ico :name="{ reply: 'chat', dialogue: 'layers', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
+          <Ico :name="{ backend: 'sparkle', reply: 'chat', dialogue: 'layers', history: 'book', budget: 'chart', sessions: 'users' }[k]" />{{
             name
           }}
         </button>
@@ -135,7 +135,7 @@ function budget() {
       <div class="rail-bottom stack">
         <h3>当前已保存</h3>
         <p>
-          全局{{ snapshot.values.mode }} · {{ snapshot.values.structured ? '结构化回复' : '普通回复' }}
+          全局{{ snapshot.values.mode }} · {{ snapshot.values.prompt_backend }} · {{ snapshot.values.structured ? '结构化回复' : '普通回复' }}
         </p>
       </div>
     </template>
@@ -143,7 +143,29 @@ function budget() {
       ><h2>{{ pages[ui.policy] }}</h2></template
     >
     <div class="pad stack" :key="ui.policy">
-      <template v-if="ui.policy === 'dialogue'">
+      <template v-if="ui.policy === 'backend'">
+        <h3>已开启酒馆的会话使用</h3>
+        <div class="switches">
+          <button v-for="v in ['猫神引导', 'SillyTavern']" :key="v"
+            :aria-pressed="draft.prompt_backend === v" @click="draft.prompt_backend = v">{{ v }}</button>
+        </div>
+        <template v-if="draft.prompt_backend === 'SillyTavern'">
+          <p>使用本机酒馆已保存的聊天补全预设、角色卡和世界书。QQ 的对话正文用于匹配世界书，不读取或保存酒馆聊天。</p>
+          <label class="row">本机端口<input type="number" v-model="draft.st_port" min="1" max="65535" /></label>
+          <label>角色卡<input v-model="draft.st_character" maxlength="255" placeholder="留空跟随当前角色，或填角色名、文件名" /></label>
+          <p>留空时，切换酒馆角色会影响所有已开启的会话。重名时请填完整的 .png 文件名。</p>
+          <div class="result-box stack">
+            <h3>保存前先预览</h3>
+            <p>点击下方按钮，用模拟消息检查角色、预设和排列顺序。连接失败或对话被截断时会暂停该轮回复。</p>
+            <button class="primary" @click="lab('parts')">连接并预览</button>
+          </div>
+        </template>
+        <template v-else>
+          <p>使用 AstrBot 人设和本插件的引导词条。切换组装方式会保留已有改写与排版。</p>
+          <button class="jump-link" @click="go('guide')">编辑猫神引导<Ico name="next" /></button>
+        </template>
+      </template>
+      <template v-else-if="ui.policy === 'dialogue'">
         <p>将安安的回复显示成立绘对话图。仅对已开启酒馆的 QQ 私聊生效，群聊和主动消息名单不变。</p>
         <SessionPicker v-model:sessions="sessions" :label="label" field="dialogue_chats"
           title="使用传话筒的私聊" empty="还没有选择私聊。名单为空时，回复保留为文字。" />
@@ -155,7 +177,7 @@ function budget() {
       </template>
       <template v-else-if="ui.policy === 'sessions'">
         <label class="row"
-          >全局开启猫神引导<input
+          >全局开启酒馆<input
             type="checkbox"
             role="switch"
             v-model="draft.mode"
@@ -247,7 +269,7 @@ function budget() {
       <div class="pane-bar">
         <h2>
           {{
-            { sessions: '开关优先级', dialogue: '立绘预览', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
+            { backend: '职责分工', sessions: '开关优先级', dialogue: '立绘预览', reply: '回复行为', history: '记忆与归档', budget: '预算试算' }[
               ui.policy
             ]
           }}
@@ -255,7 +277,15 @@ function budget() {
         <button v-if="!['sessions', 'dialogue'].includes(ui.policy)" @click="lab()" class="link end">组装预览 ↗</button>
       </div>
       <div class="pad stack" :key="ui.policy">
-        <template v-if="ui.policy === 'dialogue'">
+        <template v-if="ui.policy === 'backend'">
+          <h3>{{ draft.prompt_backend }}</h3>
+          <p v-if="draft.prompt_backend === 'SillyTavern'">只连接 AstrBot 所在机器的 127.0.0.1。角色卡替代 AstrBot 人设和猫神引导，跳过第三方扩展脚本。</p>
+          <p v-else>使用插件内置组装，无需连接其他服务。</p>
+          <h3>AstrBot</h3>
+          <p>继续管理历史、记忆、图片、工具权限、模型调用与消息发送。资料注入和会话开关仍然有效。</p>
+          <button class="jump-link" @click="ui.policy = 'sessions'">查看会话开关<Ico name="next" /></button>
+        </template>
+        <template v-else-if="ui.policy === 'dialogue'">
           <p>预览时手选表情，不调用模型，也不会发送消息。实际聊天时由模型为每条 say 选择表情，未指定时用平静立绘。</p>
           <textarea v-model="sample" aria-label="示例对白" maxlength="800" rows="4" />
           <div class="row wrap">
@@ -324,6 +354,8 @@ function budget() {
               }}
             </p>
           </div>
+          <button v-if="draft.prompt_backend === 'SillyTavern'" class="jump-link" @click="ui.policy = 'backend'">SillyTavern 组装设置<Ico name="next" /></button>
+          <template v-else>
           <h3>关联的猫神引导</h3>
           <button
             v-for="[id, name] of [
@@ -342,6 +374,7 @@ function budget() {
             ><Ico name="next" />
           </button>
           <p>引导影响模型看到的提示。工具权限与发言队列仍由运行策略控制。</p>
+          </template>
         </template>
         <template v-else>
           <div class="result-box stack">

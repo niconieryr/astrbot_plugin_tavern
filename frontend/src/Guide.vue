@@ -268,6 +268,9 @@ function reset() {
           <h2>引导词条</h2>
           <span class="tag">{{ active.length }} / {{ mods.length }}</span>
         </div>
+        <button v-if="draft.prompt_backend === 'SillyTavern'" class="link" @click="go('policy', 'backend')">
+          当前使用 SillyTavern，以下词条暂停注入 ↗
+        </button>
         <input
           aria-label="搜索引导模块"
           type="search"
@@ -331,7 +334,7 @@ function reset() {
         <div class="empty" v-if="!groups.length">未找到匹配的词条</div>
       </div>
       <label class="rail-bottom row"
-        >全局猫神引导<input
+        >全局酒馆开关<input
           type="checkbox"
           role="switch"
           v-model="draft.mode"

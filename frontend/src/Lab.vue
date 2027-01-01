@@ -205,6 +205,9 @@ watch([run, () => ui.previewTab], () => {
         </div>
       </div>
       <div class="pad stack" ref="result">
+        <p v-if="run?.stats.st_prompts != null" class="result-box">
+          SillyTavern · {{ run.stats.st_character }} · {{ run.stats.st_preset || '当前预设' }} · {{ run.stats.st_prompts }} 段
+        </p>
         <div v-if="running" class="empty">正在组装…</div>
         <div v-else-if="runError" class="warning">{{ runError }}</div>
         <div v-else-if="!run" class="empty stack">
@@ -229,7 +232,7 @@ watch([run, () => ui.previewTab], () => {
             群背景{{ run.stats.group_background ? '已注入' : '未填写' }} · 群友
             {{ run.stats.member_profiles }} 人 · 动态状态 {{ run.stats.group_states }} 条
           </p>
-          <h3>引导模块 · {{ mods.length - omitted.length }} / {{ mods.length }}</h3>
+          <h3 v-if="run.stats.st_prompts == null">引导模块 · {{ mods.length - omitted.length }} / {{ mods.length }}</h3>
           <p v-if="run.stats.message_habits">
             分条发言 · {{ run.stats.message_habits === 'mixed' ? '允许工具前接话' : '仅最终回复' }}
           </p>
