@@ -178,6 +178,7 @@ class Tavern(Star):
                             *connection(self.config),
                             None,
                             chat=chat,
+                            extensions=self.config.get("st_extensions", False),
                         )
                 except Exception as exc:
                     logger.warning(

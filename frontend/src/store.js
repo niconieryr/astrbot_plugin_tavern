@@ -43,6 +43,7 @@ export const fields = {
   prompt_backend: '提示词组装',
   st_port: '本机酒馆端口',
   st_character: '酒馆角色卡',
+  st_extensions: '跟随酒馆启用的扩展',
   st_keep_chats: 'SillyTavern 常驻会话',
   routes: '指定会话',
   world: '常驻背景',

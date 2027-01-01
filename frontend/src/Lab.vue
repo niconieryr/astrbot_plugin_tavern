@@ -208,6 +208,10 @@ watch([run, () => ui.previewTab], () => {
         <p v-if="run?.stats.st_prompts != null" class="result-box">
           SillyTavern · {{ run.stats.st_character }} · {{ run.stats.st_preset || '当前预设' }} · {{ run.stats.st_prompts }} 段
           · {{ run.stats.st_reused ? '复用页面' : '新建页面' }} {{ run.stats.st_ms }} ms
+          <template v-if="run.stats.st_extensions">
+            <br />已加载第三方脚本 · {{ run.stats.st_extensions.join('、') || '无' }}
+            <span v-if="run.stats.st_missing?.length" class="warning"><br />未加载 · {{ run.stats.st_missing.join('、') }}</span>
+          </template>
         </p>
         <div v-if="running" class="empty">正在组装…</div>
         <div v-else-if="runError" class="warning">{{ runError }}</div>

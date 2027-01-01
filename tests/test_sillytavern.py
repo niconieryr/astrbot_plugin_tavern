@@ -71,7 +71,9 @@ class STTests(unittest.IsolatedAsyncioTestCase):
 
     def test_settings(self):
         self.assertEqual(DEFAULTS["prompt_backend"], "猫神引导")
+        self.assertFalse(DEFAULTS["st_extensions"])
         for k, v in (
+            ("st_extensions", "true"),
             ("st_keep_chats", ["demo:GroupMessage:1"] * 2),
             ("st_keep_chats", ["demo:FriendMessage:1_1"]),
             ("st_keep_chats", ["demo:GroupMessage:"]),
@@ -152,6 +154,72 @@ class STTests(unittest.IsolatedAsyncioTestCase):
         response.body.side_effect = [b"preset 1", b"preset 2"]
         self.assertNotEqual(await revision(response), await revision(response))
 
+    async def test_extensions_follow_native_settings_without_background_connections(
+        self,
+    ):
+        origin = "http://127.0.0.1:8000"
+        route = AsyncMock()
+        route.request = SimpleNamespace(url=origin + "/api/settings/get", method="POST")
+        response = route.fetch.return_value
+        response.status = 200
+        settings = {
+            "disabledExtensions": ["third-party/off"],
+            "demo": {"template": "sample"},
+            "autoConnect": True,
+            "apiKey": "example",
+        }
+        for enabled in (True, False):
+            response.json.return_value = {
+                "enable_extensions": enabled,
+                "enable_extensions_auto_update": True,
+                "settings": json.dumps({"extension_settings": settings}),
+            }
+            await read_only(route, origin, extensions=True)
+            data = json.loads(route.fulfill.await_args.kwargs["body"])
+            self.assertEqual(data["enable_extensions"], enabled)
+            self.assertFalse(data["enable_extensions_auto_update"])
+            saved = json.loads(data["settings"])
+            self.assertFalse(saved["power_user"]["auto_load_chat"])
+            self.assertEqual(
+                saved["extension_settings"],
+                dict(settings, autoConnect=False, notifyUpdates=False, apiKey="")
+                if enabled
+                else {},
+            )
+
+    async def test_extension_catalog_is_versioned_and_writes_stay_blocked(self):
+        origin = "http://127.0.0.1:8000"
+        for path in (
+            "/api/extensions/discover",
+            "/scripts/extensions/third-party/demo/manifest.json",
+        ):
+            route = AsyncMock()
+            route.request = SimpleNamespace(url=origin + path, method="GET")
+            await read_only(route, origin)
+            route.abort.assert_awaited_once()
+            route.fetch.assert_not_awaited()
+            response = route.fetch.return_value
+            response.status = 200
+            response.headers = {"etag": "v1"}
+            snapshots = {}
+            await read_only(route, origin, snapshots, extensions=True)
+            self.assertEqual(snapshots, {path: "v1"})
+            route.fulfill.assert_awaited_once_with(response=response)
+            response.dispose.assert_awaited_once()
+        for path in (
+            "extensions/install",
+            "extensions/update",
+            "settings/save",
+            "chats/get",
+            "chats/save",
+            "backends/chat-completions/generate",
+        ):
+            route = AsyncMock()
+            route.request = SimpleNamespace(url=origin + "/api/" + path, method="POST")
+            await read_only(route, origin, extensions=True)
+            route.fetch.assert_not_awaited()
+            route.continue_.assert_not_awaited()
+
     async def test_chat_replaces_persona_preserves_messages_and_real_tool_batch(self):
         turn, kw = self.start(st_character="demo.png")
         image = {"type": "image_url", "image_url": {"url": "file:///example.png"}}
@@ -214,7 +282,12 @@ class STTests(unittest.IsolatedAsyncioTestCase):
                 self.provider, dict(kw, contexts=messages + batch)
             )
             native.assert_awaited_once_with(
-                ("chat", "test"), "http://127.0.0.1:8000", "demo.png", rows, chat=""
+                ("chat", "test"),
+                "http://127.0.0.1:8000",
+                "demo.png",
+                rows,
+                chat="",
+                extensions=False,
             )
             self.assertFalse(turn.stats["st_reused"])
             self.assertIn("st_ms", turn.stats)
@@ -223,7 +296,7 @@ class STTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req["contexts"].count(batch[-1]), 1)
 
     async def test_isolated_stream_and_changed_input(self):
-        async def generate(scope, origin, card, rows, *, chat):
+        async def generate(scope, origin, card, rows, *, chat, extensions):
             data = result(rows)
             data["messages"][0]["content"] = "角色" + card
             return data, True
@@ -270,16 +343,20 @@ class STTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_draft_preview(self):
         panel = Panel(SimpleNamespace(bridge=self.bridge, config=dict(DEFAULTS)))
-        data = {"values": SETTINGS, "messages": ["测试"]}
+        data = {"values": dict(SETTINGS, st_extensions=True), "messages": ["测试"]}
         req = SimpleNamespace(json=AsyncMock(return_value=data))
         with (
-            patch(ST, return_value=(result([0]), True)) as native,
+            patch(
+                ST, return_value=(dict(result([0]), loaded=["demo"]), True)
+            ) as native,
             patch("astrbot_plugin_tavern.panel.request", req),
         ):
             body = json.loads((await panel.simulate()).body)
             self.assertEqual(body["stats"]["st_character"], "小岚")
             self.assertEqual(body["stats"]["st_preset"], "示例")
             self.assertTrue(body["stats"]["st_reused"])
+            self.assertEqual(body["stats"]["st_extensions"], ["demo"])
+            self.assertTrue(native.await_args.kwargs["extensions"])
             self.assertEqual(native.await_args.args[0], ("preview",))
             self.assertEqual(native.await_args.kwargs["chat"], "")
             self.assertIn("原生开头", dumps(body["messages"]))
@@ -324,6 +401,23 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         await self.pool.prune()
         self.assertNotIn("room", self.pool.idle)
         self.assertFalse(self.pool.owners)
+
+    async def test_extensions_switch_replaces_resident_page(self):
+        chat = "demo:GroupMessage:123"
+        self.pool.targets = {chat}
+        args = ("room", "http://127.0.0.1:8000", "", None)
+        for enabled, reused in [
+            (False, False),
+            (True, False),
+            (True, True),
+            (False, False),
+        ]:
+            _, hit = await self.pool.run(*args, chat=chat, extensions=enabled)
+            self.assertEqual(hit, reused)
+            self.assertEqual(self.pool.idle["room"].extensions, enabled)
+            self.assertEqual(self.pool.pinned(), {"room"})
+        self.assertEqual(self.close.await_count, 2)
+        self.generate.assert_not_awaited()
 
     async def test_residency_tracks_only_latest_cid_per_origin(self):
         group, dm = "demo:GroupMessage:123", "demo:FriendMessage:123"

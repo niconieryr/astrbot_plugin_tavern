@@ -30,34 +30,67 @@ async ({ character, rows }) => {
     extra: {},
   }))
   ctx.chat.splice(0, ctx.chat.length, ...chat)
-  let prompt
-  const capture = (data, dryRun) => {
-    if (dryRun) prompt = data.prompt
+  // Capture history by object identity before extensions insert new prompts.
+  // Examples and lastMessage expansions can contain the same text as a QQ turn.
+  const slots = new Map()
+  const locateHistory = data => {
+    if (!data.dryRun) return
+    const items = promptManager.messages.collection.flatMap(group =>
+      (group?.collection || []).filter(m => m.content || m.tool_calls))
+    slots.clear()
+    if (items.length !== data.chat.length) return
+    for (const [i, message] of data.chat.entries()) {
+      const slot = slots.size
+      const row = chat[slot]
+      if (row && /^chatHistory-\d+$/.test(items[i].identifier) &&
+          message.role === rows[slot][0] &&
+          (message.content === row.mes || message.content === row.name + ': ' + row.mes)) {
+        slots.set(message, { slot, content: message.content })
+      }
+    }
   }
+  let generated
+  const capture = (data, dryRun) => {
+    if (dryRun) generated = data
+  }
+  ctx.eventSource.makeFirst(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, locateHistory)
   ctx.eventSource.on(ctx.eventTypes.GENERATE_AFTER_DATA, capture)
   try {
     await ctx.generate('normal', {}, true)
   } finally {
+    ctx.eventSource.removeListener(ctx.eventTypes.CHAT_COMPLETION_PROMPT_READY, locateHistory)
     ctx.eventSource.removeListener(ctx.eventTypes.GENERATE_AFTER_DATA, capture)
     ctx.chat.length = 0
     ctx.updateChatMetadata({}, true)
   }
+  const prompt = generated?.prompt
   if (!Array.isArray(prompt) || !prompt.length) return { error: 'empty' }
-
-  // Restrict matching to the native history collection. Example dialogue and
-  // prompts can contain identical text, even the result of a lastMessage macro.
-  const items = promptManager.messages.collection.flatMap(group =>
-    (group?.collection || []).filter(m => m.content || m.tool_calls))
-  if (items.length !== prompt.length) return { error: 'layout' }
-  let index = 0
-  const messages = prompt.map(({ role, content }, i) => {
-    const row = chat[index]
-    if (row && /^chatHistory-\d+$/.test(items[i].identifier) &&
-        role === rows[index][0] && (content === row.mes || content === row.name + ': ' + row.mes)) {
-      return { slot: index++ }
+  if (slots.size !== rows.length) return { error: 'history' }
+  const messages = []
+  let next = 0
+  for (const message of prompt) {
+    const { role, content } = message
+    const original = slots.get(message)
+    if (original) {
+      if (original.slot !== next || role !== rows[next][0] || content !== original.content)
+        return { error: 'history' }
+      messages.push({ slot: next++ })
+    } else {
+      messages.push({ role, content })
     }
-    return { role, content }
-  })
-  if (index !== rows.length) return { error: 'history' }
-  return { character: card.name, preset: oai_settings.preset_settings_openai, messages }
+  }
+  if (next !== rows.length) return { error: 'history' }
+  const loaded = [], missing = []
+  if (window.tavernLoadedScripts) {
+    const ext = await import('/scripts/extensions.js')
+    for (const name of ext.extensionNames) {
+      if (!name.startsWith('third-party/') || !ext.findExtension(name)?.enabled) continue
+      const js = ext.getExtensionManifest(name)?.js
+      if (!js) continue
+      const url = new URL('/scripts/extensions/' + name + '/' + js, location.href)
+      const list = window.tavernLoadedScripts.has(url.href) ? loaded : missing
+      list.push(name.slice('third-party/'.length))
+    }
+  }
+  return { character: card.name, preset: oai_settings.preset_settings_openai, messages, loaded, missing }
 }

@@ -626,7 +626,8 @@ class Panel:
                 "写入失败，已保留上次设置，请稍后再试。", status_code=200
             )
         page_fields = (
-            "st_keep_chats", "st_port", "st_character", "prompt_backend", "mode", "routes"
+            "st_keep_chats", "st_port", "st_character", "st_extensions",
+            "prompt_backend", "mode", "routes"
         )
         if (values["st_keep_chats"] or before.get("st_keep_chats")) and any(
             before.get(k, DEFAULTS[k]) != values[k] for k in page_fields

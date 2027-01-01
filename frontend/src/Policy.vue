@@ -165,7 +165,9 @@ function budget() {
         <h3>本机 SillyTavern</h3>
         <label class="row">本机端口<input type="number" v-model="draft.st_port" min="1" max="65535" /></label>
         <label>角色卡<input v-model="draft.st_character" maxlength="255" placeholder="留空跟随当前角色，或填角色名、文件名" /></label>
-        <p>使用酒馆已保存的预设和世界书。角色卡留空时跟随当前角色，重名时请填完整的 .png 文件名。</p>
+        <p>在酒馆网页选好对话补全预设和世界书，保存后下轮生效。角色卡留空时跟随当前角色，重名时请填完整的 .png 文件名。</p>
+        <label class="row">跟随酒馆启用的扩展<input type="checkbox" role="switch" v-model="draft.st_extensions" /></label>
+        <p>在酒馆网页安装和管理扩展。扩展可以读取对话正文、修改提示词，请只启用可信扩展。需要联网、读写存档或实际生成的功能受限。</p>
         <button v-if="draft.prompt_backend === 'SillyTavern'" class="primary" @click="lab('parts')">连接并预览</button>
         <SessionPicker v-model:sessions="stSessions" :label="stLabel" field="st_keep_chats" groups
           title="常驻会话" empty="未选择常驻会话。普通页面空闲 15 分钟后回收。" />
@@ -285,7 +287,7 @@ function budget() {
       <div class="pad stack" :key="ui.policy">
         <template v-if="ui.policy === 'backend'">
           <h3>{{ draft.prompt_backend }}</h3>
-          <p v-if="draft.prompt_backend === 'SillyTavern'">只连接 AstrBot 所在机器的 127.0.0.1。角色卡替代 AstrBot 人设和猫神引导，跳过第三方扩展脚本。</p>
+          <p v-if="draft.prompt_backend === 'SillyTavern'">只连接 AstrBot 所在机器的 127.0.0.1。角色卡替代 AstrBot 人设和猫神引导。{{ draft.st_extensions ? '跟随酒馆启用的扩展。' : '跳过扩展脚本。' }}</p>
           <p v-else>使用插件内置组装，无需连接其他服务。</p>
           <h3>单独试用</h3>
           <p>管理员在目标聊天发送 /酒馆 ST 即可单独启用 SillyTavern。发送 /酒馆 跟随 恢复后台规则。</p>

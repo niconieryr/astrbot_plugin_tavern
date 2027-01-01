@@ -34,6 +34,12 @@
     "default": "",
     "hint": "留空跟随酒馆保存的当前角色，或填写角色名、角色卡文件名（含 .png）。"
   },
+  "st_extensions": {
+    "type": "bool",
+    "description": "跟随酒馆启用的扩展",
+    "default": false,
+    "hint": "在 SillyTavern 网页管理扩展。开启后，酒馆组装页面会加载已启用的扩展，它们可以读取对话正文并修改提示词。请只安装可信扩展。"
+  },
   "st_keep_chats": {
     "type": "list",
     "_special": "umo",

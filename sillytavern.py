@@ -60,6 +60,8 @@ EMPTY = {
 SETTINGS = "/api/settings/get"
 CHARACTERS = "/api/characters/all"
 SNAPSHOTS = (SETTINGS, CHARACTERS)
+DISCOVER = "/api/extensions/discover"
+THIRD_PARTY = "/scripts/extensions/third-party/"
 CHAT = re.compile(
     r"[^:\s]+:(?:FriendMessage:|GroupMessage:(?:[1-9][0-9]{0,19}_)?)"
     r"[1-9][0-9]{0,19}"
@@ -85,11 +87,25 @@ async def revision(response):
     )
 
 
-async def read_only(route, origin, snapshots=None):
+async def read_only(route, origin, snapshots=None, *, extensions=False):
     req = route.request
     path = urlsplit(req.url).path
     if not req.url.startswith(origin + "/"):
         return await route.abort()
+    if req.method == "GET" and (path == DISCOVER or path.startswith(THIRD_PARTY)):
+        if not extensions:
+            return await route.abort()
+        if path == DISCOVER or path.endswith("/manifest.json"):
+            # Installing or upgrading an extension need not touch settings.json.
+            response = await route.fetch(max_redirects=0)
+            try:
+                if response.status != 200:
+                    return await route.abort()
+                if snapshots is not None:
+                    snapshots[path] = await revision(response)
+                return await route.fulfill(response=response)
+            finally:
+                await response.dispose()
     if req.method == "GET" and (path in GET or path.startswith(STATIC)):
         return await route.continue_()
     if req.method != "POST":
@@ -110,11 +126,17 @@ async def read_only(route, origin, snapshots=None):
         settings = json.loads(data["settings"])
         settings.update(firstRun=False, active_group=None)
         settings.setdefault("power_user", {})["auto_load_chat"] = False
-        # No third-party scripts, stored chat variables or automatic connections.
-        settings["extension_settings"] = {}
-        data.update(
-            enable_extensions=False, settings=json.dumps(settings, ensure_ascii=False)
-        )
+        # Only the interactive UI installs, updates and configures extensions.
+        # Preserve the native disabled list and extension-specific settings.
+        if extensions and data.get("enable_extensions"):
+            settings.setdefault("extension_settings", {}).update(
+                autoConnect=False, notifyUpdates=False, apiKey=""
+            )
+        else:
+            settings["extension_settings"] = {}
+            data["enable_extensions"] = False
+        data["enable_extensions_auto_update"] = False
+        data["settings"] = json.dumps(settings, ensure_ascii=False)
         await route.fulfill(
             body=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
             content_type="application/json",
@@ -126,19 +148,35 @@ async def read_only(route, origin, snapshots=None):
 class Session:
     """One isolated browser context per conversation. Never move it to another."""
 
-    def __init__(self, browser, origin, character):
+    def __init__(self, browser, origin, character, *, extensions=False):
         self.browser = browser
         self.origin = origin
         self.character = character
+        self.extensions = extensions
         self.context = self.page = None
         self.snapshots = {}
         self.used = monotonic()
 
     async def open(self):
-        self.context = await self.browser.new_context(service_workers="block")
-        await self.context.route(
-            "**/*", lambda route: read_only(route, self.origin, self.snapshots)
+        self.context = await self.browser.new_context(
+            service_workers="block", accept_downloads=False
         )
+        await self.context.route(
+            "**/*",
+            lambda route: read_only(
+                route, self.origin, self.snapshots, extensions=self.extensions
+            ),
+        )
+        if self.extensions:
+            await self.context.route_web_socket("**/*", lambda ws: ws.close())
+            # A manifest in the catalog does not imply its module loaded.
+            await self.context.add_init_script("""
+                window.tavernLoadedScripts = new Set()
+                document.addEventListener('load', ({ target }) => {
+                    if (target instanceof HTMLScriptElement && target.src)
+                        window.tavernLoadedScripts.add(target.src)
+                }, true)
+            """)
         self.page = await self.context.new_page()
         # Character lists can be tens of MB. Let Chromium receive the original
         # response directly, observing only its version when an ETag is present.
@@ -159,9 +197,13 @@ class Session:
 
     async def unchanged(self, path):
         # Use this page's cookies and CSRF header only for these two loopback reads.
-        response = await self.context.request.post(
-            self.origin + path, headers=self.headers, data={}, max_redirects=0
-        )
+        client = self.context.request
+        if path in SNAPSHOTS:
+            response = await client.post(
+                self.origin + path, headers=self.headers, data={}, max_redirects=0
+            )
+        else:
+            response = await client.get(self.origin + path, max_redirects=0)
         try:
             return response.ok and self.snapshots.get(path) == await revision(response)
         finally:
@@ -175,9 +217,11 @@ class Session:
         ):
             return False
         checks = await asyncio.gather(
-            *(self.unchanged(p) for p in SNAPSHOTS), return_exceptions=True
+            *(self.unchanged(p) for p in self.snapshots), return_exceptions=True
         )
-        return all(check is True for check in checks)
+        return all(p in self.snapshots for p in SNAPSHOTS) and all(
+            check is True for check in checks
+        )
 
     async def generate(self, rows):
         return await self.page.evaluate(
@@ -317,17 +361,19 @@ class PagePool:
                 if session:
                     await session.close()
 
-    async def run(self, key, origin, character, rows, *, chat=""):
+    async def run(self, key, origin, character, rows, *, chat="", extensions=False):
         session = await self.acquire(key, chat)
         keep = False
         try:
             reused = False
-            if session:
+            if session and session.extensions == extensions:
                 reused = await session.matches(origin, character)
             if not reused:
                 if session:
                     await session.close()
-                session = Session(self.browser, origin, character)
+                session = Session(
+                    self.browser, origin, character, extensions=extensions
+                )
                 await session.open()
             if rows is None:
                 # Preload the application only. No history, generation or model.
@@ -396,10 +442,11 @@ class SillyTavern:
 
     async def assemble(self, turn, projected):
         origin, name = connection(turn.config)
+        extensions = turn.config.get("st_extensions", False)
         rows = tuple((role, text) for _, role, text in turn.st_rows)
         # A result can only be reused within this turn. A warm page still scans
         # fresh dialogue on each new request, even with an identical session id.
-        key = (origin, name, rows)
+        key = (origin, name, extensions, rows)
         if turn.st_cache and turn.st_cache[0] == key:
             _, result, reused, elapsed = turn.st_cache
         else:
@@ -413,6 +460,7 @@ class SillyTavern:
                         name,
                         rows,
                         chat="" if turn.simulate else turn.st_origin,
+                        extensions=extensions,
                     )
                 elapsed = round((monotonic() - started) * 1000)
             except AssemblyError:
@@ -429,6 +477,11 @@ class SillyTavern:
         turn.st_cache = key, result, reused, elapsed
         turn.stats.update(st_reused=reused, st_ms=elapsed)
         if turn.simulate:
+            if extensions:
+                turn.stats.update(
+                    st_extensions=result.get("loaded", []),
+                    st_missing=result.get("missing", []),
+                )
             turn.stats.update(
                 st_character=result.get("character"), st_preset=result.get("preset")
             )
