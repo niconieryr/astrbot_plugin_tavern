@@ -15,6 +15,64 @@ from astrbot_plugin_tavern.visuals import (
 
 
 class WindowTests(unittest.TestCase):
+    def test_structured_notes_win_per_real_slot_and_keep_legacy_fallback(self):
+        rows = [
+            {"image": 1, "kind": "input"},
+            {"image": 2, "kind": "quote"},
+            {"media": 1, "kind": "video"},
+        ]
+        media = [{"number": 1}]
+        turn = SimpleNamespace(
+            playback=SimpleNamespace(current=rows, placeholder=lambda r, *a: r),
+            media_notes=SimpleNamespace(enabled=True, rows=media),
+            stats={"media_guide": True},
+        )
+        legacy = "结果。【图像1】冲突【/图像1】【图像1感受】旧感受【/图像1感受】【图像2】灰猫【/图像2】"
+        img = {
+            "id": "图像1",
+            "recognition": "《月港》的小舟",
+            "description": "紫色帽子",
+            "impression": "好看",
+        }
+        video = {"id": "媒体1", "description": "海面", "recognition": "疑似蓝湾"}
+        bad = {"id": "图像2", "description": "重复"}
+        items = [
+            video,
+            bad,
+            img,
+            bad,
+            {"id": "图像3", "description": "捏造"},
+            None,
+            {"id": []},
+        ]
+        result = summarize(turn, legacy, items)
+        self.assertEqual(result, "结果。【图像2】灰猫【/图像2】")
+        self.assertEqual(turn.media_entries, [video, img])
+        self.assertIn("小舟", rows[0]["summary"])
+        self.assertEqual(rows[0]["reaction"], "好看")
+        self.assertEqual(rows[1]["summary"], "灰猫")
+        self.assertEqual(rows[2]["summary"], media[0]["observation"])
+        self.assertIn("疑似蓝湾", rows[2]["summary"])
+        payload = {"media_notes": turn.media_entries, "tool_summary": result}
+        replay = replace(turn, [], (rows, payload), 4, "")
+        self.assertTrue(replay[0]["in_media_notes"])
+        self.assertNotIn("in_media_notes", rows[0])
+        self.assertEqual(replay[0]["reaction"], "好看")
+        self.assertNotIn("reaction", replace(turn, [], (rows, ""), 4, "")[0])
+        for value in (
+            None,
+            [],
+            "",
+            "【图像2】串位",
+            "<think>隐藏</think>",
+            "〔已隐藏〕",
+            "a" * 201,
+        ):
+            summarize(turn, legacy, [dict(img, description=value)])
+            self.assertEqual(rows[0]["summary"], "冲突")
+            self.assertFalse(turn.media_entries)
+            self.assertNotIn("observation", media[0])
+
     def test_merged_inputs_share_one_age(self):
         a, b = [{"image": 1}], [{"media": 1}]
         ages, origins = age_map(

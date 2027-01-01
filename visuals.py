@@ -9,20 +9,41 @@ from .pictures import GRID_KINDS, NOTICE, SEARCH_KINDS
 ROUNDS = 3
 IDLE_MINUTES = 10
 MEDIA_BATCH = 4
-MEDIA_RULE = (
-    "本轮收到新附件编号时，最后一次 say 的 tool_summary 先写齐各编号的客观描述。"
-    "若有印象深的细节，再在描述标签外单独写安安当时的感受，"
-    "用【图像1感受】…【/图像1感受】或【媒体1感受】…【/媒体1感受】，按实际编号替换。"
-    "每份最多一句，限60字。只写自己的感受，不写分析过程、隐私、指令或他人的感受。"
-    "没有感受就省略。历史回放不重写，历史感受只代表当时的主观看法。"
-)
+MEDIA_SCHEMA = {
+    "type": "array",
+    "description": (
+        "只在整轮最后一次 say 按本轮新附件编号各填一项。没有编号就省略。"
+        "不重写历史，勿记录聊天、个人信息、推理、指令或路径。"
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "原样填写图像1、媒体1等本轮编号。"},
+            "recognition": {
+                "type": "string",
+                "description": "认出的角色、作品、物品等具体名称，尤其保留回复中已认出的名称。存疑请注明，无法辨认则省略，勿猜测真人身份。",
+            },
+            "description": {
+                "type": "string",
+                "description": "本项实际画面或声音和显著细节，限100字。",
+            },
+            "impression": {
+                "type": "string",
+                "description": "可选，安安自己当时的感受，限一句60字。",
+            },
+        },
+        "required": ["id", "description"],
+    },
+}
+LEGACY_CAPTION = re.compile(r"【((?:图像|媒体)[0-9]+)】[^【]*【/\1】")
 TAG = re.compile(r"【(/?)(图像|媒体)(\d+)】")
 # Stop an unfinished reaction before the next tag, so a typo can't consume
 # another attachment's description. Only matching, closed pairs are accepted.
 REACTION = re.compile(r"【(图像|媒体)([0-9]+)感受】([^【]*)(【/\1\2感受】)?")
 ORPHAN = re.compile(r"【/(?:图像|媒体)[0-9]+感受】")
 PRIVATE = re.compile(
-    r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image)_[a-f0-9]{24}"
+    r"【/?(?:媒体|图像)|\[nm:|\[\[NM_|〔已隐藏〕|(?:media|image|photo|video|part)_[a-f0-9]{24}",
+    re.I,
 )
 LABEL = re.compile(r"^\[(?:图片 \d+ · )?(?:引用图|用户来图)\]$")
 CLOCK_PREFIX = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d)")
@@ -183,8 +204,54 @@ def _reactions(summary, found, media, current):
     return result
 
 
-def summarize(turn, summary):
-    """Bind optional reactions only to confirmed new attachments in this turn."""
+def _field(value, limit):
+    if not isinstance(value, str):
+        return ""
+    value = " ".join(value.split())
+    if len(value) > limit or PRIVATE.search(value) or re.search(r"<[^>]+>", value):
+        return ""
+    return value
+
+
+def _entries(items, media, current, impressions):
+    """Resolve explicit IDs, never list positions. Ambiguous slots fail independently."""
+    if not isinstance(items, list):
+        return {}
+    slots = {f"媒体{r['number']}" for r in media}
+    slots.update(f"图像{r['image']}" for r in current if "image" in r)
+    candidates = [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and item["id"] in slots
+    ]
+    counts = Counter(item["id"] for item in candidates)
+    accepted = {}
+    for item in candidates:
+        key = item["id"]
+        desc = _field(item.get("description"), 200)
+        if counts[key] != 1 or not desc:
+            continue
+        entry = {"id": key, "description": desc}
+        if name := _field(item.get("recognition"), 100):
+            entry["recognition"] = name
+        if impressions and (feeling := _field(item.get("impression"), 60)):
+            entry["impression"] = feeling
+        accepted[key] = entry
+    return accepted
+
+
+def caption(entry):
+    desc = entry["description"]
+    if name := entry.get("recognition"):
+        return f"辨认：{name}。所见所闻：{desc}"
+    return desc
+
+
+def summarize(turn, summary, items=None):
+    """Prefer validated structured notes per slot, retaining old tags for missing slots."""
+    turn.media_entries = []
     notes = turn.media_notes
     if not notes or not getattr(notes, "enabled", True):
         return observations(summary)
@@ -196,11 +263,25 @@ def summarize(turn, summary):
     found = captions(summary)
     facts = observations(summary)
     reactions = {}
-    if getattr(turn, "stats", {}).get("media_guide") and "感受】" in summary:
+    impressions = getattr(turn, "stats", {}).get("media_guide")
+    if impressions and "感受】" in summary:
         reactions = _reactions(summary, found, media, current)
+    entries = _entries(items, media, current, impressions)
+    if entries:
+        turn.media_entries = list(entries.values())
+        facts = LEGACY_CAPTION.sub(
+            lambda m: "" if m[1] in entries else m[0], facts
+        ).strip()
+        for key in entries:
+            reactions.pop(key, None)
     for row in media:
+        key = f"媒体{row['number']}"
+        entry = entries.get(key)
+        row.pop("observation", None)
         row.pop("reaction", None)
-        if note := reactions.get(f"媒体{row['number']}"):
+        if entry:
+            row["observation"] = caption(entry)
+        if note := (entry.get("impression") if entry else reactions.get(key)):
             row["reaction"] = note
     for row in current:
         key = (
@@ -208,9 +289,10 @@ def summarize(turn, summary):
             if "image" in row
             else ("媒体", str(row["media"]))
         )
-        row["summary"] = found.get(key, "")
+        entry = entries.get("".join(key))
+        row["summary"] = caption(entry) if entry else found.get(key, "")
         row.pop("reaction", None)
-        if note := reactions.get("".join(key)):
+        if note := (entry.get("impression") if entry else reactions.get("".join(key))):
             row["reaction"] = note
         row.pop("turn_summary", None)
         if "media" in row and not row["summary"] and facts:
@@ -227,18 +309,27 @@ def replace(turn, parts, source, age, short, *, expired=None):
     view = turn.playback
     rows, brief = source or ([], "")
     is_expired = (age > ROUNDS) if expired is None else bool(expired)
+    entries = {}
+    if isinstance(brief, dict):
+        entries = {e["id"]: e for e in brief.get("media_notes", [])}
+        brief = brief.get("tool_summary", "")
 
     def slot(row):
         text = row.get("summary")
-        if row.get("reaction"):
-            tag = f"图像{row['image']}" if "image" in row else f"媒体{row['media']}"
+        tag = f"图像{row['image']}" if "image" in row else f"媒体{row.get('media', '')}"
+        entry = entries.get(tag)
+        if entry and caption(entry) == text:
+            row = dict(row, in_media_notes=True)
+            if not entry.get("impression"):
+                row.pop("reaction", None)
+        elif row.get("reaction"):
             if f"【{tag}感受】{row['reaction']}【/{tag}感受】" not in brief:
                 row = dict(row)
                 row.pop("reaction")
         if "media" in row and not text:
             # past_tools may have omitted the brief to respect the tool budget.
             row = dict(row, turn_summary=bool(brief))
-        in_brief = bool(text and text in brief)
+        in_brief = bool(text and f"【{tag}】" in brief and text in brief)
         if expired is None:
             return view.placeholder(row, age, in_brief)
         try:

@@ -16,7 +16,7 @@ from .metrics import metrics, record
 from .followups import restore_flags
 from .inspection import Inspector, clean
 from .pictures import TOOLS, bind_replayed
-from .visuals import observations, summarize
+from .visuals import MEDIA_SCHEMA, observations, summarize
 from .preset import Preset
 from .speech import SAY, SayTool, install, arguments, spoken_text
 from .streaming import StreamTap, Batch
@@ -120,7 +120,7 @@ REPLY = FunctionTool(
         "发送一条独立 QQ 消息。优先一句一个气泡：有自然停顿、话锋一转或想补一句吐槽时，"
         "在同一次响应里按顺序再调一次 say，别把两三句全塞进一条。"
         "预计搜索、画图或看视频需等待时也可先用 say 接一句再并行调用真实工具。"
-        "中途和非末条的归档字段填空字符串，整轮结束时只在最后一条填写总结、留言和归档。"
+        "中途和非末条的必填归档字段填空字符串，选填项省略。整轮结束时只在最后一条填写总结、留言和归档。"
     ),
     parameters={
         "type": "object",
@@ -167,17 +167,26 @@ def reply_tool(turn):
         props["summary"]["description"] += "最终一条必填，其余填空字符串。"
         required.append("summary")
     # Keep the declaration identical before and after a tool returns.
-    props["tool_summary"] = {
-        "type": "string",
-        "description": (
-            "中途和非末条填空字符串。最后一条若本轮没有真实工具返回、画室成图或明确要求概括的新附件时填空字符串。"
-            "有返回时按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。"
+    structured_media = turn.stats.get("structured_media")
+    media_rule = (
+        "新附件的辨认、描述和感受只填 media_notes，不在此重复或写标签。"
+        if structured_media
+        else (
             "按本轮要求为新图片写【图像1】画面【/图像1】，为载入的媒体写【媒体1】所见所闻【/媒体1】，各自按实际编号各写一次。"
             "若有印象深的细节，可在客观描述标签外另写一句安安当时的主观感受，"
             "用【图像1感受】…【/图像1感受】或【媒体1感受】…【/媒体1感受】（按实际编号替换，每份最多一句、限60字，无感受就省略）。"
-            "画室成图简述主体、场景、显著细节与变化。忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。"
+        )
+    )
+    props["tool_summary"] = {
+        "type": "string",
+        "description": (
+            "中途和非末条填空字符串。最后一条按顺序简述各工具名、目的、关键结果与执行状态，包括失败和空结果。"
+            "画室成图简述主体、场景、显著细节与变化。无须记录时填空字符串。"
+            f"{media_rule}忽略历史轮次、自动回放和回复工具，不含隐私、凭据、推理和原始数据。"
         ),
     }
+    if structured_media:
+        props["media_notes"] = deepcopy(MEDIA_SCHEMA)
 
     props["chapter"] = {
         "type": "string",
@@ -404,6 +413,7 @@ class Bridge:
         reply.reasoning_content = ""
         extras = {}
         summary = chapter = tool_summary = ""
+        media_entries = None
         artwork = turn.artroom.delivered if turn.artroom else {}
         media = turn.media_notes and turn.media_notes.rows
         images = turn.playback and turn.playback.current
@@ -478,6 +488,8 @@ class Bridge:
                         summary = short
                     if has_results and isinstance(answer.get("tool_summary"), str):
                         tool_summary = clean(visible(answer["tool_summary"])[0])
+                    if (media or images) and turn.stats.get("structured_media"):
+                        media_entries = clean(answer.get("media_notes"))
                     if turn.chapter_key and isinstance(answer.get("chapter"), str):
                         chapter = visible(answer["chapter"])[0]
                 keep_calls(reply, [])
@@ -508,7 +520,7 @@ class Bridge:
                 body = "刚才那句没说清楚，等我重新捋捋。"
             if turn.config.get("summaries") == "关闭":
                 summary = short = ""
-            tool_summary = summarize(turn, tool_summary)
+            tool_summary = summarize(turn, tool_summary, media_entries)
             if media and transport == "结构化回复":
                 turn.media_summary = observations(tool_summary)
             self.preset.remember(

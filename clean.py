@@ -5,7 +5,7 @@ import re
 
 _HIDDEN = (
     r"think_nya~?|report_nya~?|think|thought|thinking|os|background|options|"
-    r"summary|tool_summary|comment|updatevariable|variableupdate|update_variable|statusblock|"
+    r"summary|tool_summary|media_notes|comment|updatevariable|variableupdate|update_variable|statusblock|"
     r"memory_briefing|analysis|reasoning|details|cot|reflection|thoughts|"
     r"update_analysis|json_patch|jsonpatch|status_current_variable|bbi_image|"
     r"status|state|status_bar|choices|memory|variables|script|style|chapter"
@@ -28,6 +28,7 @@ _PRIVATE = {
     "report_nya",
     "summary",
     "tool_summary",
+    "media_notes",
     "json_patch",
     "chapter",
     "options",
@@ -35,7 +36,7 @@ _PRIVATE = {
     "analysis",
 }
 _ENVELOPE = re.compile(
-    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|comment|tool_summary|json_patch|chapter|report_nya|analysis)"\s*:'
+    r'^\s*\{\s*"(?:game_content|game|story_body|soliumbra_reply|reply|think_nya|summary|comment|tool_summary|media_notes|json_patch|chapter|report_nya|analysis)"\s*:'
 )
 
 

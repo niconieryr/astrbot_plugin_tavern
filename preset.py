@@ -407,6 +407,7 @@ class Turn:
     detach_send: object | None = field(default=None, repr=False)
     runtime_context: object | None = field(default=None, repr=False)
     media_notes: object | None = field(default=None, repr=False)
+    media_entries: list = field(default_factory=list, repr=False)
     media_summary: str = field(default="", repr=False)
     playback: object | None = field(default=None, repr=False)
     legacy_images: list = field(default_factory=list, repr=False)
@@ -499,6 +500,8 @@ class Preset:
                 scope=turn.scope,
             )
             record_images(turn, note)
+            if turn.media_entries:
+                note["media_notes"] = turn.media_entries
             if turn.playback and turn.playback.current:
                 note["visuals"] = [dict(r) for r in turn.playback.current]
                 reviewed = getattr(turn.playback, "reviewed", None)
@@ -599,8 +602,12 @@ class Preset:
         current = rounds[-1]
         media = any(MEDIA.search(message_text(m)) for m in current)
         turn.structured = bool(allow_tool and turn.strict)
+        enable_notes = getattr(turn.media_notes, "enable_media_notes", None)
+        structured_media = turn.structured and callable(enable_notes) and enable_notes()
         archive_end = archive_count(len(rounds) - 1, config.get("archive", "高"))
         fields, stats, active_start = normalize_rounds(rounds, turn, live, archive_end)
+        if structured_media:
+            stats["structured_media"] = True
         native = bool(context_tools and turn.structured and not turn.suppress_replay)
         bind_batches(rounds, active_start, turn)
         turn.inputs = []
@@ -864,8 +871,8 @@ class Preset:
             if prefix:
                 rest = attachments + rest
                 prefix, attachments = [], []
-            brief = briefs.get(i)
-            brief_size = size({"tool_summary": brief}) if brief else 0
+            brief = briefs.get(i, {})
+            brief_size = size(brief) if brief else 0
             sizes["工具交互"] += brief_size
             payload = {k: payload[k] for k in sorted(payload)}
             if i == cutoff and not native:
@@ -1016,7 +1023,10 @@ class Preset:
                         if (
                             native
                             and saved
-                            and (saved.get("tool_summary") or None) == brief
+                            and (saved.get("tool_summary") or None)
+                            == brief.get("tool_summary")
+                            and (saved.get("media_notes") or None)
+                            == brief.get("media_notes")
                         ):
                             replayed += 1
                         answer = {
@@ -1025,8 +1035,7 @@ class Preset:
                         }
                         if labels:
                             answer["images"] = labels
-                        if brief:
-                            answer["tool_summary"] = brief
+                        answer.update(brief)
                         sizes["历史对话"] += len(reply) + (
                             size(extras) if extras else 0
                         )

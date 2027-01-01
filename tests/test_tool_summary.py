@@ -53,6 +53,87 @@ class ToolSummaryTests(unittest.TestCase):
         self.addCleanup(self.b.close)
         self.p = self.b.preset
 
+    def capable(self, **config):
+        t = make(**config)
+        t.media_notes = SimpleNamespace(
+            structured=True, enable_media_notes=lambda: True, rows=[], enabled=True
+        )
+        return t
+
+    def test_attachment_schema_and_mixed_ledger_replay(self):
+        t = self.capable()
+        wire = self.p.project(t, [user("看一下")], True)
+        schema = reply_tool(t).parameters
+        self.assertNotIn("media_notes", schema["required"])
+        self.assertIn("media_notes", schema["properties"])
+        self.assertNotIn("最后写工具摘要时记得按号", dumps(wire))
+        t.media_notes.rows.append({"number": 1})
+        self.assertEqual(reply_tool(t).parameters, schema)
+        item = {
+            "id": "媒体1",
+            "recognition": "星港",
+            "description": "一艘船",
+            "impression": "好美",
+        }
+        self.b.complete(t, final(media_notes=[item], tool_summary=""))
+        self.assertEqual(t.pending[1]["media_notes"], [item])
+        self.assertEqual(t.pending[1]["tool_summary"], "")
+        self.assertNotIn("好美", t.media_notes.rows[0]["observation"])
+        history = [user("看一下"), assistant("见面吧"), user("再看一次")]
+        legacy = "【媒体1】旧版海面【/媒体1】"
+        old = make()
+        old.media_notes = SimpleNamespace(rows=[{"number": 1}])
+        self.p.project(old, history, True)
+        self.b.complete(old, final(tool_summary=legacy))
+        history.extend([assistant("见面吧"), user("后来呢")])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Ledger(Path(tmp) / "db")
+            for turn in (t, old):
+                db.save(turn.scope, *turn.pending)
+            for nxt in (
+                self.capable(),
+                make(),
+                self.capable(tool_budget=1),
+                self.capable(b_edits=dumps({"media_guide": {"enabled": False}})),
+            ):
+                nxt.records = db.read(t.scope)
+                before = dumps(nxt.records)
+                replay = dumps(Preset().project(nxt, history, True))
+                self.assertEqual(before, dumps(nxt.records))
+                if nxt.config.get("tool_budget"):
+                    self.assertNotIn("星港", replay)
+                    self.assertNotIn(legacy, replay)
+                    continue
+                self.assertEqual(replay.count("星港"), 1)
+                self.assertEqual(replay.count(legacy), 1)
+                self.assertEqual(
+                    replay.count("好美"), int(not nxt.config.get("b_edits"))
+                )
+                if not nxt.media_notes:
+                    self.assertIn("【媒体1】辨认", replay)
+
+    def test_only_final_registered_attachments_are_accepted(self):
+        t = self.capable()
+        self.p.project(t, [user("你好")], True)
+        item = {"id": "媒体1", "description": "无关"}
+        self.b.complete(t, final(media_notes=[item]))
+        self.assertNotIn("media_notes", t.pending[1])
+        t.media_notes.rows.append({"number": 1})
+        answer = final(media_notes=[item])
+        answer.tools_call_name.append(NAME)
+        answer.tools_call_ids.append("last")
+        answer.tools_call_args.append(
+            {
+                "text": "再见",
+                "media_notes": [{"id": "媒体1", "description": "密码=private"}],
+            }
+        )
+        self.b.complete(t, answer)
+        self.assertNotIn("media_notes", t.pending[1])
+        self.assertNotIn("无关", answer.completion_text)
+        self.assertEqual(visible("<media_notes>私有</media_notes>正文")[0], "正文")
+        self.assertEqual(visible('{"media_notes":[{"description":"隐藏"}]}')[0], "")
+
     def test_whole_turn_replay_and_budget(self):
         t = make(summaries="必填")
         first = self.p.project(t, [user("哪里")], True)

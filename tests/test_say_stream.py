@@ -209,6 +209,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         assert len(self.seen) <= 2
         out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await out.prepare(request)
+        extra = {"media_notes": self.attachments} if self.attachments else {}
         blocks = (
             [
                 [{"text": "private", "thought": True}, {"text": "hidden"}],
@@ -226,6 +227,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                         tool_summary="查到开放时间与路线",
                         comment="备用",
                         chapter="",
+                        **extra,
                     )
                 ],
             ]
@@ -310,7 +312,15 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
     async def test_fallback_compatible(self):
         await self.exercise("compatible")
 
-    async def exercise(self, fallback=None):
+    async def test_media_array_on_gemini_wire(self):
+        await self.exercise(structured_media=True)
+
+    async def exercise(self, fallback=None, structured_media=False):
+        self.attachments = (
+            [{"id": "媒体1", "recognition": "林间公园", "description": "北门有人排队"}]
+            if structured_media
+            else []
+        )
         self.fallback = fallback
         self.primary_errors = 0
         app = web.Application()
@@ -360,6 +370,10 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             delivery=self.delivery,
             expressions={},
         )
+        if structured_media:
+            turn.media_notes = SimpleNamespace(
+                enable_media_notes=lambda: True, structured=True, rows=[{"number": 1}]
+            )
         backups = []
         if fallback:
             other = fallback == "compatible"
@@ -419,7 +433,19 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             tools_text = str(wire.get("tools"))
             self.assertEqual(text.count("【猫神 · 发消息的习惯】"), 1)
             self.assertEqual(text.count("【猫神 · 安安的眼睛和耳朵】"), 1)
-            self.assertEqual(tools_text.count("【图像1感受】"), 1)
+            if structured_media:
+                declaration = next(
+                    d
+                    for t in wire["tools"]
+                    for d in t.get("functionDeclarations", [])
+                    if d["name"] == "say"
+                )
+                schema = declaration["parameters"]["properties"]["media_notes"]
+                self.assertEqual(schema["type"].lower(), "array")
+                self.assertEqual(schema["items"]["required"], ["id", "description"])
+                self.assertNotIn("【图像1感受】", tools_text)
+            else:
+                self.assertEqual(tools_text.count("【图像1感受】"), 1)
             self.assertIn("先用 say 接一句", tools_text)
             self.assertIn("每条消息独立选择", tools_text)
             self.assertNotIn("每条消息独立选择", text)
@@ -447,6 +473,9 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(turn.pending[1]["say_lengths"], [3, 3])
         self.assertEqual(turn.pending[1]["tool_summary"], "查到开放时间与路线")
+        if structured_media:
+            self.assertEqual(turn.pending[1]["media_notes"], self.attachments)
+            self.assertIn("林间公园", turn.media_notes.rows[0]["observation"])
         bridge.finish(turn)
         row = bridge.inspector.store.feed()["turns"][0]
         self.assertEqual(row["tools"], 2)
