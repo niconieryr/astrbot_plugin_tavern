@@ -3,12 +3,29 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { motion } from 'motion-v'
 import Desk from './Desk.vue'
 import ImageExample from './ImageExample.vue'
-import { ui, go, lab, snapshot, draft, mods, edits, source, patch, ask, enter } from './store'
+import {
+  ui,
+  go,
+  lab,
+  snapshot,
+  draft,
+  mods,
+  edits,
+  source,
+  patch,
+  ask,
+  enter,
+  addEntry,
+  moveEntry,
+  removeEntry,
+} from './store'
+import { boundaries, slots } from './guide'
 const query = ref(''),
   part = ref('text'),
   view = ref('part'),
   sample = ref('图片')
-const editor = ref(),
+const titleInput = ref(),
+  editor = ref(),
   book = ref(),
   catalogue = ref(),
   cursor = ref(-1)
@@ -25,17 +42,9 @@ const text = computed({
   set: (v) => patch(current.value, field.value, v),
 })
 const on = (m) => edits.value[m.id]?.enabled !== false
-const labels = {
-  opening: '当前人设',
-  persona: '人设示例',
-  examples: '常驻背景',
-  world: '历史归档',
-  rules: '真实对话与工具回放',
-  tail: '同步本轮信息',
-}
 const reason = computed(() => {
   const skip = {}
-  for (const m of [...mods.value].reverse()) {
+  for (const m of [...snapshot.value.modules].reverse()) {
     if (!on(m)) skip[m.id] = '已关闭'
     else if (['structured', 'summary', 'chapter'].includes(m.need) && !draft.structured)
       skip[m.id] = '需开启结构化回复'
@@ -44,24 +53,90 @@ const reason = computed(() => {
       skip[m.id] = '需开启阶段总结和归档'
     else if (m.children?.every((k) => skip[k])) skip[m.id] = '组内无生效内容'
   }
+  for (const m of mods.value) if (m.custom && !on(m)) skip[m.id] = '已关闭'
   return skip
 })
 const active = computed(() => mods.value.filter((m) => !reason.value[m.id]))
 const groups = computed(() => {
-  const list = new Map()
-  for (const m of mods.value) {
-    if (
-      ![m.title, m.group, source(m), source(m, 'before_tool')]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.value.trim().toLowerCase())
-    )
-      continue
-    if (!list.has(m.group)) list.set(m.group, [])
-    list.get(m.group).push(m)
-  }
-  return [...list]
+  const term = query.value.trim().toLowerCase()
+  return slots
+    .map((slot) => ({
+      slot,
+      items: mods.value.filter(
+        (m) =>
+          m.slot === slot &&
+          (!term ||
+            [m.title, m.group, snapshot.value.slots[slot], source(m), source(m, 'before_tool')]
+              .join(' ')
+              .toLowerCase()
+              .includes(term)),
+      ),
+    }))
+    .filter((g) => !term || g.items.length)
 })
+const siblings = computed(() => mods.value.filter((m) => m.slot === current.value.slot))
+const position = computed(() => siblings.value.indexOf(current.value))
+const title = computed({
+  get: () => current.value.title,
+  set: (v) => patch(current.value, 'title', v),
+})
+const titleError = computed(() => {
+  if (!current.value.custom) return ''
+  const name = title.value
+  if (!name.trim()) return '请填写词条标题。'
+  if (name !== name.trim() || /[【】{}\x00-\x1f\x7f]/.test(name))
+    return '标题不能包含首尾空格、【】或花括号。'
+  return mods.value.some((m) => m !== current.value && m.title === name)
+    ? '已有同名词条，请换一个标题。'
+    : ''
+})
+async function add() {
+  select(addEntry(current.value))
+  await nextTick()
+  titleInput.value?.select()
+}
+function remove() {
+  const m = current.value
+  const i = mods.value.indexOf(m)
+  ask('删除「' + (m.title || '未命名') + '」？保存前可以在变更中撤销。', () => {
+    removeEntry(m)
+    select(mods.value[Math.min(i, mods.value.length - 1)].id)
+  })
+}
+function move(m, slot, before) {
+  moveEntry(m, slot, before)
+  query.value = ''
+  select(m.id)
+  nextTick(reveal)
+}
+function reorder(i) {
+  const others = siblings.value.filter((m) => m !== current.value)
+  move(current.value, current.value.slot, others[i]?.id)
+}
+const dragging = ref(null),
+  marker = ref('')
+function dragStart(e, m) {
+  dragging.value = m.id
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('application/x-tavern-entry', m.id)
+}
+function dragEnd() {
+  dragging.value = null
+  marker.value = ''
+}
+function dragOver(e, slot, target) {
+  if (!dragging.value) return
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'move'
+  const box = e.currentTarget.getBoundingClientRect()
+  const after = target && e.clientY > box.top + box.height / 2
+  marker.value = target ? target.id + (after ? '-after' : '-before') : slot
+  if (e.type !== 'drop') return
+  const m = mods.value.find((m) => m.id === dragging.value)
+  const anchor = after ? mods.value[mods.value.indexOf(target) + 1] : target
+  if (m && m !== target) move(m, slot, anchor?.id)
+  dragEnd()
+}
 const sampleData = {
   图片: [
     '看我新拍的猫！',
@@ -97,7 +172,8 @@ function dialogue(v) {
 const lines = computed(() => dialogue(text.value))
 const full = (m) =>
   dialogue(
-    source(m) + (m.before_tool && draft.intermediate_reply ? '\n\n' + source(m, 'before_tool') : ''),
+    source(m) +
+      (m.before_tool && draft.intermediate_reply ? '\n\n' + source(m, 'before_tool') : ''),
   )
 function select(id) {
   ui.module = id
@@ -121,11 +197,17 @@ watch(
   () => ui.page,
   (p) => {
     if (p !== 'guide') return
-    if (!groups.value.some(([, items]) => items.includes(current.value))) query.value = ''
+    if (!groups.value.some(({ items }) => items.includes(current.value))) query.value = ''
     nextTick(() => requestAnimationFrame(reveal))
   },
 )
-watch([current, field, view], async () => {
+watch(
+  () => current.value.id,
+  (id) => {
+    ui.module = id
+  },
+)
+watch([() => current.value.id, field, view], async () => {
   cursor.value = -1
   await nextTick()
   if (book.value) {
@@ -144,7 +226,8 @@ function locate(i, focus) {
       0,
       (editor.value.scrollHeight * pos) / Math.max(1, text.value.length) - 100,
     )
-  } else book.value?.querySelector('[data-speech="' + i + '"]')?.scrollIntoView({ block: 'nearest' })
+  } else
+    book.value?.querySelector('[data-speech="' + i + '"]')?.scrollIntoView({ block: 'nearest' })
 }
 function follow() {
   if (view.value === 'part')
@@ -160,12 +243,14 @@ function reset() {
 }
 </script>
 <template>
-  <div v-if="!edits" class="empty">模块修改记录无法解析，请修复插件配置中的 b_edits。原记录已保留。</div>
+  <div v-if="!edits" class="empty">
+    模块修改记录无法解析，请修复插件配置中的 b_edits。原记录已保留。
+  </div>
   <Desk v-else name="guide" left="编辑" right="预览">
     <template #compact>
       <select aria-label="选择引导模块" :value="ui.module" @change="select($event.target.value)">
-        <optgroup v-for="[group, items] in groups" :key="group" :label="group">
-          <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title }}</option>
+        <optgroup v-for="{ slot, items } in groups" :key="slot" :label="snapshot.slots[slot]">
+          <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title || '未命名' }}</option>
         </optgroup>
       </select>
       <label class="inline"
@@ -180,35 +265,58 @@ function reset() {
     <template #rail>
       <div class="rail-top stack">
         <div class="row">
-          <h2>引导模块</h2>
+          <h2>引导词条</h2>
           <span class="tag">{{ active.length }} / {{ mods.length }}</span>
         </div>
         <input
           aria-label="搜索引导模块"
           type="search"
           v-model="query"
-          placeholder="搜索名称、分组或对白"
+          placeholder="搜索标题、分组或对白"
         />
       </div>
       <div ref="catalogue" class="rail-list">
-        <div v-for="[group, items] in groups" :key="group">
-          <div class="cap">{{ group }}</div>
+        <div v-for="{ slot, items } in groups" :key="slot">
+          <div
+            class="cap slot-cap"
+            :class="{ dropping: marker === slot }"
+            @dragover="dragOver($event, slot)"
+            @drop="dragOver($event, slot)"
+          >
+            {{ snapshot.slots[slot] }}
+            <span v-if="!items.length">空</span>
+          </div>
           <div
             v-for="m in items"
             :key="m.id"
             class="module-row"
+            :class="{
+              dragging: dragging === m.id,
+              'drop-before': marker === m.id + '-before',
+              'drop-after': marker === m.id + '-after',
+            }"
+            :draggable="!query.trim()"
+            @dragstart="dragStart($event, m)"
+            @dragend="dragEnd"
+            @dragover="dragOver($event, slot, m)"
+            @drop="dragOver($event, slot, m)"
             :aria-current="m === current ? 'true' : null"
           >
+            <span v-if="!query.trim()" class="grip" title="拖动排序，放到位置标题可移到该区末尾"
+              ><Ico name="grip"
+            /></span>
             <button
               @click="select(m.id)"
-              :title="reason[m.id] || m.title"
+              :title="reason[m.id] || m.group + ' · ' + m.title"
               :class="{ muted: reason[m.id] }"
             >
               <span class="number">{{ String(mods.indexOf(m) + 1).padStart(2, '0') }}</span
-              >{{ m.title
-              }}<i
+              ><span class="entry-name">{{ m.title || '未命名' }}</span>
+              <Ico v-if="m.custom" name="pen" /><i
                 class="changed"
-                v-if="edits[m.id]?.text !== undefined || edits[m.id]?.before_tool !== undefined"
+                v-else-if="
+                  edits[m.id]?.text !== undefined || edits[m.id]?.before_tool !== undefined
+                "
               ></i>
             </button>
             <input
@@ -220,7 +328,7 @@ function reset() {
             />
           </div>
         </div>
-        <div class="empty" v-if="!groups.length">未找到匹配的模块</div>
+        <div class="empty" v-if="!groups.length">未找到匹配的词条</div>
       </div>
       <label class="rail-bottom row"
         >全局猫神引导<input
@@ -232,7 +340,20 @@ function reset() {
       /></label>
     </template>
     <template #head>
-      <h2>{{ current.title }}</h2>
+      <input
+        v-if="current.custom"
+        class="entry-title"
+        aria-label="词条标题"
+        ref="titleInput"
+        v-model="title"
+        maxlength="40"
+        placeholder="词条标题"
+        :aria-invalid="!!titleError"
+      />
+      <h2 v-else>{{ current.title }}</h2>
+      <button class="link add-entry" @click="add" title="在当前词条后新增">
+        <Ico name="plus" />新增词条
+      </button>
       <label class="inline end"
         >启用<input
           type="checkbox"
@@ -242,9 +363,56 @@ function reset() {
       /></label>
     </template>
     <div class="editor">
+      <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
+      <div class="entry-placement">
+        <select
+          :value="current.slot"
+          aria-label="插入位置"
+          @change="move(current, $event.target.value)"
+        >
+          <option v-for="slot in slots" :key="slot" :value="slot">
+            {{ snapshot.slots[slot] }}
+          </option>
+        </select>
+        <div class="entry-order">
+          <button
+            class="plain"
+            title="上移"
+            aria-label="上移"
+            :disabled="!position"
+            @click="reorder(position - 1)"
+          >
+            <Ico name="up" />
+          </button>
+          <select
+            :value="position"
+            aria-label="区内顺序"
+            @change="reorder(Number($event.target.value))"
+          >
+            <option v-for="(m, i) in siblings" :key="m.id" :value="i">
+              {{ i + 1 }} / {{ siblings.length }}
+            </option>
+          </select>
+          <button
+            class="plain"
+            title="下移"
+            aria-label="下移"
+            :disabled="position === siblings.length - 1"
+            @click="reorder(position + 1)"
+          >
+            <Ico name="down" />
+          </button>
+        </div>
+      </div>
       <div class="row wrap">
-        <span class="hint">{{ snapshot.slots[current.slot] }}</span
-        ><button class="link" @click="reset"><Ico name="undo" />恢复本段</button>
+        <span class="hint"
+          >{{ current.group }} ·
+          {{ current.slot === 'tail' ? '作为接话，仅发送正文' : '随正文发送标题' }}</span
+        >
+        <button v-if="current.custom" class="link delete-entry" @click="remove">
+          <Ico name="trash" />删除词条
+        </button>
+        <button v-else class="link" @click="reset"><Ico name="undo" />恢复本段</button>
       </div>
       <div v-if="current.before_tool" class="row wrap">
         <div class="switches">
@@ -260,7 +428,9 @@ function reset() {
             {{ label }}
           </button>
         </div>
-        <button class="link" @click="go('policy', 'reply')">{{ draft.say_interval_ms }} ms ↗</button>
+        <button class="link" @click="go('policy', 'reply')">
+          {{ draft.say_interval_ms }} ms ↗
+        </button>
       </div>
       <p
         v-if="reason[current.id] || (field === 'before_tool' && !draft.intermediate_reply)"
@@ -273,6 +443,7 @@ function reset() {
         v-model="text"
         id="bText"
         aria-label="当前模块对白"
+        placeholder="填写引导正文，或以 |小猫之神| 开始一段对白"
         maxlength="8000"
         spellcheck="false"
         @click="follow"
@@ -283,7 +454,7 @@ function reset() {
         <span
           >{{ edits[current.id]?.[field] !== undefined ? '自定义' : '内置' }} ·
           {{ Array.from(text).length }} / 8,000 字</span
-        ><span :class="{ warning: draft.b_edits.length > 32000 }"
+        ><span :class="{ warning: Array.from(draft.b_edits).length > 32000 }"
           >修改记录 {{ Array.from(draft.b_edits).length.toLocaleString() }} / 32,000</span
         >
       </div>
@@ -316,7 +487,12 @@ function reset() {
             :data-speech="i"
             :initial="{ opacity: 0, x: line.who === '夏目安安' ? 12 : -12 }"
             :animate="{ opacity: 1, x: 0 }"
-            :transition="{ type: 'spring', stiffness: 390, damping: 27, delay: Math.min(i, 5) * 0.038 }"
+            :transition="{
+              type: 'spring',
+              stiffness: 390,
+              damping: 27,
+              delay: Math.min(i, 5) * 0.038,
+            }"
             @click="locate(i, true)"
           >
             <small>{{ line.who }}</small
@@ -326,7 +502,7 @@ function reset() {
         </template>
         <template v-else-if="view === 'full'">
           <p>按带示例的群聊展示。点击段名返回编辑。</p>
-          <div v-for="(label, slot) in labels" :key="slot">
+          <div v-for="(label, slot) in boundaries" :key="slot">
             <div v-for="m in active.filter((m) => m.slot === slot)" :key="m.id">
               <button class="link" @click="select(m.id)">{{ m.title }} ↗</button>
               <div
@@ -373,7 +549,9 @@ function reset() {
               <span>{{ part === 'text' ? '我刚刚十连出了三个金。' : '今天几点开服？' }}</span>
             </div>
             <template v-if="part !== 'text'">
-              <div v-if="draft.intermediate_reply" class="speech mine"><span>我翻一下公告。</span></div>
+              <div v-if="draft.intermediate_reply" class="speech mine">
+                <span>我翻一下公告。</span>
+              </div>
               <div class="separator">
                 {{ draft.intermediate_reply ? '同时查询公告' : '静默查询公告' }}
               </div>

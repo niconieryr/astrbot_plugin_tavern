@@ -163,7 +163,7 @@ onMounted(() => {
           · 小总结{{ snapshot.values.summaries }}
         </p>
         <p v-if="!changes.length">所有更改已保存。</p>
-        <div v-for="c in changes" :key="c.name" class="diff">
+        <div v-for="c in changes" :key="c.key || c.name" class="diff">
           <div class="row">
             <h3>{{ c.name }}</h3>
             <button class="link" @click="c.undo"><Ico name="undo" />撤销此项</button>

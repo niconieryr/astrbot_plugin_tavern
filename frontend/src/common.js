@@ -31,6 +31,9 @@ const icons = {
   tune: 'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 4h4v4H7zm6 6h4v4h-4zm-6 6h4v4H7z',
   play: 'M5 4a1 1 0 0 1 2-1l14 8q1 1 0 2L7 21a1 1 0 0 1-2-1Z',
   plus: 'M5 12h14M12 5v14',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  down: 'M12 4v16m-7-7 7 7 7-7',
+  grip: 'M9 6h.1M15 6h.1M9 12h.1M15 12h.1M9 18h.1M15 18h.1',
   trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
 }
 function icon(name) {

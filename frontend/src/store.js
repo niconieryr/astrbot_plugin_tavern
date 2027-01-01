@@ -1,6 +1,7 @@
 import { computed, reactive, shallowReactive, shallowRef, ref, watch, nextTick } from 'vue'
 import { animate } from 'motion-v'
 import { bridge } from './common'
+import { parseGuide, catalogue, withLayout, guideDiff, place } from './guide'
 export const snapshot = shallowRef(null)
 // Replace list fields as a whole. AstrBot's postMessage bridge cannot clone Vue proxies.
 export const draft = shallowReactive({})
@@ -116,47 +117,45 @@ export function notify(t) {
 export function ask(text, action) {
   ui.confirm = { text, action }
 }
-export const mods = computed(() => snapshot.value?.modules || [])
-function parse(raw) {
-  try {
-    const obj = JSON.parse(raw)
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null
-    for (const [id, v] of Object.entries(obj)) {
-      const m = mods.value.find((m) => m.id === id)
-      if (!m || !v || typeof v !== 'object' || Array.isArray(v)) return null
-      for (const [k, val] of Object.entries(v)) {
-        if (
-          k === 'enabled'
-            ? typeof val !== 'boolean'
-            : !['text', 'before_tool'].includes(k) || !(k in m) || typeof val !== 'string'
-        )
-          return null
-      }
-    }
-    return obj
-  } catch {
-    return null
-  }
-}
-export const edits = computed(() => parse(draft.b_edits))
+const builtins = computed(() => snapshot.value?.modules || [])
+const savedGuide = computed(() => parseGuide(snapshot.value?.values.b_edits, builtins.value))
+export const edits = computed(() => parseGuide(draft.b_edits, builtins.value))
+export const mods = computed(() => catalogue(builtins.value, edits.value))
 export const source = (m, k = 'text') => edits.value?.[m.id]?.[k] ?? m[k]
 export function patch(m, k, v) {
   const obj = { ...edits.value },
     record = { ...obj[m.id], [k]: v }
-  if (v === (k === 'enabled' ? true : m[k])) delete record[k]
+  if (k === 'enabled' ? v === true : !m.custom && v === m[k]) delete record[k]
   if (Object.keys(record).length) obj[m.id] = record
   else delete obj[m.id]
   applyEdits(obj)
 }
+function diffGuide(obj) {
+  return guideDiff(builtins.value, snapshot.value.slots, savedGuide.value, obj, applyEdits)
+}
 function applyEdits(obj) {
-  const raw = snapshot.value.values.b_edits
-  const original = parse(raw)
-  const equal =
-    original &&
-    mods.value.every((m) =>
-      ['text', 'before_tool', 'enabled'].every((k) => original[m.id]?.[k] === obj[m.id]?.[k]),
-    )
-  draft.b_edits = equal ? raw : JSON.stringify(obj)
+  draft.b_edits = diffGuide(obj).length ? JSON.stringify(obj) : snapshot.value.values.b_edits
+}
+export function addEntry(after) {
+  const id = 'custom_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
+  let title = '新词条'
+  for (let n = 2; mods.value.some((m) => m.title === title); n++) title = '新词条 ' + n
+  const obj = { ...edits.value, [id]: { title, text: '' } }
+  const i = mods.value.indexOf(after) + 1
+  const list = place(mods.value, { id }, after.slot, mods.value[i]?.id)
+  applyEdits(withLayout(builtins.value, obj, list))
+  return id
+}
+export function moveEntry(m, slot, before) {
+  const list = place(mods.value, m, slot, before)
+  applyEdits(withLayout(builtins.value, edits.value, list))
+}
+export function removeEntry(m) {
+  if (!m.custom) return
+  const obj = { ...edits.value }
+  delete obj[m.id]
+  const list = mods.value.filter((v) => v.id !== m.id)
+  applyEdits(withLayout(builtins.value, obj, list))
 }
 export function changed(key) {
   const saved = snapshot.value.values[key]
@@ -172,22 +171,8 @@ export const changes = computed(() => {
   const list = []
   for (const k of Object.keys(old)) {
     if (!changed(k)) continue
-    if (k === 'b_edits' && edits.value && parse(old[k])) {
-      const original = parse(old[k])
-      for (const m of mods.value) {
-        for (const f of ['text', 'before_tool', 'enabled']) {
-          const a = original[m.id]?.[f],
-            b = edits.value[m.id]?.[f]
-          if (a === b) continue
-          const builtin = f === 'enabled' ? true : m[f]
-          list.push({
-            name: m.title + ' · ' + { enabled: '开关', text: '正文', before_tool: '工具前接话' }[f],
-            before: a ?? builtin,
-            after: b ?? builtin,
-            undo: () => patch(m, f, a ?? builtin),
-          })
-        }
-      }
+    if (k === 'b_edits' && edits.value && savedGuide.value) {
+      list.push(...diffGuide(edits.value))
     } else
       list.push({
         name: fields[k] || k,
@@ -214,7 +199,7 @@ export async function sync(save = false, confirmed = false) {
       throw Error('配置不完整，请刷新后重试。')
     snapshot.value = data
     Object.assign(draft, data.values)
-    if (!data.modules.some((m) => m.id === ui.module)) ui.module = data.modules[0].id
+    if (!mods.value.some((m) => m.id === ui.module)) ui.module = mods.value[0].id
     ui.review = false
     if (save) notify('已保存，下次请求生效。')
   } catch (e) {

@@ -1,9 +1,9 @@
 import json
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
 from astrbot_plugin_tavern.bridge import reply_tool
-from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS
+from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS, assemble
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
 from astrbot_plugin_tavern.speech import SayTool
@@ -75,7 +75,7 @@ class GuideChecks(unittest.TestCase):
         for structured in (True, False):
             t = Turn(legacy, "demo", {}, [], "demo", None)
             text = dumps(
-                Preset().project(t, [dict(role="user", content="测试")], structured)
+                Preset().project(t, [{"role": "user", "content": "测试"}], structured)
             )
             self.assertIn("自定义段落", text)
             self.assertNotIn("旧开场", text)
@@ -83,8 +83,8 @@ class GuideChecks(unittest.TestCase):
 
     def test_slots_and_conditional_prompts(self):
         messages = [
-            dict(role="system", content="人设X"),
-            dict(role="user", content="输入Y"),
+            {"role": "system", "content": "人设X"},
+            {"role": "user", "content": "输入Y"},
         ]
         p = Preset()
         t = Turn(
@@ -178,7 +178,7 @@ class GuideChecks(unittest.TestCase):
         self.assertTrue(active["stats"]["media_guide"])
         # Reaction tag format lives in say.tool_summary schema instead of the opening text.
         t_on = Turn(config(), "demo", {"chat": "群聊"}, [], "cid", None)
-        Preset().project(t_on, [dict(role="user", content="看图")], True)
+        Preset().project(t_on, [{"role": "user", "content": "看图"}], True)
         self.assertIn(
             "【图像1感受】",
             reply_tool(t_on).parameters["properties"]["tool_summary"]["description"],
@@ -235,7 +235,7 @@ class GuideChecks(unittest.TestCase):
     def test_habits_follow_request_and_frozen_prefix(self):
         turn = Turn(config(), "demo", {"chat": "私聊"}, [], "test", None)
         p = Preset()
-        msg = [dict(role="user", content="好久不见")]
+        msg = [{"role": "user", "content": "好久不见"}]
         # A request without a runnable say acknowledgement can only speak at the end.
         quiet = p.project(turn, msg, True)
         old = turn.base_key
@@ -260,6 +260,109 @@ class GuideChecks(unittest.TestCase):
         self.assertEqual(turn.stats["baseline"], "changed")
         self.assertNotIn("message_habits", turn.stats)
         self.assertNotIn("发消息的习惯", dumps(disabled))
+
+    def test_custom_guide_layout_and_plain_fallback(self):
+        edits = {
+            "custom_1": {"title": "称呼", "text": "|小猫之神|称呼示例"},
+            "custom_2": {"title": "道别", "text": "道别测试甲乙丙"},
+            "custom_3": {"title": "停用", "text": "不出现", "enabled": False},
+            "summon": {"text": "已有开场改写"},
+            "_layout": {
+                "opening": ["gift", "custom_1", "promise"],
+                "rules": ["custom_3", "summon"],
+                "tail": ["return", "custom_2"],
+            },
+        }
+        values = validate(config(b_edits=dumps(edits)))
+        result = simulate(values, demo=True)
+        text = guide_text(result)
+        self.assertLess(text.index("神明的礼物"), text.index("【猫神 · 称呼】"))
+        self.assertLess(text.index("称呼示例"), text.index("小鱼干的约定"))
+        self.assertLess(text.index("共同经历"), text.index("已有开场改写"))
+        self.assertLess(text.index("已有开场改写"), text.index("读完记录"))
+        self.assertEqual(text.count("已有开场改写"), 1)
+        self.assertNotIn("不出现", text)
+        self.assertEqual(result["stats"]["b_skipped"], {"custom_3": "手动关闭"})
+        self.assertEqual(
+            result["messages"][-3]["content"],
+            INDEX["return"]["text"] + "\n\n道别测试甲乙丙",
+        )
+        plain = simulate(dict(values, structured=False), demo=True)
+        self.assertIn("称呼示例", plain["messages"][0]["content"])
+        self.assertNotIn("神明的礼物", plain["messages"][0]["content"])
+        self.assertEqual(dumps(plain["messages"]).count("道别测试甲乙丙"), 1)
+        self.assertNotIn("称呼示例", guide_text(simulate(config())))
+
+    def test_reorder_keeps_conditions_and_unlisted_builtins(self):
+        edits = {k: {"enabled": False} for k in INDEX["style"]["children"]}
+        edits["_layout"] = {"persona": ["voice", "style", "group", "examples"]}
+        turn = Turn(
+            config(b_edits=dumps(edits)), "demo", {"chat": "私聊"}, [], "", None
+        )
+        slots, skipped = assemble(turn, [])
+        self.assertEqual(skipped["style"], "组内无生效内容")
+        self.assertEqual(skipped["group"], "本轮条件不满足")
+        self.assertEqual(skipped["examples"], "本轮条件不满足")
+        self.assertIn(INDEX["persona"]["text"], slots["persona"])
+        self.assertNotIn(INDEX["style"]["text"], slots["persona"])
+        edits["voice"]["enabled"] = True
+        turn.config["b_edits"] = dumps(edits)
+        slots, skipped = assemble(turn, [])
+        self.assertNotIn("style", skipped)
+        self.assertLess(
+            slots["persona"].index("因人接话"), slots["persona"].index("文风问答")
+        )
+        self.assertNotIn("因人接话", slots["rules"])
+
+    def test_bad_layouts_and_custom_records(self):
+        entry = {"title": "称呼", "text": "你好"}
+        for layout in [
+            [],
+            {},
+            {"unknown": ["custom_1"]},
+            {"rules": "custom_1"},
+            {"rules": ["custom_1", "unknown"]},
+            {"rules": ["custom_1", "summon"], "tail": ["summon"]},
+            {"rules": ["custom_1", "custom_1"]},
+            {"opening": [{}]},
+        ]:
+            with self.subTest(layout=layout), self.assertRaises(ValueError):
+                validate(config(b_edits=dumps({"custom_1": entry, "_layout": layout})))
+        for bad in [
+            None,
+            {},
+            {"title": "空"},
+            dict(entry, title="召唤术"),
+            dict(entry, title=" 重复"),
+            dict(entry, title="【换行】\n"),
+            dict(entry, title="长" * 41),
+            dict(entry, text="{{user}}"),
+            dict(entry, text=" "),
+            dict(entry, enabled=1),
+            dict(entry, need="group"),
+            dict(entry, before_tool="隐藏段落"),
+            dict(entry, text="长" * 8001),
+        ]:
+            with self.subTest(bad=str(bad)[:30]), self.assertRaises(ValueError):
+                validate(
+                    config(
+                        b_edits=dumps(
+                            {"custom_1": bad, "_layout": {"tail": ["custom_1"]}}
+                        )
+                    )
+                )
+        with self.assertRaises(ValueError):
+            validate(
+                config(
+                    b_edits=dumps(
+                        {
+                            "custom_1": entry,
+                            "custom_2": entry,
+                            "_layout": {"tail": ["custom_1", "custom_2"]},
+                        }
+                    )
+                )
+            )
 
     def test_bad_drafts(self):
         for v in [

@@ -1288,7 +1288,7 @@ export function attachInspector(go, modules) {
             const parts = value.split(/(【猫神 · [^】\n]+】)/g)
             const fragment = document.createDocumentFragment()
             for (const [index, text] of parts.entries()) {
-              const m = index % 2 ? modules.find((m) => '【猫神 · ' + m.title + '】' === text) : null
+              const m = index % 2 ? modules.value.find((m) => '【猫神 · ' + m.title + '】' === text) : null
               if (!m) {
                 fragment.append(text)
                 continue

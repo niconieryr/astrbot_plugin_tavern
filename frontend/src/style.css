@@ -580,6 +580,79 @@ main,
 .module-row:hover {
   background: var(--soft);
 }
+.slot-cap {
+  display: flex;
+  justify-content: space-between;
+  border-radius: 6px;
+}
+.slot-cap.dropping {
+  color: var(--accent);
+  background: var(--tint);
+}
+.module-row.dragging {
+  opacity: 0.45;
+}
+.module-row.drop-before {
+  box-shadow: 0 -2px var(--accent);
+}
+.module-row.drop-after {
+  box-shadow: 0 2px var(--accent);
+}
+.grip {
+  display: grid;
+  padding: 9px 0 9px 4px;
+  cursor: grab;
+  color: var(--muted);
+}
+.grip .ico {
+  stroke-width: 3;
+}
+.entry-name {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.entry-name + .ico {
+  color: var(--accent);
+  width: 13px;
+}
+.entry-title {
+  flex: 1 1 100px;
+}
+input.entry-title[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+.entry-placement,
+.entry-order {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.entry-placement {
+  flex-wrap: wrap;
+}
+.entry-placement > select {
+  flex: 1 1 136px;
+}
+.entry-order {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.entry-order select {
+  font-size: 13px;
+  min-height: 35px;
+  padding: 3px;
+  border: none;
+  width: auto;
+  font-variant-numeric: tabular-nums;
+}
+.entry-placement + .row {
+  margin-block: -5px;
+}
+button.delete-entry {
+  color: var(--warn);
+}
 .module-row button,
 .module-row button:not(:disabled):hover {
   border: 0;
@@ -588,8 +661,8 @@ main,
   justify-content: flex-start;
   text-align: left;
   white-space: normal;
-  gap: 8px;
-  padding: 8px 6px 8px 10px;
+  gap: 6px;
+  padding: 8px 3px;
   background: none;
   font-weight: inherit;
 }
@@ -598,6 +671,7 @@ main,
 }
 .number {
   color: var(--muted);
+  flex: none;
   font-size: 12px;
 }
 .changed {
