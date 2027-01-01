@@ -561,6 +561,8 @@ export function attachInspector(go, modules) {
   function segments(body = {}, images = [], inputCount = 1) {
     const rows = []
     const labels = {
+      guide_history: '聊天记录之前',
+      guide_format: '格式要求',
       guide_rules: '猫神引导对白',
       current_time: '本轮时间',
       bot_mentions: '对机器人的提及',
@@ -729,8 +731,8 @@ export function attachInspector(go, modules) {
           const prefix =
             v.context === 'sync' ? '末尾同步 · ' : v.context === 'init_world' ? '初始设定 · ' : ''
           if (
-            v.context === 'init_world' &&
-            ['instructions', 'guide_rules'].includes(key) &&
+            ['init_world', 'sync'].includes(v.context) &&
+            ['instructions', 'guide_rules', 'guide_history', 'guide_format'].includes(key) &&
             typeof value === 'string' &&
             /【(?:猫神|B) · /.test(value)
           ) {

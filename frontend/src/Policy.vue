@@ -13,7 +13,6 @@ import {
   draft,
   fields,
   snapshot,
-  edits,
   run,
   runError,
   running,
@@ -165,7 +164,7 @@ function budget() {
             :aria-pressed="draft.prompt_backend === v" @click="draft.prompt_backend = v">{{ v }}</button>
         </div>
         <template v-if="draft.prompt_backend !== 'SillyTavern'">
-          <p>默认使用 AstrBot 人设和内置引导。下面的设置仍适用于单独开启 SillyTavern 的会话。</p>
+          <p>使用 AstrBot 人设和你添加的引导词条。下面的设置仍适用于单独开启 SillyTavern 的会话。</p>
           <button class="jump-link" @click="go('guide')">编辑猫神引导<Ico name="next" /></button>
         </template>
         <h3>本机 SillyTavern</h3>
@@ -396,31 +395,14 @@ function budget() {
                     '连续发送至少间隔 ' +
                     draft.say_interval_ms +
                     ' ms。'
-                  : '分条、工具前接话及结构化提交说明将跳过。'
+                  : '本轮使用纯文本回复。自定义词条仍会注入。'
               }}
             </p>
           </div>
           <button v-if="draft.prompt_backend === 'SillyTavern'" class="jump-link" @click="ui.policy = 'backend'">SillyTavern 组装设置<Ico name="next" /></button>
-          <template v-else>
-          <h3>关联的猫神引导</h3>
-          <button
-            v-for="[id, name] of [
-              ['message_habits', '发消息的习惯'],
-              ['image_lookup', '寻找与分享图片'],
-              ['media_guide', '安安的眼睛和耳朵'],
-              ['summary', '小总结'],
-              ['tool_note', '工具调用摘要'],
-            ]"
-            :key="id"
-            class="jump-link"
-            @click="go('guide', id)"
-          >
-            {{ name
-            }}<span class="end hint">{{ edits?.[id]?.enabled === false ? '模块已关' : '编辑引导' }}</span
-            ><Ico name="next" />
+          <button v-else class="jump-link" @click="go('guide', 'format')">
+            编辑格式要求<Ico name="next" />
           </button>
-          <p>引导影响模型看到的提示。工具权限与发言队列仍由运行策略控制。</p>
-          </template>
         </template>
         <template v-else>
           <div class="result-box stack">
@@ -438,8 +420,8 @@ function budget() {
           <button class="jump-link" @click="go('data', 'world')">
             常驻背景与注入<Ico name="next" />
           </button>
-          <button class="jump-link" @click="go('guide', 'chapter')">
-            阶段总结引导<Ico name="next" />
+          <button class="jump-link" @click="go('guide', 'memory')">
+            查看记忆注入位置<Ico name="next" />
           </button>
           <button class="jump-link" @click="lab('parts')">检查组装后的同步区<Ico name="next" /></button>
         </template>

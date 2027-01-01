@@ -34,7 +34,10 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(config.saved["b_edits"], '{"tools":{"enabled":false}}')
         self.assertFalse(normalize_switches(config))
-        self.assertEqual(validate(self.panel.snapshot()["values"]), config)
+        values = validate(self.panel.snapshot()["values"])
+        self.assertNotIn("b_edits", values)
+        self.assertEqual(values["guide_entries"], "{}")
+        self.assertEqual(values, {k: v for k, v in config.items() if k != "b_edits"})
         self.assertNotIn("guide_a", self.panel.snapshot()["values"])
         self.assertFalse(normalize_switches({"mode": "关闭", "routes": "群:11=关闭"}))
         self.assertEqual(normalize_switches({"mode": "A 友人引导"}), {"mode": "开启"})
@@ -77,7 +80,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("友人", reply[0])
         for legacy in ("A", "B"):
             store[next(iter(store))] = legacy
-            self.assertEqual(await plugin.current(event), ("开启", "会话指定", "猫神引导"))
+            self.assertEqual(
+                await plugin.current(event), ("开启", "会话指定", "猫神引导")
+            )
         store.clear()
         self.assertEqual(await plugin.current(event), ("关闭", "跟随后台", "猫神引导"))
         event.get_group_id = lambda: ""
@@ -162,30 +167,36 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_guide_edits_can_exceed_the_string_limit(self):
         body = self.panel.snapshot()
-        edits = json.dumps({"summon": {"text": "长" * 32001}}, ensure_ascii=False)
-        body["values"]["b_edits"] = edits
+        edits = '{"_layout":{"opening":["custom_0"]},"custom_0":{"title":"条目0","text":"长文"}}'.replace(
+            "长文", "长" * 32001
+        )
+        body["values"]["guide_entries"] = edits
         result = await self.save(body)
-        self.assertEqual(result["values"]["b_edits"], edits)
-        self.assertEqual(self.config.saved["b_edits"], edits)
+        self.assertEqual(result["values"]["guide_entries"], edits)
+        self.assertEqual(self.config.saved["guide_entries"], edits)
         with self.assertRaisesRegex(ValueError, "32000"):
             validate({**DEFAULTS, "world": "长" * 32001})
 
     async def test_save_conflict(self):
         body = self.panel.snapshot()
-        edits = '{"summon":{"text":"自定义"}}'
-        body["values"].update(mode="开启", b_edits=edits)
+        edits = '{"_layout":{"opening":["custom_0"]},"custom_0":{"title":"条目0","text":"自定义"}}'
+        body["values"].update(mode="开启", guide_entries=edits)
         result = await self.save(body)
         self.assertNotEqual(result["revision"], body["revision"])
-        self.assertEqual(self.config.saved["b_edits"], edits)
-        body["values"]["b_edits"] = '{"summon":{"text":"过期的编辑"}}'
+        self.assertEqual(self.config.saved["guide_entries"], edits)
+        body["values"]["guide_entries"] = (
+            '{"_layout":{"opening":["custom_0"]},"custom_0":{"title":"条目0","text":"过期的编辑"}}'
+        )
         self.assertEqual((await self.save(body))["status"], "error")
-        self.assertEqual(self.config["b_edits"], edits)
+        self.assertEqual(self.config["guide_entries"], edits)
         self.panel.closed = True
         self.assertEqual((await self.save(result))["status"], "error")
 
     async def test_failed_save(self):
         body = self.panel.snapshot()
-        body["values"]["b_edits"] = '{"summon":{"text":"草稿"}}'
+        body["values"]["guide_entries"] = (
+            '{"_layout":{"opening":["custom_0"]},"custom_0":{"title":"条目0","text":"草稿"}}'
+        )
         with patch.object(self.config, "save_config", side_effect=OSError):
             self.assertEqual((await self.save(body))["status"], "error")
         self.assertEqual(self.config, DEFAULTS)
@@ -194,7 +205,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         values = {
             **DEFAULTS,
             "entries": "背景|排练|吉他|周五见",
-            "b_edits": '{"summon":{"text":"自定义开场"},"return":{"text":"结束"}}',
+            "guide_entries": '{"_layout":{"opening":["custom_0"],"format":["custom_1"]},"custom_0":{"title":"条目0","text":"自定义开场"},"custom_1":{"title":"条目1","text":"结束"}}',
         }
         result = preview(
             {
@@ -210,7 +221,9 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         init = json.loads(result["messages"][3]["content"])
         self.assertEqual(init["context"], "init_world")
         self.assertIn("自定义开场", init["instructions"])
-        self.assertEqual(result["messages"][-3], dict(role="assistant", content="结束"))
+        self.assertIn(
+            "结束", json.loads(result["messages"][-1]["content"])["guide_format"]
+        )
         self.assertEqual(self.config, DEFAULTS)
         for messages in [[], [""], ["a", "b"], ["a"] * 67]:
             with self.assertRaises(ValueError):

@@ -7,7 +7,7 @@ import re
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request, stream_response
 
-from .guides import MODULES, SLOTS, overrides
+from .guides import INJECTIONS, SLOTS, overrides
 from .dialogue_card import MOODS
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
@@ -98,7 +98,7 @@ def validate(values):
             "options" in spec and val not in spec["options"]
         ):
             raise ValueError(f"请检查「{spec['description']}」的取值。")
-        if key != "b_edits" and isinstance(val, str) and len(val) > 32000:
+        if key != "guide_entries" and isinstance(val, str) and len(val) > 32000:
             raise ValueError(f"「{spec['description']}」不能超过 32000 字。")
     connection(values)
     keep_chats(values["st_keep_chats"])
@@ -121,7 +121,7 @@ def validate(values):
             raise ValueError(
                 f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
             )
-    overrides(values["b_edits"])
+    overrides(values["guide_entries"])
     for key in GROUP_FIELDS:
         list(group_rows(key, values[key]))
     values = {**values, **normalize_switches(values)}
@@ -319,8 +319,8 @@ class Panel:
         return {
             "values": values,
             "defaults": DEFAULTS,
-            "revision": digest(values, MODULES),
-            "modules": MODULES,
+            "revision": digest(values, SLOTS, INJECTIONS),
+            "injections": INJECTIONS,
             "slots": SLOTS,
         }
 

@@ -237,13 +237,9 @@ watch([run, () => ui.previewTab], () => {
             群背景{{ run.stats.group_background ? '已注入' : '未填写' }} · 群友
             {{ run.stats.member_profiles }} 人 · 动态状态 {{ run.stats.group_states }} 条
           </p>
-          <h3 v-if="run.stats.st_prompts == null">引导模块 · {{ mods.length - omitted.length }} / {{ mods.length }}</h3>
-          <p v-if="run.stats.message_habits">
-            分条发言 · {{ run.stats.message_habits === 'mixed' ? '允许工具前接话' : '仅最终回复' }}
-          </p>
-          <p v-if="run.stats.media_guide">媒体引导 · 分别记录描述与感受</p>
+          <h3 v-if="run.stats.st_prompts == null">引导词条 · {{ mods.length - omitted.length }} / {{ mods.length }}</h3>
           <details v-if="omitted.length">
-            <summary>跳过 {{ omitted.length }} 个模块</summary>
+            <summary>跳过 {{ omitted.length }} 个词条</summary>
             <button class="jump-link" v-for="m in omitted" :key="m.id" @click="go('guide', m.id)">
               {{ m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
             </button>

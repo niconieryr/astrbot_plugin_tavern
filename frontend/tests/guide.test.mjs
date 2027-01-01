@@ -2,68 +2,73 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { catalogue, guideDiff, parseGuide, place, slotIds, withLayout } from '../src/guide.js'
 
-const base = [
-  { id: 'a', title: '开场', slot: 'opening', text: '甲' },
-  { id: 'b', title: '问候', slot: 'opening', text: '乙' },
-  { id: 'c', title: '规则', slot: 'rules', text: '丙', before_tool: '等一下' },
-]
-const labels = { opening: '人设之前', rules: '归档之后', tail: '同步前' }
-const parse = (obj) => parseGuide(JSON.stringify(obj), base)
+const labels = {
+  opening: '人设之前',
+  memory: '记忆之前',
+  history: '聊天记录之前',
+  format: '格式要求',
+}
+const parse = (obj) => parseGuide(JSON.stringify(obj))
 const custom = { title: '称呼', text: '测试文本' }
 
-test('legacy overrides need no layout and moving back removes it', () => {
-  const old = { c: { enabled: false, before_tool: '稍等' } }
-  assert.deepEqual(catalogue(base, parse(old)), base)
-  const moved = withLayout(base, old, place(base, base[2], 'opening', 'a'))
-  const list = catalogue(base, parse(moved))
-  assert.deepEqual(slotIds(list, 'opening'), ['c', 'a', 'b'])
-  assert.deepEqual(slotIds(list, 'rules'), [])
-  assert.deepEqual(withLayout(base, moved, place(list, list[0], 'rules')), old)
+test('all four slots start empty and accept their first entry', () => {
+  assert.deepEqual(catalogue(parse({})), [])
+  for (const slot of Object.keys(labels)) {
+    const draft = withLayout({ custom_1: custom }, place([], { id: 'custom_1' }, slot))
+    const list = catalogue(parse(draft))
+    assert.deepEqual(slotIds(list, slot), ['custom_1'])
+    assert.equal(list[0].title, custom.title)
+    assert.equal(list[0].text, custom.text)
+    const empty = withLayout({}, [])
+    assert.deepEqual(catalogue(parse(empty)), [])
+    let restored
+    guideDiff(labels, draft, empty, (o) => (restored = o))[0].undo()
+    assert.deepEqual(restored, draft)
+  }
 })
 
-test('moving, adding and removing entries round trip without dropping later built-ins', () => {
-  const obj = { custom_1: custom }
-  const added = withLayout(base, obj, place(base, { id: 'custom_1' }, 'opening', 'b'))
-  const list = catalogue(base, parse(added))
-  assert.deepEqual(slotIds(list, 'opening'), ['a', 'custom_1', 'b'])
-  assert.equal(list[1].title, custom.title)
-  const moved = withLayout(base, added, place(list, list[0], 'tail'))
-  const next = catalogue([...base, { id: 'new', slot: 'opening' }], parse(moved))
-  assert.deepEqual(slotIds(next, 'opening'), ['custom_1', 'b', 'new'])
-  assert.deepEqual(slotIds(next, 'tail'), ['a'])
-  assert.deepEqual(
-    withLayout(
-      base,
-      {},
-      list.filter((m) => !m.custom),
-    ),
-    {},
-  )
+test('moving an entry across an empty category and reordering round trip', () => {
+  const old = {
+    custom_1: custom,
+    custom_2: { title: '补充', text: '另一个' },
+    _layout: { format: ['custom_2'], opening: ['custom_1'] },
+  }
+  const start = catalogue(parse(old))
+  const obj = withLayout(old, place(start, start[1], 'opening', 'custom_1'))
+  assert.deepEqual(slotIds(catalogue(parse(obj)), 'opening'), ['custom_2', 'custom_1'])
+  assert.deepEqual(slotIds(catalogue(parse(obj)), 'format'), [])
+  const next = withLayout(obj, place(catalogue(obj), start[1], 'history'))
+  assert.deepEqual(slotIds(catalogue(parse(next)), 'history'), ['custom_2'])
+  assert.deepEqual(withLayout(next, place(catalogue(next), start[1], 'format')), old)
 })
 
-test('undoing structure restores deleted entries while keeping separate edits', () => {
-  const old = { custom_1: custom, _layout: { opening: ['custom_1', 'a', 'b'] } }
+test('undo restores deleted entries and keeps independent edits', () => {
+  const old = {
+    custom_1: custom,
+    custom_3: { title: '添加', text: '改写前' },
+    _layout: { opening: ['custom_1', 'custom_3'] },
+  }
   const draft = {
-    a: { text: '保留改写' },
+    custom_3: { ...old.custom_3, text: '改写后' },
     custom_2: { title: '另一个', text: '新内容' },
-    _layout: { tail: ['b', 'custom_2'] },
+    _layout: { format: ['custom_3', 'custom_2'] },
   }
   let result
-  const changes = guideDiff(base, labels, old, draft, (o) => (result = o))
+  const changes = guideDiff(labels, old, draft, (o) => (result = o))
   assert.equal(changes.length, 2)
   assert.match(changes[0].before, /测试文本/)
   assert.match(changes[0].after, /新内容/)
   changes[0].undo()
-  assert.deepEqual(result, { ...old, a: draft.a })
-  guideDiff(base, labels, old, result, (o) => (result = o))[0].undo()
+  assert.deepEqual(result, { ...old, custom_3: draft.custom_3 })
+  guideDiff(labels, old, result, (o) => (result = o))[0].undo()
   assert.deepEqual(result, old)
 })
 
 test('saved custom title, text and switch can be undone separately', () => {
-  const old = { custom_1: custom, _layout: { tail: ['custom_1'] } }
+  const old = { custom_1: custom, _layout: { format: ['custom_1'] } }
   let draft = { ...old, custom_1: { title: '改名', text: '新文本', enabled: false } }
   for (let i = 3; i > 0; i--) {
-    const changes = guideDiff(base, labels, old, draft, (o) => (draft = o))
+    const changes = guideDiff(labels, old, draft, (o) => (draft = o))
     assert.equal(changes.length, i)
     changes[0].undo()
     assert.deepEqual(parse(draft), draft)
@@ -76,9 +81,9 @@ test('an invalid record is never treated as an empty draft', () => {
     { a: { title: '越界' } },
     { custom_1: custom },
     { _layout: { rules: ['custom_1'] } },
-    { _layout: { rules: ['a'], tail: ['a'] } },
+    { custom_1: custom, _layout: { memory: ['custom_1'], format: ['custom_1'] } },
     { _layout: { missing: ['a'] } },
-    { custom_1: { ...custom, need: 'group' }, _layout: { tail: ['custom_1'] } },
+    { custom_1: { ...custom, need: 'group' }, _layout: { format: ['custom_1'] } },
     { constructor: {} },
   ])
     assert.equal(parse(bad), null)

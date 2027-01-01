@@ -19,7 +19,7 @@
 | 页面 | 常用操作 |
 | --- | --- |
 | [上下文透视](docs/inspection.md) | 逐次检查模型输入、输出、工具、缓存和媒体，查看 Google 原生搜索和网页访问结果 |
-| [猫神引导](docs/settings.md#猫神引导) | 新增自定义词条，与 30 个内置词条一起拖动排版，预览完整对白 |
+| [猫神引导](docs/settings.md#猫神引导) | 在四个空分类中添加、移动或删除词条，查看人设、记忆和聊天记录的注入位置 |
 | 资料注入 | 配置话题、群背景和群友资料，用模拟发言检查关键词命中 |
 | 运行策略 | 指定会话开关，在[传话筒](docs/dialogue.md)里选择立绘私聊，调整历史、记忆、回复工具和预算 |
 | [主动消息](docs/proactive.md) | 选择 QQ 私聊、安排主动联系，查看联系记录和模型决策，点击记录跳到对应的上下文透视 |
@@ -57,7 +57,7 @@
 
 [引导和资料配置](docs/settings.md) · [回复、预算与归档](docs/context.md) · [请求透视与缓存](docs/inspection.md) · [图片、音视频和画室](docs/media.md) · [前端开发](frontend/README.md)
 
-猫神引导的模块结构参考 SoliUmbra 的 Meowssiah 2.1.9-3。对白为 QQ 场景独立编写，仓库不含原预设或脚本。
+猫神引导的模块结构参考 SoliUmbra 的 Meowssiah 2.1.9-3。所有生效词条来自插件配置。仓库不含原预设或脚本。
 
 私聊调度行为参考 DBJD-CR 的 [Pancakes-Labs/astrbot_plugin_proactive_chat v1.3.0-beta.2](https://github.com/Pancakes-Labs/astrbot_plugin_proactive_chat/tree/fdc4edd16e996672fc8873c4b7127a5c2edd306e)。酒馆独立实现预约与计时，复用自己的对话流程和调试台，无需安装参考插件。
 

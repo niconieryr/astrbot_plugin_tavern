@@ -47,7 +47,9 @@ def output(*args):
 class ProtocolTests(unittest.TestCase):
     def test_adjacent_inputs_keep_original_lookup_and_trigger(self):
         p = Preset()
-        t = turn(b_edits='{"summon":{"text":"开场白"},"return":{"text":"结束语"}}')
+        t = turn(
+            guide_entries='{"_layout":{"opening":["custom_0"],"format":["custom_1"]},"custom_0":{"title":"条目0","text":"开场白"},"custom_1":{"title":"条目1","text":"结束语"}}'
+        )
         prior = user(
             [
                 dict(type="text", text="甲\n\n🐾"),
@@ -63,11 +65,11 @@ class ProtocolTests(unittest.TestCase):
         result = p.project(t, h, True)
         self.assertEqual(original, h)
         self.assertIn("开场白", json.loads(result[3]["content"])["instructions"])
-        self.assertEqual(result[-3], answer("结束语"))
+        self.assertIn("结束语", json.loads(result[-1]["content"])["guide_format"])
         self.assertEqual(dumps(result).count("开场白"), 1)
         self.assertEqual(dumps(result).count("结束语"), 1)
-        self.assertEqual(result[-4]["name"], "say")
-        payload = json.loads(result[-4]["content"])
+        self.assertEqual(result[-3]["name"], "say")
+        payload = json.loads(result[-3]["content"])
         self.assertEqual(
             [v["user_input"] for v in payload["messages"]], ["甲\n\n🐾", "乙", "丙"]
         )
@@ -81,7 +83,7 @@ class ProtocolTests(unittest.TestCase):
         p.remember(t, "知道啦", "已回复")
         again = p.project(turn(), h + [answer("知道啦"), user("下回")], True)
         self.assertEqual(dumps(again).count("甲"), 1)
-        self.assertEqual(json.loads(again[-4]["content"])["user_input"], "下回")
+        self.assertEqual(json.loads(again[-3]["content"])["user_input"], "下回")
         first = p.project(turn(), [prior, user("乙"), answer("好的"), user("丙")], True)
         self.assertEqual(
             [r["user_input"] for r in json.loads(first[3]["content"])["messages"]],
@@ -249,7 +251,7 @@ class ProtocolTests(unittest.TestCase):
         r = Preset().project(t, msgs, True)
         self.assertEqual(msgs, before)
         self.assertEqual(json.loads(r[-1]["content"])["user_input"], marker)
-        self.assertEqual(json.loads(r[-1]["content"])["memory_briefing"], [marker])
+        self.assertEqual(json.loads(r[3]["content"])["memory_briefing"], [marker])
         self.assertEqual(t.stats["duplicates"], 1)
         self.assertNotIn(marker, dumps(t.snapshot))
 
@@ -261,8 +263,8 @@ class ProtocolTests(unittest.TestCase):
         r = Preset().project(t, msgs, True)
         self.assertEqual(t.stats["aligned"], 1)
         self.assertEqual(t.stats["recent"], 1)
-        self.assertIn("memory_briefing", dumps(r[-1]))
-        self.assertNotIn("试验", dumps(r[:-1]))
+        self.assertIn("memory_briefing", dumps(r[3]))
+        self.assertNotIn("试验", dumps(r[4:]))
         t.original.insert(1, marker)
         Preset().project(t, msgs, True)
         self.assertEqual(t.stats["aligned"], 0)
@@ -297,7 +299,7 @@ class ProtocolTests(unittest.TestCase):
             t.records = Ledger(db.path).read(t.scope)
             self.assertNotIn("signature", dumps(t.records))
             r = Preset().project(t, [user("你好"), answer("早呀"), user("睡觉")], True)
-            self.assertIn("deactivated_rules", dumps(r[-4]))
+            self.assertIn("deactivated_rules", dumps(r[-3]))
             self.assertEqual(t.stats["matched"], 1)
             self.assertFalse(db.read("another"))
             with patch("time.time", return_value=9999999999):
@@ -363,11 +365,9 @@ class ProtocolTests(unittest.TestCase):
         msgs = b.preset.project(t, h, True)
         self.assertEqual(
             [m["role"] for m in msgs],
-            ["system", "user"]
-            + ["assistant", "tool"] * 2
-            + ["assistant", "assistant", "tool"],
+            ["system", "user"] + ["assistant", "tool"] * 3,
         )
-        for i in (2, 4, 7):
+        for i in (2, 4, 6):
             call, response = msgs[i : i + 2]
             self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
         self.assertEqual(

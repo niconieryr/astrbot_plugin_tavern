@@ -398,10 +398,10 @@ class Tavern(Star):
         except ValueError:
             config["entries"] = ""
         try:
-            overrides(config.get("b_edits", "{}"))
+            overrides(config.get("guide_entries", "{}"))
         except ValueError as exc:
-            logger.warning("猫神引导模块配置无效，本轮使用内置模块。%s", exc)
-            config["b_edits"] = "{}"
+            logger.warning("猫神引导配置无效，本轮跳过自定义词条。%s", exc)
+            config["guide_entries"] = "{}"
         sender = {
             "name": event.get_sender_name(),
             "id": str(event.get_sender_id()),

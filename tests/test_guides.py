@@ -1,352 +1,264 @@
-import json
+"""Boundary contract shared by the panel, native model and text transport."""
+
 import unittest
 from types import SimpleNamespace
 
-from astrbot_plugin_tavern.bridge import reply_tool
-from astrbot_plugin_tavern.guides import INDEX, MODULES, SLOTS, assemble
+from astrbot_plugin_tavern.guides import SLOTS, assemble
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
-from astrbot_plugin_tavern.speech import SayTool
+
+
+def entries():
+    return {
+        "custom_a": {"title": "开场", "text": "开场甲"},
+        "custom_b": {"title": "回忆", "text": "回忆乙"},
+        "custom_c": {"title": "对话", "text": "对话丙"},
+        "custom_d": {"title": "格式", "text": "格式丁"},
+        "_layout": {
+            "format": ["custom_d"],
+            "memory": ["custom_b"],
+            "opening": ["custom_a"],
+            "history": ["custom_c"],
+        },
+    }
 
 
 def config(**kw):
-    return {**DEFAULTS, "summaries": "必填", **kw}
-
-
-def simulate(values, demo=False):
-    return preview({"values": values, "demo": demo, "messages": ["唯一测试输入"]})
-
-
-def guide_text(result):
-    blocks = []
-    for m in result["messages"]:
-        if m.get("tool_call_id") == "call_init_context_00":
-            init = json.loads(m["content"])
-            blocks.extend([init["instructions"], init.get("guide_rules", "")])
-        elif m.get("role") == "assistant" and m.get("content"):
-            blocks.append(m["content"])
-    return "\n\n".join(blocks)
+    return validate({**DEFAULTS, "guide_entries": dumps(entries()), **kw})
 
 
 class GuideChecks(unittest.TestCase):
-    def test_catalogue_and_paths(self):
-        self.assertEqual(len(INDEX), len(MODULES))
-        for m in MODULES:
-            self.assertIn(m["slot"], SLOTS)
-            for child in m.get("children", []):
-                self.assertGreater(list(INDEX).index(child), list(INDEX).index(m["id"]))
-        values = config()
-        snapshot = Panel(SimpleNamespace(config=values)).snapshot()
-        self.assertEqual(snapshot["modules"], MODULES)
-        result = simulate(values, demo=True)
-        self.assertEqual(result["stats"]["b_skipped"], {})
-        text = dumps(result["messages"])
-        for m in MODULES:
-            self.assertEqual(guide_text(result).count(m["text"]), 1, m["title"])
-        self.assertNotIn("{{", text)
-        self.assertIn("style_examples", text)
-        self.assertEqual(text.count("唯一测试输入"), 1)
-        init = next(
-            json.loads(m["content"])
-            for m in result["messages"]
-            if m.get("tool_call_id") == "call_init_context_00"
+    def ordered(self, data, markers):
+        text = dumps(data)
+        for marker in markers:
+            self.assertEqual(text.count(marker), 1, marker)
+        offsets = [text.index(marker) for marker in markers]
+        self.assertEqual(offsets, sorted(offsets))
+
+    def test_empty_by_default_even_with_old_records(self):
+        old = dumps(
+            {
+                "summon": {"text": "不要恢复"},
+                "custom_1": {"title": "曾经", "text": "旧对白"},
+                "_layout": {"opening": ["custom_1"]},
+            }
         )
-        self.assertTrue(init["instructions"].startswith("【猫神 · 召唤术】"))
-        self.assertIn("情绪与活人感", init["guide_rules"])
-        self.assertEqual(result["messages"][-3]["content"], INDEX["return"]["text"])
-
-    def test_every_toggle_removes_only_its_module(self):
-        for key, m in INDEX.items():
-            with self.subTest(key=key):
-                result = simulate(
-                    config(b_edits=dumps({key: {"enabled": False}})), demo=True
-                )
-                self.assertEqual(result["stats"]["b_skipped"], {key: "手动关闭"})
-                self.assertNotIn(m["text"], guide_text(result))
-
-    def test_legacy_text_cannot_override_modules(self):
-        values = config(b_edits=dumps({"summon": {"text": "自定义段落"}}))
-        legacy = dict(values, b_modules=False, guide_b="旧开场{{history}}旧收尾")
-        snapshot = Panel(SimpleNamespace(config=legacy)).snapshot()
-        self.assertEqual(snapshot["values"], values)
-        self.assertEqual(snapshot["defaults"], DEFAULTS)
-        with self.assertRaises(ValueError):
-            validate(legacy)
+        cfg = dict(DEFAULTS, b_edits=old)
+        view = Panel(SimpleNamespace(config=cfg)).snapshot()
+        self.assertEqual(
+            list(view["slots"].values()),
+            ["人设之前", "记忆之前", "聊天记录之前", "格式要求"],
+        )
+        self.assertEqual(
+            [x["title"] for x in view["injections"].values()],
+            ["安安人设注入", "记忆注入", "聊天记录注入"],
+        )
+        self.assertEqual(view["values"]["guide_entries"], "{}")
+        self.assertNotIn("b_edits", view["values"])
+        slots, skipped = assemble(cfg)
+        self.assertEqual(slots, dict.fromkeys(SLOTS, ""))
+        self.assertFalse(skipped)
         for structured in (True, False):
-            t = Turn(legacy, "demo", {}, [], "demo", None)
-            text = dumps(
-                Preset().project(t, [{"role": "user", "content": "测试"}], structured)
+            t = Turn(cfg, "demo", {}, [], "cid", None)
+            result = dumps(
+                Preset().project(
+                    t, [{"role": "user", "content": "本轮原话"}], structured
+                )
             )
-            self.assertIn("自定义段落", text)
-            self.assertNotIn("旧开场", text)
-            self.assertNotIn("旧收尾", text)
+            for token in (
+                "【猫神 ·",
+                "不要恢复",
+                "旧对白",
+                "guide_history",
+                "guide_format",
+                "小鱼干",
+            ):
+                self.assertNotIn(token, result)
+            self.assertIn("本轮原话", result)
 
-    def test_slots_and_conditional_prompts(self):
-        messages = [
-            {"role": "system", "content": "人设X"},
-            {"role": "user", "content": "输入Y"},
-        ]
-        p = Preset()
-        t = Turn(
-            config(world="背景Z", summaries="关闭", chapters=False),
-            "demo",
-            {"chat": "私聊"},
-            [],
-            "abc",
-            None,
-        )
-        native = p.project(t, messages, True)
-        init = json.loads(
-            next(
-                m["content"]
-                for m in native
-                if m.get("tool_call_id") == "call_init_context_00"
-            )
-        )
-        intro = init["instructions"]
-        self.assertLess(intro.index("召唤术"), intro.index("人设X"))
-        self.assertLess(intro.index("人设X"), intro.index("认识安安"))
-        self.assertLess(intro.index("背景Z"), intro.index("共同经历"))
-        self.assertEqual(
-            set(t.stats["b_skipped"]), {"examples", "group", "summary", "chapter"}
-        )
-        self.assertNotIn("输入Y", dumps(init))
-        self.assertEqual(dumps(native).count("输入Y"), 1)
-        old = t.base_key
-        t.config["b_edits"] = dumps({"emotion": {"text": "新对白"}})
-        self.assertIn("新对白", dumps(p.project(t, messages, True)))
-        self.assertNotEqual(t.base_key, old)
-        plain = p.project(t, messages, False)
-        self.assertIn("新对白", plain[0]["content"])
-        self.assertNotIn("神明的礼物", plain[0]["content"])
-        self.assertNotIn("工具调用摘要】", plain[0]["content"])
-        self.assertIn("guide_end", dumps(plain))
+    def test_order_with_and_without_history_and_archives(self):
+        for native, structured in [(True, True), (False, True), (False, False)]:
+            for count in (0, 1, 7):
+                with self.subTest(native=native, structured=structured, rounds=count):
+                    cfg = config(
+                        world="固定背景",
+                        member_profiles="123|456|成员资料",
+                        archive="短",
+                        extra="尾部提醒",
+                        history_budget=0,
+                    )
+                    t = Turn(
+                        cfg,
+                        "session",
+                        {"chat": "群聊"},
+                        [],
+                        "cid",
+                        None,
+                        group_id="123",
+                    )
+                    history = [{"role": "system", "content": "独有人设"}]
+                    for i in range(count):
+                        history.extend(
+                            [
+                                {"role": "user", "content": f"旧输入{i}"},
+                                {"role": "assistant", "content": f"旧回答{i}"},
+                            ]
+                        )
+                    history.append(
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "当轮消息"},
+                                {
+                                    "type": "text",
+                                    "text": "<RAG-Faiss-Memory>召回数据</RAG-Faiss-Memory>",
+                                    "_no_save": True,
+                                },
+                            ],
+                        }
+                    )
+                    result = Preset().project(
+                        t, history, structured, context_tools=native
+                    )
+                    self.ordered(
+                        result,
+                        [
+                            "开场甲",
+                            "独有人设",
+                            "固定背景",
+                            "回忆乙",
+                            "成员资料",
+                            "召回数据",
+                            *(["archived_chapters", "旧输入0"] if count == 7 else []),
+                            "对话丙",
+                            *(
+                                [f"旧输入{count - 1}", f"旧回答{count - 1}"]
+                                if count
+                                else []
+                            ),
+                            "当轮消息",
+                            "格式丁",
+                        ],
+                    )
+                    self.assertLess(
+                        dumps(result).index("尾部提醒"), dumps(result).index("格式丁")
+                    )
+                    self.assertNotIn("召回数据", dumps(t.snapshot))
+                    self.assertEqual(t.stats["memories"], 1)
 
-    def test_lone_prompts_and_disabled_all(self):
-        edits = {k: {"enabled": False} for k in INDEX if k not in ("style", "continue")}
-        r = simulate(config(b_edits=dumps(edits)))
-        self.assertEqual(len(r["stats"]["b_skipped"]), len(INDEX))
-        self.assertNotIn("小鱼干", dumps(r["messages"]))
-        self.assertNotIn("guide_rules", dumps(r["messages"]))
-        self.assertIn("唯一测试输入", dumps(r["messages"]))
+    def test_first_multipart_message_before_format(self):
+        from astrbot_plugin_tavern.input_view import describe
 
-    def test_image_lookup_and_independent_overrides(self):
-        module = INDEX["image_lookup"]
-        active = simulate(config())
-        text = guide_text(active)
-        self.assertLess(
-            text.index(INDEX["web_lookup"]["text"]), text.index(module["text"])
-        )
-        self.assertLess(
-            text.index(module["text"]), text.index(INDEX["media_guide"]["text"])
-        )
-        for tool in ("image_search", "image_extract", "image_view", "image_send"):
-            self.assertEqual(module["text"].count(tool), 1)
-        edits = {"web_lookup": {"text": "自订查资料对白"}}
-        old = simulate(validate(config(b_edits=dumps(edits), structured=False)))
-        plain = old["messages"][0]
-        self.assertEqual(plain["role"], "system")
-        self.assertEqual(plain["content"].count(module["text"]), 1)
-        self.assertIn("自订查资料对白", plain["content"])
-        edits["image_lookup"] = {"text": "自订找图对白"}
-        custom = simulate(validate(config(b_edits=dumps(edits))))
-        self.assertEqual(guide_text(custom).count("自订找图对白"), 1)
-        self.assertNotIn(module["text"], guide_text(custom))
-        edits["image_lookup"]["enabled"] = False
-        off = simulate(validate(config(b_edits=dumps(edits))))
-        self.assertNotIn("自订找图对白", guide_text(off))
-        self.assertIn("自订查资料对白", guide_text(off))
-        self.assertIn(INDEX["media_guide"]["text"], guide_text(off))
-        self.assertEqual(active["schema"], off["schema"])
-
-    def test_lookup_modules_keep_their_intro_when_enabled_alone(self):
-        for key in ("web_lookup", "image_lookup"):
-            with self.subTest(key=key):
-                edits = {
-                    k: {"enabled": False} for k in INDEX if k not in ("continue", key)
-                }
-                text = guide_text(simulate(config(b_edits=dumps(edits))))
-                self.assertIn(INDEX["continue"]["text"], text)
-                self.assertEqual(text.count(INDEX[key]["text"]), 1)
-
-    def test_media_guide(self):
-        active = simulate(config())
-        text = guide_text(active)
-        module = INDEX["media_guide"]
-        self.assertLess(text.index(INDEX["tools"]["text"]), text.index(module["text"]))
-        self.assertLess(text.index(module["text"]), text.index(INDEX["format"]["text"]))
-        self.assertTrue(active["stats"]["media_guide"])
-        # Reaction tag format lives in say.tool_summary schema instead of the opening text.
-        t_on = Turn(config(), "demo", {"chat": "群聊"}, [], "cid", None)
-        Preset().project(t_on, [{"role": "user", "content": "看图"}], True)
-        self.assertIn(
-            "【图像1感受】",
-            reply_tool(t_on).parameters["properties"]["tool_summary"]["description"],
-        )
-        edits = {"media_guide": {"text": "自订视听对白"}}
-        custom = simulate(validate(config(b_edits=dumps(edits))))
-        self.assertIn("自订视听对白", guide_text(custom))
-        self.assertNotIn(module["text"], guide_text(custom))
-        edits["media_guide"]["enabled"] = False
-        off = simulate(config(b_edits=dumps(edits)))
-        self.assertEqual(active["schema"], off["schema"])
-        for r in (
-            off,
-            simulate(config(structured=False)),
-        ):
-            self.assertNotIn("media_guide", r["stats"])
-            self.assertNotIn("自订视听对白", dumps(r["messages"]))
-            self.assertNotIn(module["title"], dumps(r["messages"]))
-
-    def test_message_habits(self):
-        m = INDEX["message_habits"]
-        result = simulate(config())
-        text = guide_text(result)
-        self.assertLess(text.index(INDEX["length"]["text"]), text.index(m["text"]))
-        self.assertLess(text.index(m["text"]), text.index(INDEX["end"]["text"]))
-        self.assertEqual(result["stats"]["message_habits"], "mixed")
-        for part in (m["text"], m["before_tool"]):
-            self.assertEqual(text.count(part), 1)
-        # Turning off tool chatter keeps the final QQ bubbles.
-        quiet = simulate(config(intermediate_reply=False))
-        self.assertEqual(quiet["stats"]["message_habits"], "final")
-        self.assertIn(m["text"], guide_text(quiet))
-        self.assertNotIn(m["before_tool"], guide_text(quiet))
-        self.assertEqual(quiet["schema"], result["schema"])
-
-    def test_habits_scope_and_overrides(self):
-        edits = {"message_habits": {"text": "自订节奏", "before_tool": "自订接话"}}
-        values = config(b_edits=dumps(edits))
-        text = guide_text(simulate(validate(values)))
-        self.assertIn("自订节奏", text)
-        self.assertIn("自订接话", text)
-        self.assertNotIn(INDEX["message_habits"]["before_tool"], text)
-        edits["message_habits"]["enabled"] = False
-        off = simulate(config(b_edits=dumps(edits)))
-        self.assertEqual(simulate(config())["schema"], off["schema"])
-        for r in (
-            off,
-            simulate({**values, "structured": False}),
-        ):
-            self.assertNotIn("message_habits", r["stats"])
-            for s in ("自订节奏", "自订接话"):
-                self.assertNotIn(s, dumps(r["messages"]))
-
-    def test_habits_follow_request_and_frozen_prefix(self):
-        turn = Turn(config(), "demo", {"chat": "私聊"}, [], "test", None)
-        p = Preset()
-        msg = [{"role": "user", "content": "好久不见"}]
-        # A request without a runnable say acknowledgement can only speak at the end.
-        quiet = p.project(turn, msg, True)
-        old = turn.base_key
-        self.assertEqual(turn.stats["message_habits"], "final")
-        self.assertIn("优先一句一个气泡", reply_tool(turn).description)
-        self.assertNotIn(
-            INDEX["message_habits"]["before_tool"], guide_text({"messages": quiet})
-        )
-        turn.say = SayTool()
-        first = p.project(turn, msg, True)
-        self.assertNotEqual(old, turn.base_key)
-        self.assertEqual(turn.stats["message_habits"], "mixed")
-        self.assertIn(
-            INDEX["message_habits"]["before_tool"], guide_text({"messages": first})
-        )
-        self.assertEqual(first, p.project(turn, msg, True))
-        self.assertEqual(turn.stats["baseline"], "reused")
-        fallback = p.project(turn, msg, True, context_tools=False)
-        self.assertIn("发消息的习惯", fallback[0]["content"])
-        turn.config["b_edits"] = dumps({"message_habits": {"enabled": False}})
-        disabled = p.project(turn, msg, True)
-        self.assertEqual(turn.stats["baseline"], "changed")
-        self.assertNotIn("message_habits", turn.stats)
-        self.assertNotIn("发消息的习惯", dumps(disabled))
-
-    def test_custom_guide_layout_and_plain_fallback(self):
-        edits = {
-            "custom_1": {"title": "称呼", "text": "|小猫之神|称呼示例"},
-            "custom_2": {"title": "道别", "text": "道别测试甲乙丙"},
-            "custom_3": {"title": "停用", "text": "不出现", "enabled": False},
-            "summon": {"text": "已有开场改写"},
-            "_layout": {
-                "opening": ["gift", "custom_1", "promise"],
-                "rules": ["custom_3", "summon"],
-                "tail": ["return", "custom_2"],
-            },
+        message = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "附件问题"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "https://example.invalid/photo.jpg"},
+                },
+                {"type": "text", "text": "补充说明"},
+            ],
         }
-        values = validate(config(b_edits=dumps(edits)))
-        result = simulate(values, demo=True)
-        text = guide_text(result)
-        self.assertLess(text.index("神明的礼物"), text.index("【猫神 · 称呼】"))
-        self.assertLess(text.index("称呼示例"), text.index("小鱼干的约定"))
-        self.assertLess(text.index("共同经历"), text.index("已有开场改写"))
-        self.assertLess(text.index("已有开场改写"), text.index("读完记录"))
-        self.assertEqual(text.count("已有开场改写"), 1)
-        self.assertNotIn("不出现", text)
-        self.assertEqual(result["stats"]["b_skipped"], {"custom_3": "手动关闭"})
-        self.assertEqual(
-            result["messages"][-3]["content"],
-            INDEX["return"]["text"] + "\n\n道别测试甲乙丙",
-        )
-        plain = simulate(dict(values, structured=False), demo=True)
-        self.assertIn("称呼示例", plain["messages"][0]["content"])
-        self.assertNotIn("神明的礼物", plain["messages"][0]["content"])
-        self.assertEqual(dumps(plain["messages"]).count("道别测试甲乙丙"), 1)
-        self.assertNotIn("称呼示例", guide_text(simulate(config())))
+        for native in (True, False):
+            t = Turn(config(), "demo", {}, [], "cid", None)
+            result = Preset().project(t, [message], native)
+            self.ordered(
+                result, ["对话丙", "附件问题", "photo.jpg", "补充说明", "格式丁"]
+            )
+            self.assertIn("附件问题", describe({"contexts": result})["question"])
 
-    def test_reorder_keeps_conditions_and_unlisted_builtins(self):
-        edits = {k: {"enabled": False} for k in INDEX["style"]["children"]}
-        edits["_layout"] = {"persona": ["voice", "style", "group", "examples"]}
-        turn = Turn(
-            config(b_edits=dumps(edits)), "demo", {"chat": "私聊"}, [], "", None
+    def test_examples_memory_dedup_and_static_reuse(self):
+        values = config(world="背景甲")
+        demo = preview(
+            {
+                "values": values,
+                "demo": True,
+                "messages": ["本轮测试"],
+                "memory": "模拟记忆",
+                "repeat": True,
+            }
         )
-        slots, skipped = assemble(turn, [])
-        self.assertEqual(skipped["style"], "组内无生效内容")
-        self.assertEqual(skipped["group"], "本轮条件不满足")
-        self.assertEqual(skipped["examples"], "本轮条件不满足")
-        self.assertIn(INDEX["persona"]["text"], slots["persona"])
-        self.assertNotIn(INDEX["style"]["text"], slots["persona"])
-        edits["voice"]["enabled"] = True
-        turn.config["b_edits"] = dumps(edits)
-        slots, skipped = assemble(turn, [])
-        self.assertNotIn("style", skipped)
-        self.assertLess(
-            slots["persona"].index("因人接话"), slots["persona"].index("文风问答")
+        self.ordered(
+            demo["messages"],
+            [
+                "开场甲",
+                "晚安啦",
+                "背景甲",
+                "回忆乙",
+                "模拟记忆",
+                "对话丙",
+                "周五在哪排练",
+                "本轮测试",
+                "格式丁",
+            ],
         )
-        self.assertNotIn("因人接话", slots["rules"])
+        self.assertEqual(demo["stats"]["duplicates"], 1)
+        p = Preset()
+        t = Turn(values, "session", {}, [], "cid", None)
+        for marker in ("第一次召回", "第二次召回"):
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "当轮消息"},
+                        {
+                            "type": "text",
+                            "_no_save": True,
+                            "text": "<memory_briefing>" + marker,
+                        },
+                    ],
+                }
+            ]
+            result = p.project(t, messages, True)
+            self.assertEqual(dumps(result).count(marker), 1)
+        self.assertEqual(t.stats["baseline"], "reused")
+        self.assertNotIn("第一次召回", dumps(result))
+        self.assertNotIn("第二次召回", str(p.bases))
+        t.config["guide_entries"] = "{}"
+        self.assertNotIn("【猫神 ·", dumps(p.project(t, messages, True)))
+        self.assertEqual(t.stats["baseline"], "changed")
+
+    def test_moves_switches_and_deletion_do_not_change_tools(self):
+        obj = entries()
+        obj["_layout"] = {"memory": ["custom_c", "custom_a", "custom_d", "custom_b"]}
+        obj["custom_d"]["enabled"] = False
+        obj["custom_a"]["title"] = "召唤术"
+        cfg = config(guide_entries=dumps(obj))
+        a = preview({"values": cfg, "messages": ["问题甲"]})
+        b = preview({"values": DEFAULTS, "messages": ["问题甲"]})
+        self.ordered(a["messages"], ["对话丙", "开场甲", "回忆乙", "问题甲"])
+        self.assertNotIn("格式丁", dumps(a["messages"]))
+        self.assertEqual(a["stats"]["b_skipped"], {"custom_d": "手动关闭"})
+        self.assertEqual(a["schema"], b["schema"])
+        self.assertEqual(a["context_schema"], b["context_schema"])
 
     def test_long_guide_entries_reach_preview_intact(self):
-        edits = {
-            "gift": {"text": "礼" * 8001},
-            "message_habits": {"before_tool": "等" * 8001},
-            "custom_1": {"title": "称呼", "text": "好" * 40000 + "结束"},
-            "_layout": {"opening": ["custom_1"]},
-        }
-        text = guide_text(simulate(validate(config(b_edits=dumps(edits)))))
-        self.assertIn(edits["gift"]["text"], text)
-        self.assertIn(edits["message_habits"]["before_tool"], text)
-        self.assertIn(edits["custom_1"]["text"], text)
+        obj = entries()
+        obj["custom_d"]["text"] = "好" * 40000 + "结束"
+        cfg = config(guide_entries=dumps(obj))
+        result = preview({"values": cfg, "messages": ["问题"]})
+        self.assertIn(obj["custom_d"]["text"], dumps(result["messages"]))
 
     def test_bad_layouts_and_custom_records(self):
         entry = {"title": "称呼", "text": "你好"}
         for layout in [
             [],
             {},
-            {"unknown": ["custom_1"]},
-            {"rules": "custom_1"},
-            {"rules": ["custom_1", "unknown"]},
-            {"rules": ["custom_1", "summon"], "tail": ["summon"]},
-            {"rules": ["custom_1", "custom_1"]},
-            {"opening": [{}]},
+            {"other": ["custom_1"]},
+            {"memory": "custom_1"},
+            {"opening": ["custom_1", "unknown"]},
+            {"opening": ["custom_1"], "format": ["custom_1"]},
+            {"history": [{}]},
         ]:
             with self.subTest(layout=layout), self.assertRaises(ValueError):
-                validate(config(b_edits=dumps({"custom_1": entry, "_layout": layout})))
+                config(guide_entries=dumps({"custom_1": entry, "_layout": layout}))
         for bad in [
             None,
             {},
             {"title": "空"},
-            dict(entry, title="召唤术"),
             dict(entry, title=" 重复"),
-            dict(entry, title="【换行】\n"),
+            dict(entry, title="【换行】\\n"),
             dict(entry, title="长" * 41),
             dict(entry, text="{{user}}"),
             dict(entry, text=" "),
@@ -355,40 +267,21 @@ class GuideChecks(unittest.TestCase):
             dict(entry, before_tool="隐藏段落"),
         ]:
             with self.subTest(bad=str(bad)[:30]), self.assertRaises(ValueError):
-                validate(
-                    config(
-                        b_edits=dumps(
-                            {"custom_1": bad, "_layout": {"tail": ["custom_1"]}}
-                        )
+                config(
+                    guide_entries=dumps(
+                        {"custom_1": bad, "_layout": {"format": ["custom_1"]}}
                     )
                 )
         with self.assertRaises(ValueError):
-            validate(
-                config(
-                    b_edits=dumps(
-                        {
-                            "custom_1": entry,
-                            "custom_2": entry,
-                            "_layout": {"tail": ["custom_1", "custom_2"]},
-                        }
-                    )
+            config(
+                guide_entries=dumps(
+                    {
+                        "custom_1": entry,
+                        "custom_2": entry,
+                        "_layout": {"format": ["custom_1", "custom_2"]},
+                    }
                 )
             )
-
-    def test_bad_drafts(self):
-        for v in [
-            "[",
-            "null",
-            "[]",
-            '{"unknown":{}}',
-            '{"gift":false}',
-            '{"gift":{"before_tool":"越界"}}',
-            '{"message_habits":{"before_tool":" "}}',
-            '{"message_habits":{"before_tool":"{{history}}"}}',
-            '{"message_habits":{"before_tool":true}}',
-            '{"gift":{"enabled":0}}',
-            '{"gift":{"text":" "}}',
-            '{"gift":{"text":"{{history}}"}}',
-        ]:
-            with self.subTest(v=v[:20]), self.assertRaises(ValueError):
-                validate(config(b_edits=v))
+        for raw in ("[", "null", "[]", '{"summon":{"text":"旧"}}'):
+            with self.assertRaises(ValueError):
+                config(guide_entries=raw)

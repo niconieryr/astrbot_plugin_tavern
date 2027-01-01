@@ -584,7 +584,52 @@ main,
   display: flex;
   justify-content: space-between;
   border-radius: 6px;
+  align-items: center;
+  padding: 3px 0;
 }
+.slot-cap .section-title,
+.guide-step-name {
+  flex: 1;
+  justify-content: flex-start;
+  font-weight: 650;
+  color: var(--ink);
+}
+.slot-cap .section-title[aria-current] {
+  color: var(--accent);
+  background: var(--tint);
+}
+button.guide-boundary {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+  min-height: 30px;
+}
+.guide-boundary .ico, .guide-inject .ico { width: 15px; }
+.guide-start { display: flex; flex-direction: column; gap: 12px; }
+.guide-create { border: 1px dashed var(--rim); color: var(--accent); padding: 13px; }
+.guide-note {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 20px;
+}
+.guide-note .row, .guide-inject .row { justify-content: flex-start; }
+.guide-note .row { margin-bottom: 8px; color: var(--ok); }
+.guide-note ul { padding-left: 22px; line-height: 2.2; }
+.guide-note li::marker { color: var(--sea); }
+.guide-step { margin-top: 12px; }
+button.guide-step-name { width: 100%; padding: 7px 0; margin-bottom: 4px; }
+.guide-inject {
+  border-left: 2px solid var(--sea);
+  padding: 9px 14px;
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+  color: var(--ok);
+  font-size: 13px;
+}
+.guide-inject p { margin-top: 4px; font-size: 12px; }
 .slot-cap.dropping {
   color: var(--accent);
   background: var(--tint);

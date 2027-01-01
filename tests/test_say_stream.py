@@ -360,7 +360,12 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         req = ProviderRequest(prompt="问一下", func_tool=tools)
         req.conversation = SimpleNamespace(cid="demo", token_usage=0)
         turn = Turn(
-            dict(force_reply=True, inspect_body=True, summaries="必填"),
+            dict(
+                force_reply=True,
+                inspect_body=True,
+                summaries="必填",
+                guide_entries='{"_layout":{"opening":["custom_0"],"memory":["custom_1"],"history":["custom_2"],"format":["custom_3"]},"custom_0":{"title":"条目0","text":"起点甲"},"custom_1":{"title":"条目1","text":"起点乙"},"custom_2":{"title":"条目2","text":"起点丙"},"custom_3":{"title":"条目3","text":"末尾丁"}}',
+            ),
             "demo",
             {"name": "小雨"},
             req.extra_user_content_parts,
@@ -431,8 +436,12 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
             tools_text = str(wire.get("tools"))
-            self.assertEqual(text.count("【猫神 · 发消息的习惯】"), 1)
-            self.assertEqual(text.count("【猫神 · 安安的眼睛和耳朵】"), 1)
+            markers = ["起点甲", "起点乙", "起点丙", "问一下", "末尾丁"]
+            for token in markers:
+                self.assertEqual(text.count(token), 1)
+            offsets = [text.index(token) for token in markers]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertNotIn("【猫神 · 发消息的习惯】", text)
             if structured_media:
                 declaration = next(
                     d

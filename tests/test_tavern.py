@@ -47,10 +47,9 @@ class PresetTests(unittest.TestCase):
         init = json.loads(a[3]["content"])
         self.assertEqual(init["context"], "init_world")
         self.assertIn("当前人设", init["instructions"])
-        self.assertIn("|小猫之神|", init["instructions"])
-        self.assertIn("小鱼干", init["guide_rules"])
-        self.assertTrue(init["instructions"].startswith("【猫神 · 召唤术】"))
-        self.assertIn("|夏目安安|", a[-3]["content"])
+        self.assertNotIn("【猫神 ·", dumps(a))
+        self.assertNotIn("guide_rules", init)
+        self.assertNotIn("guide_format", dumps(a))
         self.assertEqual(dumps(a).count("独一份的新问题"), 1)
         self.assertEqual(
             json.loads(a[4]["tool_calls"][0]["function"]["arguments"])["text"],
@@ -60,14 +59,14 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(original, history)
 
     def test_custom_and_reset(self):
-        x = turn(b_edits='{"summon":{"text":"头部"},"return":{"text":"尾部"}}')
+        x = turn(
+            guide_entries='{"_layout":{"opening":["custom_0"],"format":["custom_1"]},"custom_0":{"title":"条目0","text":"头部"},"custom_1":{"title":"条目1","text":"尾部"}}'
+        )
         r = Preset().project(x, [user("消息")], False)
         self.assertIn("头部", r[0]["content"])
-        self.assertEqual(read(r[1], -1)["guide_end"], "尾部")
-        x.config["b_edits"] = "{}"
-        self.assertIn(
-            "|小猫之神|", Preset().project(x, [user("x")], False)[0]["content"]
-        )
+        self.assertIn("尾部", read(r[1], -1)["guide_format"])
+        x.config["guide_entries"] = "{}"
+        self.assertNotIn("【猫神 ·", dumps(Preset().project(x, [user("x")], False)))
 
     def test_modes(self):
         cfg = {"routes": "群:111=A\n私:111=B\n群:222=关闭", "mode": "B 猫神引导"}
@@ -112,7 +111,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(a[0]["answer"], "真实小总结")
         self.assertEqual(a[1]["answer"], "回答1")
         self.assertEqual(json.loads(r[3]["content"])["user_input"], "问题12")
-        self.assertEqual(len(r), 23)
+        self.assertEqual(len(r), 22)
         x.scope = "other"
         self.assertNotIn("真实小总结", dumps(p.project(x, h + [user("现在")], True)))
 
@@ -247,7 +246,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         b = Bridge()
         p = Fake()
         original = p.text_chat
-        a, c = turn(p, b_edits='{"summon":{"text":"自订对白"}}'), turn(p)
+        a, c = (
+            turn(
+                p,
+                guide_entries='{"_layout":{"opening":["custom_0"]},"custom_0":{"title":"条目0","text":"自订对白"}}',
+            ),
+            turn(p),
+        )
         self.assertTrue(b.start(a) and b.start(c))
         tools = ToolSet(
             tools=[

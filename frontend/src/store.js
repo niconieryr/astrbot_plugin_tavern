@@ -1,14 +1,14 @@
 import { computed, reactive, shallowReactive, shallowRef, ref, watch, nextTick } from 'vue'
 import { animate } from 'motion-v'
 import { bridge } from './common'
-import { parseGuide, catalogue, withLayout, guideDiff, place } from './guide'
+import { slots, parseGuide, catalogue, withLayout, guideDiff, place } from './guide'
 export const snapshot = shallowRef(null)
 // Replace list fields as a whole. AstrBot's postMessage bridge cannot clone Vue proxies.
 export const draft = shallowReactive({})
 export const ui = reactive({
   page: 'trace',
   traceTarget: null,
-  module: 'message_habits',
+  module: 'opening',
   data: 'entries',
   policy: 'backend',
   busy: false,
@@ -72,7 +72,7 @@ export const fields = {
   inspect_body: '记录详情',
   url_context_proxy_port: 'Google 跳转解析代理端口',
   extra: '末尾提醒',
-  b_edits: '模块修改',
+  guide_entries: '猫神引导',
 }
 const key = 'tavern-ui:'
 export function preference(name, fallback) {
@@ -122,45 +122,41 @@ export function notify(t) {
 export function ask(text, action) {
   ui.confirm = { text, action }
 }
-const builtins = computed(() => snapshot.value?.modules || [])
-const savedGuide = computed(() => parseGuide(snapshot.value?.values.b_edits, builtins.value))
-export const edits = computed(() => parseGuide(draft.b_edits, builtins.value))
-export const mods = computed(() => catalogue(builtins.value, edits.value))
-export const source = (m, k = 'text') => edits.value?.[m.id]?.[k] ?? m[k]
+const savedGuide = computed(() => parseGuide(snapshot.value?.values.guide_entries))
+export const edits = computed(() => parseGuide(draft.guide_entries))
+export const mods = computed(() => catalogue(edits.value))
 export function patch(m, k, v) {
-  const obj = { ...edits.value },
-    record = { ...obj[m.id], [k]: v }
-  if (k === 'enabled' ? v === true : !m.custom && v === m[k]) delete record[k]
-  if (Object.keys(record).length) obj[m.id] = record
-  else delete obj[m.id]
+  const obj = { ...edits.value, [m.id]: { ...edits.value[m.id], [k]: v } }
+  if (k === 'enabled' && v === true) delete obj[m.id].enabled
   applyEdits(obj)
 }
 function diffGuide(obj) {
-  return guideDiff(builtins.value, snapshot.value.slots, savedGuide.value, obj, applyEdits)
+  return guideDiff(snapshot.value.slots, savedGuide.value, obj, applyEdits)
 }
 function applyEdits(obj) {
-  draft.b_edits = diffGuide(obj).length ? JSON.stringify(obj) : snapshot.value.values.b_edits
+  draft.guide_entries = diffGuide(obj).length
+    ? JSON.stringify(obj)
+    : snapshot.value.values.guide_entries
 }
-export function addEntry(after) {
+export function addEntry(slot, after) {
   const id = 'custom_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
   let title = '新词条'
   for (let n = 2; mods.value.some((m) => m.title === title); n++) title = '新词条 ' + n
   const obj = { ...edits.value, [id]: { title, text: '' } }
-  const i = mods.value.indexOf(after) + 1
-  const list = place(mods.value, { id }, after.slot, mods.value[i]?.id)
-  applyEdits(withLayout(builtins.value, obj, list))
+  const next = after ? mods.value[mods.value.indexOf(after) + 1] : null
+  const list = place(mods.value, { id }, slot, next?.id)
+  applyEdits(withLayout(obj, list))
   return id
 }
 export function moveEntry(m, slot, before) {
   const list = place(mods.value, m, slot, before)
-  applyEdits(withLayout(builtins.value, edits.value, list))
+  applyEdits(withLayout(edits.value, list))
 }
 export function removeEntry(m) {
-  if (!m.custom) return
   const obj = { ...edits.value }
   delete obj[m.id]
   const list = mods.value.filter((v) => v.id !== m.id)
-  applyEdits(withLayout(builtins.value, obj, list))
+  applyEdits(withLayout(obj, list))
 }
 export function changed(key) {
   const saved = snapshot.value.values[key]
@@ -176,7 +172,7 @@ export const changes = computed(() => {
   const list = []
   for (const k of Object.keys(old)) {
     if (!changed(k)) continue
-    if (k === 'b_edits' && edits.value && savedGuide.value) {
+    if (k === 'guide_entries' && edits.value && savedGuide.value) {
       list.push(...diffGuide(edits.value))
     } else
       list.push({
@@ -200,11 +196,18 @@ export async function sync(save = false, confirmed = false) {
     const data = save
       ? await bridge.apiPost('save', { values: { ...draft }, revision: snapshot.value.revision })
       : await bridge.apiGet('settings')
-    if (!data?.values || !data.modules?.length || !data.revision)
+    if (
+      !data?.values ||
+      !data.revision ||
+      !slots.every(
+        (s) => data.slots?.[s] && (s === 'format' || data.injections?.[s]?.items?.length),
+      )
+    )
       throw Error('配置不完整，请刷新后重试。')
     snapshot.value = data
     Object.assign(draft, data.values)
-    if (!mods.value.some((m) => m.id === ui.module)) ui.module = mods.value[0].id
+    if (!slots.includes(ui.module) && !mods.value.some((m) => m.id === ui.module))
+      ui.module = slots[0]
     ui.review = false
     if (save) notify('已保存，下次请求生效。')
   } catch (e) {
@@ -259,7 +262,10 @@ export async function simulate(compare = false) {
   const data = { ...rest, messages: [...history.flat(), latest] }
   const post = (values) => bridge.apiPost('preview', { ...data, values: { ...values } })
   try {
-    const [next, prev] = await Promise.all([post(draft), compare ? post(snapshot.value.values) : null])
+    const [next, prev] = await Promise.all([
+      post(draft),
+      compare ? post(snapshot.value.values) : null,
+    ])
     if (id !== request) return
     run.value = next
     baseline.value = prev

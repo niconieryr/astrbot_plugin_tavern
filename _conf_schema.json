@@ -50,9 +50,16 @@
   },
   "b_edits": {
     "type": "text",
-    "description": "猫神引导 · 模块修改记录",
+    "description": "旧版猫神引导备份",
     "default": "{}",
-    "hint": "由安安酒馆页面管理，保存自定义词条、排版、开关和改写的对白。"
+    "invisible": true,
+    "hint": "仅保留旧记录和媒体感受回放偏好，旧词条不会注入。"
+  },
+  "guide_entries": {
+    "type": "text",
+    "description": "猫神引导 · 自定义词条",
+    "default": "{}",
+    "hint": "请在安安酒馆的猫神引导页面按位置添加词条。四个分区默认为空。"
   },
   "world": {
     "type": "text",
@@ -190,7 +197,7 @@
     "type": "bool",
     "description": "分离临时记忆",
     "default": true,
-    "hint": "将临时记忆和插件资料去重后放入末尾同步区。"
+    "hint": "猫神引导将自动召回的记忆去重后放在聊天记录之前，其他临时资料仍在末尾同步。"
   },
   "delta": {
     "type":"bool",

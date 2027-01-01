@@ -94,15 +94,15 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(name, TURN)
         return plugin, turn
 
-    async def test_invalid_edits_use_builtin_modules_only_for_this_request(self):
+    async def test_invalid_entries_skip_guide_only_for_this_request(self):
         plugin, turn = await self.prepare(
-            b_edits="[", b_modules=False, guide_b="旧文案"
+            guide_entries="[", b_modules=False, guide_b="旧文案"
         )
         result = plugin.bridge.preset.project(turn, [user()], True)
         init = json.loads(result[3]["content"])
-        self.assertIn("【猫神 · 召唤术】", init["instructions"])
+        self.assertNotIn("【猫神 ·", init["instructions"])
         self.assertNotIn("旧文案", str(result))
-        self.assertEqual(plugin.config["b_edits"], "[")
+        self.assertEqual(plugin.config["guide_entries"], "[")
 
     async def test_delayed_event_and_replay_across_midnight(self):
         plugin, t = await self.prepare()

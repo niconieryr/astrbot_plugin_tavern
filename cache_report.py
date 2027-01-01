@@ -4,6 +4,8 @@ import json
 
 FIELDS = {
     "instructions": "初始设定",
+    "guide_history": "聊天记录之前",
+    "guide_format": "格式要求",
     "guide_rules": "猫神引导对白",
     "archived_chapters": "历史归档",
     "user_input": "用户正文",
@@ -121,8 +123,12 @@ def compare(previous, current):
     bases = [extract(rows, "初始设定") for rows in (rows_a, rows_b)]
     if any(bases):
         checks["base"] = [
-            (p.get("instructions"), p.get("guide_rules")) for p in bases[0]
-        ] == [(p.get("instructions"), p.get("guide_rules")) for p in bases[1]]
+            (p.get("instructions"), p.get("guide_rules"), p.get("guide_history"))
+            for p in bases[0]
+        ] == [
+            (p.get("instructions"), p.get("guide_rules"), p.get("guide_history"))
+            for p in bases[1]
+        ]
         checks["archive"] = [p.get("archived_chapters") for p in bases[0]] == [
             p.get("archived_chapters") for p in bases[1]
         ]

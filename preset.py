@@ -27,7 +27,7 @@ from .context_policy import (
 from .metrics import size
 from .pictures import PictureIndex, record_images, search_images
 from . import visuals
-from .guides import SLOTS, assemble
+from .guides import SLOTS, assemble, media_reactions
 from .speech import (
     SAY,
     drop_echo,
@@ -37,7 +37,8 @@ from .followups import mark_batches, bind_batches, entries_for
 SCHEMA = json.loads(
     Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf-8")
 )
-DEFAULTS = {k: v["default"] for k, v in SCHEMA.items()}
+# Keep the pre-1.58 record in AstrBot config, outside editable panel drafts.
+DEFAULTS = {k: v["default"] for k, v in SCHEMA.items() if k != "b_edits"}
 LEVELS = {"短": (2, 4), "标准": (4, 8), "高": (8, 12), "超高": (12, 16)}
 MEDIA = re.compile(r"\[nm:[0-9a-f]{32}\]")
 SKILLS_DISABLED = re.compile(
@@ -652,15 +653,11 @@ class Preset:
             skipped = {}
             examples = []
         else:
-            slots, skipped = assemble(turn, examples)
+            slots, skipped = assemble(config)
         stats["b_skipped"] = skipped
-        habits = "message_habits" not in skipped
         fmt = PLAIN
-        if turn.structured and not turn.use_st:
-            if "media_guide" not in skipped:
-                stats["media_guide"] = True
-            if habits:
-                stats["message_habits"] = "mixed" if turn.say else "final"
+        if turn.structured and not turn.use_st and media_reactions(config):
+            stats["media_guide"] = True
         example_block = (
             (
                 "以下示例只供模仿说话风格，不是聊天历史或真实经历。\n<style_examples>\n"
@@ -681,9 +678,8 @@ class Preset:
                 base_text,
                 flags=re.DOTALL,
             ).strip()
-        # Keep the rule dialogue in the existing baseline fingerprint. It
-        # follows archives inside init_world, not in a model chat message.
-        intro, tail = slots["rules"], slots["tail"]
+        # Cache only static text. Never keep recalled memories in the baseline.
+        intro, tail = slots["history"], slots["format"]
         instructions = [
             "" if turn.structured or turn.use_st else IDENTITY,
             "" if turn.structured else fmt,
@@ -691,15 +687,12 @@ class Preset:
             ("【系统指令】\n" if turn.use_st else "【当前角色设定】\n") + base_text
             if base_text
             else "",
-            slots["persona"],
             example_block,
-            slots["examples"],
             "【常驻背景】\n" + config["world"] if config.get("world") else "",
-            slots["world"],
-            "" if native else intro,
+            QQ_CONTEXT,
+            slots["memory"],
         ]
         system = "\n\n".join(s for s in instructions if s)
-        system += "\n\n" + QQ_CONTEXT
         if turn.use_st:
             system += (
                 "\n按酒馆设定参与 QQ 对话。user_input 是用户发言，say.text 是历史回复。"
@@ -724,7 +717,8 @@ class Preset:
             (instructions, intro, tail), stats["baseline"] = self.baseline(
                 turn, result[0]["content"], intro, tail, notes, group_base
             )
-            baseline = {"instructions": instructions, **group_base}
+            baseline = {"instructions": instructions}
+            first_input = {}
             result[0]["content"] = CONTEXT_SYSTEM
             result.append(
                 {"role": "user", "content": "请读取 context 中的设定，并继续当前对话。"}
@@ -795,7 +789,9 @@ class Preset:
             "人设与系统": persona_chars,
             "引导与规则": len(system)
             - persona_chars
-            + (len(CONTEXT_SYSTEM) + len(intro) + len(tail) if native else 0)
+            + (len(CONTEXT_SYSTEM) if native else 0)
+            + len(intro)
+            + len(tail)
             + (size(group_base) if native and group_base else 0),
             "历史对话": 0,
             "归档": 0,
@@ -804,6 +800,18 @@ class Preset:
             "临时资料": size(live) if live else 0,
             "末尾同步": 0,
         }
+        # Separate only host-marked memory. Keep the original live dict for
+        # budgeting and diagnostics. SillyTavern owns its own assembly order.
+        memory = (
+            {}
+            if turn.use_st
+            else {
+                key: live[key]
+                for key in ("memory_briefing", "memory_clues")
+                if key in live
+            }
+        )
+        live_sync = {key: val for key, val in live.items() if key not in memory}
         archive = []
         history = []
         previous = {}
@@ -964,8 +972,6 @@ class Preset:
             payload = {k: payload[k] for k in sorted(payload)}
             if i == cutoff and not native:
                 payload["context"] = "init_world"
-                if archive:
-                    payload["archived_chapters"] = archive
             # D0 directives are ephemeral. Replaying them on the following
             # request would change a previously sent user envelope.
             for kind in ("info", "rules"):
@@ -1009,22 +1015,18 @@ class Preset:
                     sync["live_group_state"] = state
                 if config.get("director"):
                     sync["director_note"] = config["director"]
-                if tail and not native:
-                    sync["guide_end"] = tail
                 if config.get("extra"):
                     sync["live_d0_directives"].append(config["extra"])
                 if pictures.command:
                     sync["current_artwork"] = pictures.command
                 pictures.attach_tools(rounds[active_start:], selections)
-            sizes["本轮消息" if latest else "历史对话"] += size(
-                {k: v for k, v in payload.items() if k != "archived_chapters"}
-            )
+            sizes["本轮消息" if latest else "历史对话"] += size(payload)
             if native and initial:
-                # With no history the user's first input belongs to sync only.
+                # Without history defer the current input to the sync boundary.
                 if not latest and i >= active_start:
                     initial_payload = payload
                 elif not latest:
-                    baseline.update(payload)
+                    first_input = payload
                 content = list(rest)
             elif pending_call:
                 history.append(
@@ -1053,12 +1055,20 @@ class Preset:
                             ].pop(name, None)
                 sizes["末尾同步"] = size(sync)
                 if native and initial:
-                    sync.update(payload)
+                    if tail and content:
+                        # Keep multipart input together before the final format.
+                        content.insert(0, {"type": "text", "text": dumps(payload)})
+                    else:
+                        sync.update(payload)
+                # Append format after user input, even without history.
+                synced = {**initial_payload, **sync, **live_sync}
+                if tail:
+                    synced["guide_format"] = tail
                 if not native:
                     content.append(
                         {
                             "type": "text",
-                            "text": dumps({"context": "sync", **sync, **live}),
+                            "text": dumps({"context": "sync", **synced}),
                         }
                     )
             if not latest:
@@ -1070,12 +1080,10 @@ class Preset:
                 # batch. Do not insert another context call between tools.
                 sync_before = len(history) + int(bool(content) and not initial)
             if native and latest:
-                if content and not initial:
+                if content and (not initial or tail):
                     history.append({"role": "user", "content": content})
                     content = []
-                block = context_pair("sync", {**initial_payload, **sync, **live})
-                if tail:
-                    block.insert(0, {"role": "assistant", "content": tail})
+                block = context_pair("sync", synced)
                 at = len(history) if sync_before is None else sync_before
                 history[at:at] = block
             if content:
@@ -1157,20 +1165,32 @@ class Preset:
                 else:
                     collect(start, batch_key)
                     compact.extend(archive[start : start + step])
-            if native:
-                baseline["archived_chapters"] = compact
-            else:
-                first = next(m for m in history if m.get("role") == "user")["content"][
-                    0
-                ]
-                data = json.loads(first["text"])
-                data["archived_chapters"] = compact
-                first["text"] = dumps(data)
+            memory["archived_chapters"] = compact
             sizes["归档"] = size(compact)
+        if intro:
+            memory["guide_history"] = intro
         if native:
-            if intro:
-                baseline["guide_rules"] = intro
-            result.extend(context_pair("init_world", baseline))
+            result.extend(
+                context_pair(
+                    "init_world",
+                    {
+                        **baseline,
+                        **group_base,
+                        **memory,
+                        **first_input,
+                    },
+                )
+            )
+        elif memory:
+            first_part = next(m for m in history if m.get("role") == "user")["content"][
+                0
+            ]
+            data = json.loads(first_part["text"])
+            if turn.use_st:
+                data.update(memory)
+            else:
+                data = {"context": "init_world", **memory, **data}
+            first_part["text"] = dumps(data)
         resolved = []
         for m in history:
             if "slot" not in m:

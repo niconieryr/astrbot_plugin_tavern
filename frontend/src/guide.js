@@ -1,18 +1,9 @@
-// The order follows Preset.project, even if the host sorts JSON object keys.
-export const boundaries = {
-  opening: '当前人设',
-  persona: '人设示例',
-  examples: '常驻背景',
-  world: '历史归档',
-  rules: '真实对话与工具回放',
-  tail: '同步本轮信息',
-}
-export const slots = Object.keys(boundaries)
-const isCustom = (id) => /^custom_[a-z0-9_]{1,48}$/.test(id)
+// Pin the order independently of the host's JSON key ordering.
+export const slots = ['opening', 'memory', 'history', 'format']
 const record = (v) => v && typeof v === 'object' && !Array.isArray(v)
 
-// Check shape here. Allow incomplete names and bodies while typing.
-export function parseGuide(raw, builtins) {
+// Permit blank titles and text while typing. Only the server validates a save.
+export function parseGuide(raw) {
   let obj
   try {
     obj = JSON.parse(raw)
@@ -20,63 +11,43 @@ export function parseGuide(raw, builtins) {
     return null
   }
   if (!record(obj) || ('_layout' in obj && !record(obj._layout))) return null
-  const known = new Map(builtins.map((m) => [m.id, m]))
-  const custom = new Set()
-  for (const [id, patch] of Object.entries(obj)) {
+  const pending = new Set()
+  for (const [id, entry] of Object.entries(obj)) {
     if (id === '_layout') continue
-    if (!record(patch)) return null
-    const m = known.get(id)
-    if (!m) {
-      if (!isCustom(id) || typeof patch.title !== 'string' || typeof patch.text !== 'string')
-        return null
-      custom.add(id)
-    }
-    for (const [k, value] of Object.entries(patch)) {
-      if (k === 'enabled') {
-        if (typeof value !== 'boolean') return null
-      } else if (
-        typeof value !== 'string' ||
-        !(k === 'text' || (m ? k === 'before_tool' && k in m : k === 'title'))
-      )
-        return null
-    }
+    if (
+      !/^custom_[a-z0-9_]{1,48}$/.test(id) ||
+      !record(entry) ||
+      typeof entry.title !== 'string' ||
+      typeof entry.text !== 'string' ||
+      ('enabled' in entry && typeof entry.enabled !== 'boolean') ||
+      Object.keys(entry).some((key) => !['title', 'text', 'enabled'].includes(key))
+    )
+      return null
+    pending.add(id)
   }
-  const placed = new Set()
   for (const [slot, ids] of Object.entries(obj._layout || {})) {
     if (!slots.includes(slot) || !Array.isArray(ids)) return null
-    for (const id of ids) {
-      if (placed.has(id) || (!known.has(id) && !custom.delete(id))) return null
-      placed.add(id)
-    }
+    for (const id of ids) if (!pending.delete(id)) return null
   }
-  return custom.size ? null : obj
+  return pending.size ? null : obj
 }
 
-export function catalogue(builtins, edits) {
-  const layout = edits?._layout
-  if (!layout) return builtins
-  const known = new Map(builtins.map((m) => [m.id, m]))
-  const placed = new Set(Object.values(layout).flat())
-  return slots.flatMap((slot) => [
-    ...(layout[slot] || []).map((id) =>
-      known.has(id)
-        ? { ...known.get(id), slot }
-        : { id, slot, custom: true, group: '自定义', title: edits[id].title },
-    ),
-    ...builtins.filter((m) => m.slot === slot && !placed.has(m.id)),
-  ])
+export function catalogue(edits) {
+  return slots.flatMap((slot) =>
+    (edits?._layout?.[slot] || []).map((id) => ({ id, slot, ...edits[id] })),
+  )
 }
 
 export const slotIds = (list, slot) => list.filter((m) => m.slot === slot).map((m) => m.id)
 
-export function withLayout(builtins, edits, list) {
+export function withLayout(edits, list) {
   const obj = { ...edits }
   const layout = {}
   for (const slot of slots) {
     const ids = slotIds(list, slot)
-    if (ids.length && ids.join() !== slotIds(builtins, slot).join()) layout[slot] = ids
+    if (ids.length) layout[slot] = ids
   }
-  if (Object.keys(layout).length) obj._layout = layout
+  if (list.length) obj._layout = layout
   else delete obj._layout
   return obj
 }
@@ -92,9 +63,9 @@ export function place(list, entry, slot, before) {
   return others
 }
 
-export function guideDiff(builtins, labels, original, edits, apply) {
-  const saved = catalogue(builtins, original)
-  const next = catalogue(builtins, edits)
+export function guideDiff(labels, original, edits, apply) {
+  const saved = catalogue(original)
+  const next = catalogue(edits)
   const changes = []
   const moved = slots.filter((s) => slotIds(saved, s).join() !== slotIds(next, s).join())
   if (moved.length) {
@@ -104,7 +75,7 @@ export function guideDiff(builtins, labels, original, edits, apply) {
         .map((slot) => {
           const items = list.filter((m) => m.slot === slot)
           const lines = items.map((m, i) => {
-            const extra = m.custom && !other[m.id] ? '\n' + values[m.id].text : ''
+            const extra = !other[m.id] ? '\n' + values[m.id].text : ''
             const state = values[m.id]?.enabled === false ? '（关闭）' : ''
             return i + 1 + '. ' + (m.title || '未命名') + state + extra
           })
@@ -118,20 +89,20 @@ export function guideDiff(builtins, labels, original, edits, apply) {
       after: describe(next, edits, original),
       undo: () => {
         const restored = { ...edits }
-        for (const m of next) if (m.custom && !original[m.id]) delete restored[m.id]
-        for (const m of saved) if (m.custom && !edits[m.id]) restored[m.id] = original[m.id]
-        apply(withLayout(builtins, restored, saved))
+        for (const m of next) if (!original[m.id]) delete restored[m.id]
+        for (const m of saved) if (!edits[m.id]) restored[m.id] = original[m.id]
+        apply(withLayout(restored, saved))
       },
     })
   }
-  const names = { title: '标题', enabled: '开关', text: '正文', before_tool: '工具前接话' }
+  const names = { title: '标题', enabled: '开关', text: '正文' }
   for (const m of next) {
-    if (m.custom && !original[m.id]) continue
+    if (!original[m.id]) continue
     for (const [k, name] of Object.entries(names)) {
       const a = original[m.id]?.[k],
         b = edits[m.id]?.[k]
       if (a === b) continue
-      const fallback = k === 'enabled' ? true : m[k]
+      const fallback = k === 'enabled' ? true : ''
       changes.push({
         name: (m.title || '未命名') + ' · ' + name,
         key: m.id + ':' + k,
