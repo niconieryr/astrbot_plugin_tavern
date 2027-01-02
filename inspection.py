@@ -1,8 +1,7 @@
-"""Opt-in local snapshots. Never read headers, query strings or reasoning."""
+"""Opt-in local snapshots. Exclude headers, query strings and provider reasoning."""
 
 import asyncio
 import json
-import re
 import secrets
 import time
 from contextlib import contextmanager, nullcontext, suppress
@@ -10,6 +9,7 @@ from contextvars import ContextVar
 from astrbot.api import logger
 from .cache_report import compare
 from .gallery import request_pictures, turn_gallery
+from .trace_privacy import HIDDEN as HIDDEN, clean, clean_request
 from .trace_store import TraceStore, encode, room_id
 from .input_view import continuations, live_inputs, new_inputs, input_steps
 from .message_time import timing_fields
@@ -17,46 +17,6 @@ from .native_search import Searches, observe_stream, restore_urls
 from .visuals import report as visual_report
 
 _CURRENT = ContextVar("tavern_request", default=None)
-HIDDEN = "〔已隐藏〕"
-SENSITIVE = re.compile(
-    r"authorization|cookie|password|passwd|secret|apikey|accesstoken|refreshtoken|"
-    r"^token$|signature|encrypted|privatekey|headers|fileuri|imageurl|audiourl|"
-    r"inlineData|fileData|serverparts|searchsuggestions|renderedcontent|"
-    r"^think(nya)?$|^reasoning(content)?$|^analysis$|^key$",
-    re.I,
-)
-CREDENTIAL = re.compile(
-    r"""(?i)(\b(?:bearer\s+|(?:password|passwd|api[_-]?key|access[_-]?token|refresh[_-]?token|secret|token|cookie|authorization|thought[_-]?signature|密码)["']?\s*[:=：]\s*["']?(?:bearer\s+)?))[^,\s"'&;}]+"""
-)
-BLOB = re.compile(
-    r"data:[^,\s]{1,100};base64,[A-Za-z0-9+/=_-]+|(?:sk-|AIza)[\w-]{20,}|[A-Za-z0-9+/=_-]{600,}"
-)
-
-
-PRIVATE_TEXT = re.compile(
-    r"<(think|thinking|think_nya|thought|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
-    re.I | re.S,
-)
-
-
-def clean(value, depth=0):
-    if depth > 36:
-        return "〔层级过深〕"
-    if isinstance(value, dict):
-        if value.get("thought") is True or value.get("type") == "think":
-            return HIDDEN
-        return {
-            key: HIDDEN
-            if SENSITIVE.search(re.sub(r"[-_]", "", str(key)))
-            else clean(v, depth + 1)
-            for key, v in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [clean(v, depth + 1) for v in value]
-    if isinstance(value, str):
-        value = PRIVATE_TEXT.sub(HIDDEN, value)
-        return CREDENTIAL.sub(lambda m: m[1] + HIDDEN, BLOB.sub(HIDDEN, value))
-    return value if value is None or type(value) in (int, float, bool) else HIDDEN
 
 
 def chat_identity(turn):
@@ -178,7 +138,7 @@ class Inspector:
                     "contents" in body or "messages" in body
                 ):
                     source = "gemini" if "contents" in body else "openai"
-                    capture.update(source=source, body=clean(body))
+                    capture.update(source=source, body=clean_request(body))
                     capture["pictures"] = []
                     capture["pictures"] = await asyncio.to_thread(
                         request_pictures,
@@ -260,7 +220,7 @@ class Inspector:
                     )
                 except Exception:
                     pass
-                body = clean(
+                body = clean_request(
                     {
                         "contexts": request["contexts"],
                         "tool_choice": request.get("tool_choice", "auto"),
@@ -287,7 +247,7 @@ class Inspector:
                 "source": capture["source"],
                 "model": turn.model.rsplit(":", 1)[0],
                 "request": body,
-                "output": clean(output),
+                "output": output,  # TraceStore sanitizes the complete snapshot before saving.
             }
             extra = list(continuations(request.get("contexts", [])))
             if turn.media_notes and turn.media_notes.rows:

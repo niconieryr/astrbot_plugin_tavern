@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import re
 import sqlite3
 import threading
 import zlib
@@ -13,33 +12,11 @@ from pathlib import Path
 from .input_view import describe, input_steps, new_inputs
 from .message_time import timing_fields, user_time
 from .qq_context import valid_id
+from .trace_privacy import clean_trace
 
 WAKE_INPUT = "【系统触发：安安主动联系，本轮无用户来信】"
 WAKE_SENDER = "酒馆系统触发"
 SUMMARY_STORE_LIMIT = 300
-_HIDDEN_TAG = re.compile(
-    r"<(think|thinking|think_nya|thought|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
-    re.IGNORECASE | re.DOTALL,
-)
-_PRIVATE_KEY = re.compile(r"^think_?nya$|^reasoning(?:_?content)?$|^analysis$", re.IGNORECASE)
-
-
-def _strip_private(value, depth=0):
-    """Defense-in-depth backend stripping before persisting trace payloads."""
-    if depth > 36:
-        return "〔层级过深〕"
-    if isinstance(value, dict):
-        if value.get("thought") is True or value.get("type") == "think":
-            return "〔已隐藏〕"
-        return {
-            key: "〔已隐藏〕" if _PRIVATE_KEY.fullmatch(str(key)) else _strip_private(v, depth + 1)
-            for key, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_strip_private(v, depth + 1) for v in value]
-    if isinstance(value, str) and "<" in value:
-        return _HIDDEN_TAG.sub("〔已隐藏〕", value)
-    return value
 
 
 def room_id(bot, group, sender, scope):
@@ -341,7 +318,7 @@ class TraceStore:
             ]
 
     def save(self, step, data, *, initial=False, room=None, name="", pictures=()):
-        data = _strip_private(data)
+        data = clean_trace(data)
         raw = zlib.compress(encode(data), 1)
         key, uid, idx = step["detail_id"], step["turn_id"], step["step"]
         meta = encode(step)

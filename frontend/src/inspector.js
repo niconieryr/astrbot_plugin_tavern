@@ -1,4 +1,4 @@
-import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from './request-groups.mjs'
+import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle, replyFields } from './request-groups.mjs'
 import { icon, el, bridge, budgetReport, chart } from './common'
 import { afterChat, catalogue, profileById } from './guide'
 
@@ -1056,7 +1056,9 @@ export function attachInspector(go, guides, selectProfile) {
         continue
       }
       if (call.reply) {
-        if (!(call.name === 'soliumbra_say' && call.args?.text === o.visible))
+        if (call.name === 'soliumbra_reply')
+          add('回复参数 · ' + call.name, ...replyFields(call.args))
+        else if (!(call.name === 'soliumbra_say' && call.args?.text === o.visible))
           add('回复参数 · ' + call.name, ['', asText(call.args)])
         continue
       }

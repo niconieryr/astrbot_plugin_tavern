@@ -122,7 +122,7 @@ onMounted(() => {
               draft.inspect_body !== snapshot.values.inspect_body
                 ? '待保存 · 尚未生效'
                 : draft.inspect_body
-                  ? '包含输入、输出与图片'
+                  ? '含输入、输出、think_nya 与图片'
                   : '暂停记录 · 已有记录保留'
             }}</small>
           </Inspector>

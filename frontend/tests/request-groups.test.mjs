@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from '../src/request-groups.mjs'
+import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle, replyFields } from '../src/request-groups.mjs'
+
+test('reply fields keep line breaks and do not invent an omitted think_nya', () => {
+  const game_content = '<game>公开</game>'
+  const think_nya = '样本一\n样本二'
+  assert.deepEqual(replyFields({ think_nya, game_content }), [
+    ['think_nya', think_nya], ['game_content', game_content],
+  ])
+  assert.deepEqual(replyFields({ game_content }), [['game_content', game_content]])
+  for (const [value, display] of [['', '""'], [null, 'null'], ['〔已隐藏〕', '〔已隐藏〕']])
+    assert.deepEqual(replyFields({ think_nya: value }), [['think_nya', display]])
+})
 
 test('ArtRoom uses the mode on new calls and preserves old tool names', () => {
   for (const [mode, label] of [['draw', '画图'], ['selfie', '自拍'], ['edit', '改图']]) {

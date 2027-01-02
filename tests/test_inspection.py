@@ -10,6 +10,7 @@ from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
 from astrbot_plugin_tavern.panel import Panel
 from astrbot_plugin_tavern.preset import Turn
 from astrbot_plugin_tavern.inspection import clean, attach_returns
+from astrbot_plugin_tavern.trace_privacy import HIDDEN, clean_trace
 
 
 def turn(p, scope="demo", active=True):
@@ -53,6 +54,7 @@ class Provider:
             tools_call_name=[NAME],
             tools_call_args=[
                 dict(
+                    think_nya="面板专用样本",
                     game_content="<game>好</game><summary>排练</summary><comment>备注</comment>"
                 )
             ],
@@ -114,6 +116,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(disabled)
         self.assertNotIn("短句", (await self.panel.traces()).body.decode())
+        self.assertNotIn("面板专用样本", str(self.b.inspector.store.feed()))
         for key, text in ((a, "短句甲"), (b, "短句乙")):
             with patch(
                 "astrbot_plugin_tavern.panel.request",
@@ -126,6 +129,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("NEVER", str(d))
                 self.assertEqual(d["request"]["contents"][0]["parts"][0]["text"], text)
                 self.assertIn("排练", d["output"]["calls"][0]["args"]["game_content"])
+                self.assertEqual(d["output"]["calls"][0]["args"]["think_nya"], "面板专用样本")
                 self.assertEqual(d["output"]["visible"], "好")
         self.b.inspector.pause()
         self.assertTrue(self.b.inspector.get(a))
@@ -336,6 +340,40 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(t.stats["matched"], 1)
         self.assertIn("示例", str(projected))
+
+    def test_reply_detail_exception_is_scoped_to_the_declared_field(self):
+        schema = reply_tool(turn(self.p)).parameters
+        decl = dict(name=NAME, parameters=schema)
+        args = dict(think_nya="样本\n第二行", game_content="<game>好</game>")
+        output = dict(
+            calls=[
+                dict(name=NAME, reply=True, args=args),
+                dict(name=NAME, reply=True, args=dict(think_nya="")),
+                dict(name=NAME, reply=True, args=dict(think_nya=None)),
+                dict(name=NAME, reply=True, args={}),
+                dict(name=NAME, reply=True, args=dict(think_nya="token=NEVER")),
+                dict(name=NAME, reply=True, args=dict(think_nya={"text": "NEVER"})),
+                dict(name="other", reply=True, args=args),
+                dict(name=NAME, reply=False, args=args),
+            ]
+        )
+        request = dict(
+            tools=[decl, dict(name="other", parameters=schema)],
+            contexts=[dict(name=NAME, args=args)],
+        )
+        detail = clean_trace(dict(request=request, output=output))
+        tools = detail["request"]["tools"]
+        self.assertEqual(tools[0]["parameters"], schema)
+        self.assertEqual(tools[1]["parameters"]["properties"]["think_nya"], HIDDEN)
+        self.assertEqual(detail["request"]["contexts"][0]["args"]["think_nya"], HIDDEN)
+        values = [c["args"].get("think_nya", "absent") for c in detail["output"]["calls"]]
+        self.assertEqual(
+            values,
+            [args["think_nya"], "", None, "absent", "token=" + HIDDEN, HIDDEN, HIDDEN, HIDDEN],
+        )
+        self.assertEqual(clean_trace(detail), detail)
+        self.assertEqual(clean(args)["think_nya"], HIDDEN)
+        self.assertNotIn("NEVER", str(detail))
 
     def test_cleanup(self):
         data = clean(

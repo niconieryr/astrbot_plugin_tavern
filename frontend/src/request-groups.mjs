@@ -44,6 +44,15 @@ export function pairLatest(calls, returns) {
   return pairs
 }
 
+// Render each model call on its own. Keep absent, empty and null distinguishable.
+export function replyFields(args) {
+  const text = (value) =>
+    typeof value === 'string' && value !== '' ? value : JSON.stringify(value, null, 2)
+  if (!args || typeof args !== 'object' || Array.isArray(args) || !Object.keys(args).length)
+    return [['', text(args)]]
+  return Object.entries(args).map(([key, value]) => [key, text(value)])
+}
+
 export function requestGroups(rows, step) {
   const diff = step.comparison || {}
   const compared = step.step > 1 && Number.isInteger(diff.matched)

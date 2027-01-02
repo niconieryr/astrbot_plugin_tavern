@@ -528,6 +528,23 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         if fallback != "compatible":
             self.assertEqual(self.seen[0]["tools"], self.seen[1]["tools"])
         self.assertGreater(turn.steps[0]["sse_comments"], 0)
+        for i, step in enumerate((turn.steps[0], turn.steps[-1])):
+            saved = bridge.inspector.detail(step["detail_id"])
+            tools = saved["request"]["tools"]
+            declarations = (
+                [t["function"] for t in tools] if saved["source"] == "openai"
+                else [d for t in tools for d in t.get("functionDeclarations", [])]
+            )
+            declaration = next(d for d in declarations if d["name"] == "soliumbra_reply")
+            prop = declaration["parameters"]["properties"]["think_nya"]
+            self.assertIn("<think_nya>", prop["description"])
+            calls = [c["args"] for c in saved["output"]["calls"] if c["reply"]]
+            self.assertEqual(len(calls), 2)
+            if i == 0 or saved["source"] == "openai":
+                self.assertEqual(calls[0]["think_nya"], "private-draft")
+            else:
+                self.assertNotIn("think_nya", calls[0])
+            self.assertNotIn("think_nya", calls[1])
         if fallback:
             self.assertEqual(self.primary_errors, 1)
             self.assertTrue(turn.steps[-1]["fallback"])
@@ -553,6 +570,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("林间公园", turn.media_notes.rows[0]["observation"])
         bridge.finish(turn)
         row = bridge.inspector.store.feed()["turns"][0]
+        self.assertNotIn("private-draft", str(row))
         self.assertEqual(row["tools"], 2)
         self.assertEqual(
             [r["text"] for r in row["speech"]] + [row["answer"]],
@@ -568,6 +586,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             dict(role="user", content="知道了")
         ]
         self.assertNotIn("shy", str(history))
+        self.assertNotIn("private-draft", str(history))
         # Verify the live host transcript retained soliumbra_reply calls in order.
         for sent_text, _ in self.sent:
             self.assertIn(sent_text, str(history))
@@ -576,6 +595,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         nxt = Turn(turn.config, "demo", turn.sender, [], "demo", provider)
         replay = bridge.preset.project(nxt, history, True)
         self.assertNotIn("shy", str(replay))
+        self.assertNotIn("private-draft", str(replay))
         wire = await provider._prepare_conversation(
             {"messages": replay, "model": provider.get_model()}
         )
