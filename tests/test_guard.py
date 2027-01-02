@@ -24,7 +24,7 @@ from astrbot_plugin_tavern.bridge import Bridge, NAME
 from astrbot_plugin_tavern.followups import observe
 from astrbot_plugin_tavern.input_view import new_inputs
 from astrbot_plugin_tavern.preset import dumps, Preset
-from astrbot_plugin_tavern.speech import SAY
+from astrbot_plugin_tavern.speech import REPLY_TOOL, ReplyAckTool
 from test_speech import Provider, calls, make
 
 SECRET = "示例内部草稿"
@@ -58,7 +58,19 @@ def incoming(uid, name, text, offset=0):
 
 
 def output():
-    return calls((NAME, dict(text="好呀", summary="商量时间", tool_summary="查了天气")))
+    return calls(
+        (
+            NAME,
+            {
+                "game_content": (
+                    "<game>好呀</game>"
+                    "<summary>商量时间</summary>"
+                    "<comment>仅后台</comment>"
+                    "<tool_summary>查了天气</tool_summary>"
+                )
+            },
+        )
+    )
 
 
 class GuardTests(unittest.IsolatedAsyncioTestCase):
@@ -122,12 +134,12 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(b.close)
             t = make(Provider(), None)
             t.structured = True
-            from astrbot_plugin_tavern.speech import SayTool
-
-            t.say = SayTool()
+            t.say = ReplyAckTool()
             batch = [("search", {}), ("lookup", {})]
             if talk:
-                batch.insert(0, (SAY, {"text": "等等哦"}))
+                batch.insert(
+                    0, (REPLY_TOOL, {"game_content": "<game>等等哦</game>"})
+                )
             r = calls(*batch)
             r.result_chain = MessageChain(chain=[Plain(SECRET), Plain(SECRET)])
             r.reasoning_content = SECRET

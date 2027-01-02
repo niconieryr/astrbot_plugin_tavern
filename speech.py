@@ -39,10 +39,27 @@ def spoken_text(value, *, replay=False):
 
 
 SAY = "say"
+REPLY_TOOL = "soliumbra_reply"
+LEGACY_SAY = SAY
 SAY_SCHEMA = {
     "type": "object",
     "properties": {"text": {"type": "string", "description": "本条要发的聊天原话。"}},
     "required": ["text"],
+}
+REPLY_ACK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "think_nya": {
+            "type": "string",
+            "nullable": True,
+            "description": "可选。内部思考与草稿，严格隔离，不会发到 QQ、历史或日志。",
+        },
+        "game_content": {
+            "type": "string",
+            "description": "承载公开正文与后台附注。",
+        },
+    },
+    "required": ["game_content"],
 }
 SAY_RULE = (
     "只用 say(text) 发言。每次调用发送一条独立 QQ 消息，需要几条就在同一次响应按顺序调用几次，不用等发送确认。"
@@ -81,6 +98,27 @@ class SayTool(FunctionTool):
         return "本条已交给聊天通道，无需重复。完成查询后用 say 作答。"
 
 
+class ReplyAckTool(FunctionTool):
+    """Request-local runner acknowledgement for soliumbra_reply."""
+
+    def __init__(self):
+        super().__init__(
+            name=REPLY_TOOL,
+            description="发送公开回复与后台附注",
+            parameters=REPLY_ACK_SCHEMA,
+        )
+        self.last = ""
+
+    async def call(self, context, **kwargs):
+        if not kwargs.get("game_content"):
+            return "未发送，请勿重复。"
+        return "本条已交给聊天通道，无需重复。如有真实工具结果待返回，完成后再用 soliumbra_reply 提交最终回复与附注。"
+
+
+def is_plugin_reply_tool(tool):
+    return isinstance(tool, (ReplyAckTool, SayTool))
+
+
 def install(turn):
     tools = getattr(turn.request, "func_tool", None)
     if (
@@ -88,12 +126,19 @@ def install(turn):
         or not tools.tools
         or not turn.config.get("structured", True)
         or not turn.config.get("intermediate_reply", True)
-        or tools.get_tool(SAY)
-        or tools.get_tool("soliumbra_reply")
     ):
         return
-    # Never register globally or mutate a persona's shared tool list.
-    turn.request.func_tool = ToolSet(tools=[*tools.tools, SayTool()])
+    use_st = getattr(turn, "use_st", False)
+    if use_st:
+        if tools.get_tool(SAY) or tools.get_tool(REPLY_TOOL):
+            return
+        # Never register globally or mutate a persona's shared tool list.
+        turn.request.func_tool = ToolSet(tools=[*tools.tools, SayTool()])
+        return
+    # Built-in Cat-God mode: never overwrite or shadow a real tool named soliumbra_reply.
+    if tools.get_tool(REPLY_TOOL):
+        return
+    turn.request.func_tool = ToolSet(tools=[*tools.tools, ReplyAckTool()])
 
 
 def drop_echo(msg):
