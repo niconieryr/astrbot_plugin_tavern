@@ -6,7 +6,7 @@
 
 配合 [Native Media](https://github.com/niconieryr/astrbot_plugin_native_media) 1.3.0+、结构化回复和媒体重看，可同时回放图片、工具图片、独立音频和视频片段。建议开启摘要账本和媒体摘要。酒馆按批次管理历史原件。相邻两轮间隔达到 10 分钟时，更早的原件转为摘要。连续聊天中，历史图片每张计 1，音视频每段计 2，累计超过 4 时从最早的轮次开始成批转为摘要。本轮新附件单独计算。回放会增加模型输入用量。
 
-酒馆 1.50.0 配合 Native Media 1.7.0 开启媒体摘要时，最后一次有效的 `say` 可以携带 `media_notes` 数组。每个新附件按本轮编号记录一次，无编号时省略。工具执行结果仍写入 `tool_summary`。两者和正文一起生成，不额外请求模型，媒体字段不发到 QQ。
+配合 Native Media 1.7.0 开启媒体摘要时，内置猫神在 `game_content` 里用 `<media_notes>` 记录本轮新附件。例如 `<media_notes><media id="图像1"><description>窗边的白纸船</description></media></media_notes>`。没有编号时省略。工具执行结果写入 `<tool_summary>`。两者随回复生成，不额外请求模型，媒体字段不发到 QQ。SillyTavern 后端保留 `say.media_notes` 数组。
 
 每项必填本轮 `id`（如「图像1」或「媒体1」）和 `description`（所见所闻）。`recognition` 可记下已辨认的角色、作品或物品名称，存疑时注明，无法辨认时省略。`impression` 可记录一句当时的感受。辨认和描述共同用于回放和记忆检索，感受随「安安的眼睛和耳朵」开关保留。历史附件记录与工具摘要共用工具预算。
 
