@@ -25,7 +25,7 @@ import {
   moveEntry,
   removeEntry,
 } from './store'
-import { slots, available, injectionsAfter, single } from './guide'
+import { slots, afterChat, available, injectionsAfter, single } from './guide'
 
 const query = ref(''),
   view = ref('full')
@@ -444,7 +444,7 @@ function follow() {
       <button class="guide-create" @click="add(section)">
         <Ico name="plus" />添加补充词条
       </button>
-      <p class="hint">聊天记录之后依次注入角色控制、文风要求、额外设定和格式要求。只发送正文。</p>
+      <p class="hint">聊天记录之后依次注入{{ afterChat.map((slot) => snapshot.slots[slot]).join('、') }}。只发送正文。</p>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>

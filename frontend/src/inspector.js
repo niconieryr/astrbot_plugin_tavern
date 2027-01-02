@@ -1,6 +1,8 @@
 import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from './request-groups.mjs'
 import { icon, el, bridge, budgetReport, chart } from './common'
-import { catalogue, profileById } from './guide'
+import { afterChat, catalogue, profileById } from './guide'
+
+const guideFields = new Set(['instructions', 'guide_rules', 'guide_history', ...afterChat.map((slot) => 'guide_' + slot)])
 
 // Keep the incremental log viewer mounted. Histories can be long and contain
 // decoded images, native selections, and partially streamed tool deliveries.
@@ -564,6 +566,7 @@ export function attachInspector(go, guides, selectProfile) {
     const labels = {
       guide_history: '聊天记录之前',
       guide_role: '角色控制',
+      guide_intimacy: '涩涩要求',
       guide_style: '文风要求',
       guide_extra: '额外设定',
       guide_format: '格式要求',
@@ -736,7 +739,7 @@ export function attachInspector(go, guides, selectProfile) {
             v.context === 'sync' ? '末尾同步 · ' : v.context === 'init_world' ? '初始设定 · ' : ''
           if (
             ['init_world', 'sync'].includes(v.context) &&
-            ['instructions', 'guide_rules', 'guide_history', 'guide_role', 'guide_style', 'guide_extra', 'guide_format'].includes(key) &&
+            guideFields.has(key) &&
             typeof value === 'string' &&
             /【(?:猫神|B) · /.test(value)
           ) {

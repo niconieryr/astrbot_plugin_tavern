@@ -7,12 +7,13 @@ SLOTS = {
     "summon": "召唤术",
     "bridge": "衔接",
     "role": "角色控制",
+    "intimacy": "涩涩要求",
     "style": "文风要求",
     "extra": "额外设定",
     "format": "格式要求",
 }
 SINGLE = ("summon", "bridge")
-AFTER_CHAT = ("role", "style", "extra", "format")
+AFTER_CHAT = tuple(slot for slot in SLOTS if slot not in SINGLE)
 INJECTIONS = {
     "persona": {
         "after": "summon",
@@ -113,7 +114,7 @@ def _validate_entries(edits):
         edits["_layout"] = _layout(edits["_layout"])
     bases = edits.get("_bases", {})
     if not isinstance(bases, dict) or bases.keys() - set(AFTER_CHAT):
-        raise ValueError("仅角色控制、文风要求、额外设定和格式要求可以填写基础正文。")
+        raise ValueError("只有聊天记录之后的大类可以填写基础正文。")
     for slot, base in bases.items():
         if (
             not isinstance(base, dict)

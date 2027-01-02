@@ -16,6 +16,7 @@ const labels = {
   summon: '召唤术',
   bridge: '衔接',
   role: '角色控制',
+  intimacy: '涩涩要求',
   style: '文风要求',
   extra: '额外设定',
   format: '格式要求',
@@ -52,6 +53,23 @@ test('legacy entries are the active profile, new ones start empty', () => {
   assert.deepEqual(read(next), next)
   assert.deepEqual(deleteProfile(next, next.profiles[1].id), single)
   assert.equal(deleteProfile(single, single.active), single)
+})
+
+test('a copied guide can add an independent base and multiple options before style', () => {
+  const data = read(pair)
+  const draft = data.profiles[1].entries
+  draft._layout.intimacy = ['custom_c', 'custom_d']
+  draft.custom_c = { title: '第三条', text: '丙' }
+  draft.custom_d = { title: '第四条', text: '丁' }
+  const next = updateProfile(data, copy.id, {
+    entries: withBase(draft, 'intimacy', { text: '基础', enabled: false }),
+  })
+  const loaded = read(next)
+  assert.deepEqual(profileById(loaded).entries, entries)
+  const parts = catalogue(profileById(loaded, copy.id).entries, true)
+  assert.deepEqual(parts.map((m) => m.id), ['intimacy', 'custom_c', 'custom_d', 'custom_b', 'custom_a'])
+  assert.deepEqual(parts.filter((m) => m.enabled !== false).map((m) => m.text), ['丙', '丁', '乙'])
+  assert.match(profileDiff(labels, pair, loaded)[0].name, /涩涩要求 · 基础正文/)
 })
 
 test('copies preserve order and disabled flags and own all their data', () => {

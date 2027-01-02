@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from astrbot_plugin_tavern.guides import SLOTS, active_guide, assemble
+from astrbot_plugin_tavern.guides import AFTER_CHAT, SLOTS, active_guide, assemble
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
 
@@ -62,14 +62,19 @@ class GuideChecks(unittest.TestCase):
             "format": {"text": "格式基础"},
             "extra": {"text": "额外基础"},
             "style": {"text": "文风基础"},
+            "intimacy": {"text": "独立基础"},
             "role": {"text": "角色基础"},
         }
         obj["custom_g"] = {"title": "标题甲", "text": "其他补充"}
         obj["custom_h"] = {"title": "标题乙", "text": "停用内容", "enabled": False}
         obj["_layout"]["role"] = ["custom_g", "custom_h", "custom_c"]
+        obj["custom_i"] = {"title": "标题丙", "text": "选项甲"}
+        obj["custom_j"] = {"title": "标题丁", "text": "选项乙"}
+        obj["_layout"]["intimacy"] = ["custom_j", "custom_i"]
         cfg = config(guide_entries=dumps(obj))
         blocks, skipped = assemble(cfg)
         self.assertEqual(blocks["role"], "角色基础\n\n其他补充\n\n对话丙")
+        self.assertEqual(blocks["intimacy"], "独立基础\n\n选项乙\n\n选项甲")
         self.assertEqual(skipped, {"custom_h": "手动关闭"})
         for native, structured in [(True, True), (False, True), (False, False)]:
             t = Turn(dict(cfg), "session", {}, [], "cid", None)
@@ -88,6 +93,9 @@ class GuideChecks(unittest.TestCase):
                     "角色基础",
                     "其他补充",
                     "对话丙",
+                    "独立基础",
+                    "选项乙",
+                    "选项甲",
                     "文风基础",
                     "文风戊",
                     "额外基础",
@@ -96,8 +104,37 @@ class GuideChecks(unittest.TestCase):
                     "格式丁",
                 ],
             )
-            for marker in ["标题甲", "停用内容", "【猫神 ·", "_bases"]:
+            for marker in [
+                "标题甲",
+                "标题丙",
+                "涩涩要求",
+                "停用内容",
+                "【猫神 ·",
+                "_bases",
+            ]:
                 self.assertNotIn(marker, dumps(result))
+
+    def test_intimacy_is_optional_and_switches_are_profile_local(self):
+        data = profiles()
+        edits = data["profiles"][0]["entries"]
+        original = config(guide_entries=dumps(data))
+        self.assertEqual(active_guide(original["guide_entries"])["entries"], entries())
+        self.assertEqual(assemble(original)[0]["intimacy"], "")
+        edits["_bases"] = {"intimacy": {"text": "单独基础", "enabled": False}}
+        edits["custom_i"] = {"title": "新项", "text": "单独补充"}
+        edits["_layout"]["intimacy"] = ["custom_i"]
+        blocks, skipped = assemble(config(guide_entries=dumps(data)))
+        self.assertEqual(blocks["intimacy"], "单独补充")
+        self.assertEqual(skipped, {"intimacy": "基础正文已关闭"})
+        data["active"] = "profile_b"
+        self.assertEqual(assemble(config(guide_entries=dumps(data)))[0]["intimacy"], "")
+        data["active"] = "profile_a"
+        edits["custom_i"]["enabled"] = False
+        disabled = config(guide_entries=dumps(data))
+        for cfg in (original, disabled):
+            messages = preview({"values": cfg, "messages": ["当前消息"]})["messages"]
+            self.assertNotIn("guide_intimacy", dumps(messages))
+            self.ordered(messages, ["当前消息", "对话丙", "文风戊"])
 
     def test_base_and_options_can_each_stand_alone(self):
         obj = {
@@ -115,7 +152,7 @@ class GuideChecks(unittest.TestCase):
             blocks, dict(dict.fromkeys(SLOTS, ""), role="单独正文", style="单独补充")
         )
         self.assertEqual(set(skipped), {"style", "custom_2"})
-        for slot in ["role", "style", "extra", "format"]:
+        for slot in AFTER_CHAT:
             cfg = config(guide_entries=dumps({"_bases": {slot: {"text": "只有基础"}}}))
             data = preview({"values": cfg, "messages": ["先输入"]})
             self.ordered(data["messages"], ["先输入", "只有基础"])
@@ -321,7 +358,15 @@ class GuideChecks(unittest.TestCase):
         view = Panel(SimpleNamespace(config=cfg)).snapshot()
         self.assertEqual(
             list(view["slots"].values()),
-            ["召唤术", "衔接", "角色控制", "文风要求", "额外设定", "格式要求"],
+            [
+                "召唤术",
+                "衔接",
+                "角色控制",
+                "涩涩要求",
+                "文风要求",
+                "额外设定",
+                "格式要求",
+            ],
         )
         self.assertEqual(
             [x["title"] for x in view["injections"].values()],
@@ -578,7 +623,7 @@ class GuideChecks(unittest.TestCase):
             self.assertFalse(any(assemble({"guide_entries": dumps(data)})[0].values()))
 
     def test_each_tail_section_on_its_own_follows_the_current_message(self):
-        for slot in ["role", "style", "extra", "format"]:
+        for slot in AFTER_CHAT:
             obj = {
                 "custom_x": {"title": "示例", "text": "单段正文"},
                 "_layout": {slot: ["custom_x"]},

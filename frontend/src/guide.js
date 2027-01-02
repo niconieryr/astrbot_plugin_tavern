@@ -1,6 +1,7 @@
 // Pin the order independently of the host's JSON key ordering.
-export const slots = ['summon', 'bridge', 'role', 'style', 'extra', 'format']
+export const slots = ['summon', 'bridge', 'role', 'intimacy', 'style', 'extra', 'format']
 export const single = (slot) => slot === 'summon' || slot === 'bridge'
+export const afterChat = slots.filter((slot) => !single(slot))
 export const available = (list, slot, id) =>
   slots.includes(slot) && (!single(slot) || !list.some((m) => m.slot === slot && m.id !== id))
 export const injectionsAfter = (injections, slot) =>

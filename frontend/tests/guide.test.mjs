@@ -6,6 +6,7 @@ const labels = {
   summon: '召唤术',
   bridge: '衔接',
   role: '角色控制',
+  intimacy: '涩涩要求',
   style: '文风要求',
   extra: '额外设定',
   format: '格式要求',
@@ -46,7 +47,7 @@ test('invalid base data is never silently erased', () => {
     assert.equal(parse({_bases:value}),null)
 })
 
-test('all six slots start empty and accept their first entry', () => {
+test('all seven slots start empty and accept their first entry', () => {
   assert.deepEqual(catalogue(parse({})), [])
   for (const slot of Object.keys(labels)) {
     const draft = withLayout({ custom_1: custom }, place([], { id: 'custom_1' }, slot))
@@ -119,7 +120,7 @@ test('the rail and preview place three sources in the same order even if the hos
   }
   assert.deepEqual(slots.flatMap((slot) => [
     labels[slot], ...injectionsAfter(sources, slot).map((s) => s.title)
-  ]), ['召唤术', '人设', '衔接', '记忆', '聊天记录', '角色控制', '文风要求', '额外设定', '格式要求'])
+  ]), ['召唤术', '人设', '衔接', '记忆', '聊天记录', '角色控制', '涩涩要求', '文风要求', '额外设定', '格式要求'])
 })
 
 test('occupied single sections reject a second entry and allow a move after deletion', () => {
