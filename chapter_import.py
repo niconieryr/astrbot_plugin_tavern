@@ -6,6 +6,7 @@ import sqlite3
 import zlib
 from contextlib import closing
 
+from .archive_plan import CHAPTER_MAX_CHARS
 from .preset import digest
 
 
@@ -131,7 +132,7 @@ def recover(path, scope, gaps):
                 wire = json.loads(zlib.decompress(first))["request"]
                 pairs = original_rows(wire, len(rows))
                 if pairs and (key := original_key(scope, rows, pairs)):
-                    restored.setdefault(key, text.strip()[:600])
+                    restored.setdefault(key, text.strip()[:CHAPTER_MAX_CHARS])
             except (
                 ValueError,
                 KeyError,

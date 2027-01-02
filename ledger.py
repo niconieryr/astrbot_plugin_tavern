@@ -5,6 +5,8 @@ import sqlite3
 import time
 from contextlib import closing
 
+from .archive_plan import sanitize_chapter_text, sanitize_summary_text
+
 
 class Ledger:
     def __init__(self, path):
@@ -42,6 +44,15 @@ class Ledger:
                 db.execute("SELECT batch,chapter FROM chapters WHERE scope=?", (scope,))
             )
 
+    def skips(self, scope):
+        with closing(self.connect()) as db:
+            return {
+                row[0]
+                for row in db.execute(
+                    "SELECT batch FROM chapter_skips WHERE scope=?", (scope,)
+                )
+            }
+
     def load(self, scope):
         return self.read(scope), self.chapters(scope)
 
@@ -67,20 +78,25 @@ class Ledger:
                 "INSERT OR IGNORE INTO chapter_imports VALUES (?)", (scope,)
             ).rowcount:
                 return 0
+            rows = [
+                (scope, batch, clean_text, "inspection", int(time.time()))
+                for batch, text in chapters.items()
+                if (clean_text := sanitize_chapter_text(text))
+            ]
             db.executemany(
                 "INSERT OR IGNORE INTO chapters VALUES (?,?,?,?,?)",
-                [
-                    (scope, batch, text, "inspection", int(time.time()))
-                    for batch, text in chapters.items()
-                ],
+                rows,
             )
             return db.total_changes - 1
 
     def fill(self, scope, batch, chapter):
+        clean_text = sanitize_chapter_text(chapter)
+        if not clean_text:
+            return 0
         with closing(self.connect()) as db, db:
             return db.execute(
                 "INSERT OR IGNORE INTO chapters VALUES (?,?,?,?,?)",
-                (scope, batch, chapter, "generated", int(time.time())),
+                (scope, batch, clean_text, "generated", int(time.time())),
             ).rowcount
 
     def read(self, scope):
@@ -102,13 +118,16 @@ class Ledger:
         with closing(self.connect()) as db, db:
             note = dict(note)
             batch, chapter = note.pop("batch", ""), note.pop("chapter", "")
-            if batch and chapter.strip():
+            clean_chapter = sanitize_chapter_text(chapter)
+            if batch and clean_chapter:
                 db.execute(
                     """INSERT INTO chapters VALUES (?,?,?,?,?)
                     ON CONFLICT(scope,batch) DO UPDATE SET chapter=excluded.chapter,
                         source=excluded.source,created=excluded.created""",
-                    (scope, batch, chapter, "reply", now),
+                    (scope, batch, clean_chapter, "reply", now),
                 )
+            if isinstance(note.get("summary"), str):
+                note["summary"] = sanitize_summary_text(note["summary"])
             db.execute("DELETE FROM notes WHERE updated<?", (now - 30 * 86400,))
             db.execute(
                 "INSERT OR REPLACE INTO notes VALUES (?,?,?,?)",
