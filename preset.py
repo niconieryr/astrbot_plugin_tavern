@@ -27,7 +27,7 @@ from .context_policy import (
 from .metrics import size
 from .pictures import PictureIndex, record_images, search_images
 from . import visuals
-from .guides import AFTER_CHAT, SLOTS, assemble, media_reactions
+from .guides import SINGLE, assemble, media_reactions
 from .speech import (
     SAY,
     drop_echo,
@@ -649,7 +649,7 @@ class Preset:
         cutoff = plan(rounds, archive_end, fields, stats, active_start, replies)
         group_base, states = group_context(config, turn.group_id)
         if turn.use_st:
-            slots = dict.fromkeys(SLOTS, "")
+            slots = dict.fromkeys(SINGLE, "")
             skipped = {}
             examples = []
         else:
@@ -679,7 +679,14 @@ class Preset:
                 flags=re.DOTALL,
             ).strip()
         # Cache only static text. Never keep recalled memories in the baseline.
-        tail = {f"guide_{key}": slots[key] for key in AFTER_CHAT if slots[key]}
+        # An ordered array keeps custom labels and IDs out of the model request.
+        # Preserve the original wire format for untouched profiles.
+        tail = {
+            f"guide_{k}": text for k, text in slots.items() if k not in SINGLE and text
+        }
+        tail_chars = sum(map(len, tail.values()))
+        if tail and "guide_sections" in stats:
+            tail = {"guide_sections": list(tail.values())}
         instructions = [
             "" if turn.structured or turn.use_st else IDENTITY,
             "" if turn.structured else fmt,
@@ -790,7 +797,7 @@ class Preset:
             "引导与规则": len(system)
             - persona_chars
             + (len(CONTEXT_SYSTEM) if native else 0)
-            + sum(map(len, tail.values()))
+            + tail_chars
             + (size(group_base) if native and group_base else 0),
             "历史对话": 0,
             "归档": 0,
@@ -1055,7 +1062,7 @@ class Preset:
                 sizes["末尾同步"] = size(sync)
                 if native and initial:
                     if tail and content:
-                        # Keep multipart input together before the four final sections.
+                        # Keep multipart input together before the final sections.
                         content.insert(0, {"type": "text", "text": dumps(payload)})
                     else:
                         sync.update(payload)

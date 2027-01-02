@@ -7,6 +7,7 @@ from .guides import AFTER_CHAT, SLOTS
 FIELDS = {
     "instructions": "初始设定",
     "guide_history": "聊天记录之前",
+    "guide_sections": "聊天记录后的引导",
     **{f"guide_{slot}": SLOTS[slot] for slot in AFTER_CHAT},
     "guide_rules": "猫神引导对白",
     "archived_chapters": "历史归档",

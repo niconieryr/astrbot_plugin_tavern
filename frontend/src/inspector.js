@@ -561,7 +561,9 @@ export function attachInspector(go, guides, selectProfile) {
     return typeof v === 'string' ? v : JSON.stringify(v, null, 2)
   }
   const CONTEXT_START = '请读取 context 中的设定，并继续当前对话。'
-  function segments(body = {}, images = [], inputCount = 1, profileId = 'profile_default') {
+  function segments(body = {}, images = [], inputCount = 1, stats = {}) {
+    const profileId = stats?.guide_profile_id ?? 'profile_default'
+    const sections = stats?.guide_sections ?? []
     const rows = []
     const labels = {
       guide_history: '聊天记录之前',
@@ -737,6 +739,12 @@ export function attachInspector(go, guides, selectProfile) {
           }
           const prefix =
             v.context === 'sync' ? '末尾同步 · ' : v.context === 'init_world' ? '初始设定 · ' : ''
+          if (key === 'guide_sections' && Array.isArray(value)) {
+            value.forEach((text, i) =>
+              extras.push([num + prefix + (sections[i] || '引导 ' + (i + 1)), text, 'inject']),
+            )
+            continue
+          }
           if (
             ['init_world', 'sync'].includes(v.context) &&
             guideFields.has(key) &&
@@ -1741,7 +1749,7 @@ export function attachInspector(go, guides, selectProfile) {
     const step = turn.steps.find((s) => s.detail_id === detailId)
     if (!step) throw new Error('请求记录已更新，请重新打开。')
     const trace = d.timeline.find((t) => t.step === step.step)
-    const rows = segments(d.request || {}, trace?.images, d.inputs?.length, step.stats?.guide_profile_id)
+    const rows = segments(d.request || {}, trace?.images, d.inputs?.length, step.stats)
     Object.assign(state, { data: d, step, rows, cacheStep: step.step })
     $('#turnCount').textContent = turn.steps.length + ' 次请求 · ' + turn.tools.length + ' 次工具' +
       (step.stats?.guide_profile ? ' · 引导「' + step.stats.guide_profile + '」' : '')
@@ -2842,7 +2850,7 @@ export function attachInspector(go, guides, selectProfile) {
         content.replaceChildren(el('div', '第 ' + step.step + ' 次 · ' + label, 'hint'))
         const rows =
           mode === 'input'
-            ? segments(current.request || {}, trace?.images, current.inputs?.length, step.stats?.guide_profile_id)
+            ? segments(current.request || {}, trace?.images, current.inputs?.length, step.stats)
             : mode === 'output'
               ? trace
                 ? outputRows(trace)

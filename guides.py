@@ -107,13 +107,51 @@ def _layout(layout):
     }
 
 
+def _section_labels(edits):
+    # Only missing metadata denotes the original layout. An empty list is final.
+    if "_sections" not in edits:
+        return SLOTS
+    sections = edits["_sections"]
+    if not isinstance(sections, list):
+        raise ValueError("聊天记录后的大类必须是有序列表。")
+    labels = {key: SLOTS[key] for key in SINGLE}
+    names = set(labels.values())
+    for item in sections:
+        if not isinstance(item, dict) or set(item) != {"id", "name"}:
+            raise ValueError("请检查大类标识和名称。")
+        key, name = item["id"], item["name"]
+        if (
+            not isinstance(key, str)
+            or (
+                key not in AFTER_CHAT
+                and not re.fullmatch(r"section_[a-z0-9_]{1,48}", key)
+            )
+            or key in labels
+        ):
+            raise ValueError("大类标识无效或重复。")
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= 40
+            or name.strip() != name
+            or re.search(r"[\x00-\x1f\x7f]", name)
+            or name in names
+        ):
+            raise ValueError("大类名称需为 1 至 40 字，不能重复或包含首尾空格、换行。")
+        labels[key] = name
+        names.add(name)
+    return labels
+
+
 def _validate_entries(edits):
     if not isinstance(edits, dict) or not isinstance(edits.get("_layout", {}), dict):
         raise ValueError("猫神引导词条或排版记录无效。")  # noqa: TRY004 - panel validation
+    labels = _section_labels(edits)
     if "_layout" in edits:
         edits["_layout"] = _layout(edits["_layout"])
     bases = edits.get("_bases", {})
-    if not isinstance(bases, dict) or bases.keys() - set(AFTER_CHAT):
+    if not isinstance(bases, dict) or any(
+        slot in SINGLE or slot not in labels for slot in bases
+    ):
         raise ValueError("只有聊天记录之后的大类可以填写基础正文。")
     for slot, base in bases.items():
         if (
@@ -122,11 +160,11 @@ def _validate_entries(edits):
             or not isinstance(base.get("text"), str)
             or type(base.get("enabled", True)) is not bool
         ):
-            raise ValueError(f"请检查「{SLOTS[slot]}」的基础正文和开关。")
+            raise ValueError(f"请检查「{labels[slot]}」的基础正文和开关。")
         if "{{" in base["text"] or "}}" in base["text"]:
-            raise ValueError(f"「{SLOTS[slot]}」的基础正文不接受模板变量。")
+            raise ValueError(f"「{labels[slot]}」的基础正文不接受模板变量。")
     titles = set()
-    pending = set(edits) - {"_layout", "_bases"}
+    pending = set(edits) - {"_layout", "_bases", "_sections"}
     for key in pending:
         entry = edits[key]
         if (
@@ -155,7 +193,7 @@ def _validate_entries(edits):
         if "{{" in text or "}}" in text:
             raise ValueError(f"「{title}」不接受模板变量，资料和历史由插件自动插入。")
     for slot, keys in edits.get("_layout", {}).items():
-        if slot not in SLOTS or not isinstance(keys, list):
+        if slot not in labels or not isinstance(keys, list):
             raise ValueError("猫神引导的插入位置无效。")
         if slot in SINGLE and len(keys) > 1:
             raise ValueError(f"「{SLOTS[slot]}」只能放一个词条。")
@@ -172,10 +210,12 @@ def assemble(config, stats=None):
     if stats is not None:
         stats["guide_profile"] = profile["name"]
         stats["guide_profile_id"] = profile["id"]
+        stats.pop("guide_sections", None)
     edits = profile["entries"]
     slots = {}
     skipped = {}
-    for slot in SLOTS:
+    labels = _section_labels(edits)
+    for slot in labels:
         parts = []
         # A section's optional base is independent of its ordered supplements.
         base = edits.get("_bases", {}).get(slot)
@@ -192,6 +232,11 @@ def assemble(config, stats=None):
             # Entry names belong to the editor, never the model request.
             parts.append(entry["text"].strip())
         slots[slot] = "\n\n".join(parts)
+    if stats is not None and "_sections" in edits:
+        # Keep the labels in the local trace so renames cannot relabel past calls.
+        stats["guide_sections"] = [
+            labels[key] for key, text in slots.items() if key not in SINGLE and text
+        ]
     return slots, skipped
 
 

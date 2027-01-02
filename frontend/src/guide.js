@@ -1,9 +1,20 @@
-// Pin the order independently of the host's JSON key ordering.
+// Defaults for profiles saved before editable sections. JSON object order may vary.
 export const slots = ['summon', 'bridge', 'role', 'intimacy', 'style', 'extra', 'format']
 export const single = (slot) => slot === 'summon' || slot === 'bridge'
 export const afterChat = slots.filter((slot) => !single(slot))
-export const available = (list, slot, id) =>
-  slots.includes(slot) && (!single(slot) || !list.some((m) => m.slot === slot && m.id !== id))
+export const sectionsOf = (edits, labels) =>
+  edits?._sections ?? afterChat.map((id) => ({ id, name: labels[id] }))
+export const slotsOf = (edits) =>
+  edits?._sections ? ['summon', 'bridge', ...edits._sections.map((s) => s.id)] : slots
+export function labelsOf(edits, defaults) {
+  return {
+    summon: defaults.summon,
+    bridge: defaults.bridge,
+    ...Object.fromEntries(sectionsOf(edits, defaults).map(({ id, name }) => [id, name])),
+  }
+}
+export const available = (list, slot, id, order = slots) =>
+  order.includes(slot) && (!single(slot) || !list.some((m) => m.slot === slot && m.id !== id))
 export const injectionsAfter = (injections, slot) =>
   ['persona', 'memory', 'history']
     .filter((key) => injections[key].after === slot)
@@ -89,11 +100,26 @@ export function parseGuide(raw) {
 
 function readEntries(obj) {
   if (!record(obj) || ('_layout' in obj && !record(obj._layout))) return null
+  if ('_sections' in obj) {
+    if (!Array.isArray(obj._sections)) return null
+    const ids = new Set()
+    const names = new Set(['召唤术', '衔接'])
+    for (const item of obj._sections) {
+      if (!record(item) || Object.keys(item).length !== 2) return null
+      const { id, name } = item
+      if (typeof id !== 'string' || ids.has(id) ||
+          (!afterChat.includes(id) && !/^section_[a-z0-9_]{1,48}$/.test(id)) ||
+          !validProfileName(name) || names.has(name)) return null
+      ids.add(id)
+      names.add(name)
+    }
+  }
+  const order = slotsOf(obj)
   if ('_bases' in obj) {
     if (!record(obj._bases)) return null
     for (const [slot, base] of Object.entries(obj._bases)) {
       if (
-        !slots.includes(slot) || single(slot) || !record(base) ||
+        !order.includes(slot) || single(slot) || !record(base) ||
         typeof base.text !== 'string' ||
         ('enabled' in base && typeof base.enabled !== 'boolean') ||
         Object.keys(base).some((key) => !['text', 'enabled'].includes(key))
@@ -116,7 +142,7 @@ function readEntries(obj) {
   }
   const pending = new Set()
   for (const [id, entry] of Object.entries(obj)) {
-    if (id === '_layout' || id === '_bases') continue
+    if (id === '_layout' || id === '_bases' || id === '_sections') continue
     if (
       !/^custom_[a-z0-9_]{1,48}$/.test(id) ||
       !record(entry) ||
@@ -129,14 +155,14 @@ function readEntries(obj) {
     pending.add(id)
   }
   for (const [slot, ids] of Object.entries(obj._layout || {})) {
-    if (!slots.includes(slot) || !Array.isArray(ids) || (single(slot) && ids.length > 1)) return null
+    if (!order.includes(slot) || !Array.isArray(ids) || (single(slot) && ids.length > 1)) return null
     for (const id of ids) if (!pending.delete(id)) return null
   }
   return pending.size ? null : obj
 }
 
 export function withBase(edits, slot, value) {
-  if (!slots.includes(slot) || single(slot)) return edits
+  if (!slotsOf(edits).includes(slot) || single(slot)) return edits
   const bases = { ...edits._bases }
   if (value?.text) bases[slot] = value
   else delete bases[slot]
@@ -145,9 +171,41 @@ export function withBase(edits, slot, value) {
   return next
 }
 
+export function saveSection(edits, defaults, name, id) {
+  const sections = sectionsOf(edits, defaults)
+  const labels = labelsOf(edits, defaults)
+  if (!validProfileName(name) || Object.keys(labels).some((k) => k !== id && labels[k] === name))
+    return edits
+  if (id) {
+    if (!sections.some((s) => s.id === id)) return edits
+    return { ...edits, _sections: sections.map((s) => s.id === id ? { id, name } : s) }
+  }
+  const key = 'section_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
+  return { ...edits, _sections: [...sections, { id: key, name }] }
+}
+
+export function reorderSection(edits, defaults, id, index) {
+  const sections = [...sectionsOf(edits, defaults)]
+  const from = sections.findIndex((s) => s.id === id)
+  if (from < 0 || from === index || !Number.isInteger(index) || index < 0 || index >= sections.length)
+    return edits
+  const [item] = sections.splice(from, 1)
+  sections.splice(index, 0, item)
+  return { ...edits, _sections: sections }
+}
+
+export function deleteSection(edits, defaults, id) {
+  const sections = sectionsOf(edits, defaults)
+  if (!sections.some((s) => s.id === id)) return edits
+  const next = withBase(edits, id, null)
+  next._sections = sections.filter((s) => s.id !== id)
+  for (const key of edits._layout?.[id] || []) delete next[key]
+  return withLayout(next, catalogue(next))
+}
+
 // Bases appear in previews and change reviews, never in drag targets or option lists.
 export function catalogue(edits, includeBases = false) {
-  return slots.flatMap((slot) => {
+  return slotsOf(edits).flatMap((slot) => {
     const items = (edits?._layout?.[slot] || []).map((id) => ({ id, slot, ...edits[id] }))
     const base = edits?._bases?.[slot]
     if (includeBases && base?.text.trim())
@@ -161,7 +219,7 @@ export const slotIds = (list, slot) => list.filter((m) => m.slot === slot).map((
 export function withLayout(edits, list) {
   const obj = { ...edits }
   const layout = {}
-  for (const slot of slots) {
+  for (const slot of slotsOf(edits)) {
     const ids = slotIds(list, slot)
     if (ids.length) layout[slot] = ids
   }
@@ -171,22 +229,31 @@ export function withLayout(edits, list) {
 }
 
 // Insert before an anchor or at the end of the requested slot.
-export function place(list, entry, slot, before) {
-  if (entry.id === before || !available(list, slot, entry.id)) return list
+export function place(list, entry, slot, before, order = slots) {
+  if (entry.id === before || !available(list, slot, entry.id, order)) return list
   const others = list.filter((m) => m.id !== entry.id)
   const index = others.findIndex(
-    (m) => slots.indexOf(m.slot) > slots.indexOf(slot) || m.id === before,
+    (m) => order.indexOf(m.slot) > order.indexOf(slot) || m.id === before,
   )
   others.splice(index < 0 ? others.length : index, 0, { ...entry, slot })
   return others
 }
 
-export function guideDiff(labels, original, edits, apply) {
+export function guideDiff(defaults, original, edits, apply) {
   const saved = catalogue(original)
   const next = catalogue(edits)
+  const oldLabels = labelsOf(original, defaults)
+  const labels = labelsOf(edits, defaults)
+  const order = slotsOf(edits)
+  const oldOrder = slotsOf(original)
+  const all = [...new Set([...oldOrder, ...order])]
+  const membership = all.some((s) => !(s in oldLabels) || !(s in labels))
+  const sectionsChanged = membership || order.some((s, i) => s !== oldOrder[i] || labels[s] !== oldLabels[s])
+  const moved = all.filter((s) => slotIds(saved, s).join() !== slotIds(next, s).join())
   const changes = []
   const describeBase = (value) => value ? (value.enabled === false ? '（关闭）\n' : '') + value.text : ''
-  for (const slot of slots) {
+  for (const slot of order) {
+    if (!(slot in oldLabels)) continue
     const before = original._bases?.[slot]
     const after = edits._bases?.[slot]
     if (before?.text === after?.text && (before?.enabled ?? true) === (after?.enabled ?? true))
@@ -199,34 +266,59 @@ export function guideDiff(labels, original, edits, apply) {
       undo: () => apply(withBase(edits, slot, before)),
     })
   }
-  const moved = slots.filter((s) => slotIds(saved, s).join() !== slotIds(next, s).join())
-  if (moved.length) {
-    // Added/deleted records and their positions must be restored together.
-    function describe(list, values, other) {
-      return moved
-        .map((slot) => {
+  // A removed section, its base, and the placement of its children are one undo.
+  // Preserve independent text and switch changes on all surviving records.
+  function describe(list, values, names, other, includeSections, includeEntries) {
+    const otherSlots = new Set(slotsOf(other))
+    return slotsOf(values)
+      .filter((s) => (includeSections && !single(s)) || (includeEntries && moved.includes(s)))
+      .map((slot) => {
+        const lines = [names[slot]]
+        if (includeSections && !otherSlots.has(slot) && values._bases?.[slot])
+          lines.push('基础正文 · ' + describeBase(values._bases[slot]))
+        if (includeEntries && moved.includes(slot)) {
           const items = list.filter((m) => m.slot === slot)
-          const lines = items.map((m, i) => {
-            const extra = !other[m.id] ? '\n' + values[m.id].text : ''
-            const state = values[m.id]?.enabled === false ? '（关闭）' : ''
-            return i + 1 + '. ' + (m.title || '未命名') + state + extra
-          })
-          return labels[slot] + '\n' + (lines.join('\n') || '（空）')
-        })
-        .join('\n\n')
-    }
+          for (const [i, m] of items.entries()) {
+            const extra = !other[m.id] ? '\n' + m.text : ''
+            lines.push(i + 1 + '. ' + (m.title || '未命名') + (m.enabled === false ? '（关闭）' : '') + extra)
+          }
+        }
+        return lines.join('\n')
+      }).join('\n\n') || '（空）'
+  }
+  function structure(includeSections, includeEntries) {
     changes.push({
-      name: '猫神引导 · 词条增删与排版',
-      before: describe(saved, original, edits),
-      after: describe(next, edits, original),
+      key: includeSections ? 'sections' : undefined,
+      name: includeSections
+        ? membership ? '猫神引导 · 大类增删、命名与词条排版' : '猫神引导 · 大类名称与顺序'
+        : '猫神引导 · 词条增删与排版',
+      before: describe(saved, original, oldLabels, edits, includeSections, includeEntries),
+      after: describe(next, edits, labels, original, includeSections, includeEntries),
       undo: () => {
         const restored = { ...edits }
-        for (const m of next) if (!original[m.id]) delete restored[m.id]
-        for (const m of saved) if (!edits[m.id]) restored[m.id] = original[m.id]
-        apply(withLayout(restored, saved))
+        if (includeSections) {
+          if (original._sections) restored._sections = original._sections
+          else delete restored._sections
+          if (membership) {
+            const bases = { ...edits._bases }
+            for (const id of all) {
+              if (!(id in oldLabels)) delete bases[id]
+              else if (!(id in labels) && original._bases?.[id]) bases[id] = original._bases[id]
+            }
+            if (Object.keys(bases).length) restored._bases = bases
+            else delete restored._bases
+          }
+        }
+        if (includeEntries) {
+          for (const m of next) if (!original[m.id]) delete restored[m.id]
+          for (const m of saved) if (!edits[m.id]) restored[m.id] = original[m.id]
+        }
+        apply(includeEntries ? withLayout(restored, saved) : restored)
       },
     })
   }
+  if (sectionsChanged) structure(true, membership)
+  if (!membership && moved.length) structure(false, true)
   const names = { title: '标题', enabled: '开关', text: '正文' }
   for (const m of next) {
     if (!original[m.id]) continue
@@ -275,13 +367,15 @@ export function profileDiff(labels, saved, draft, apply) {
     const describe = (data, other) =>
       data.profiles
         .map((p) => {
+          const names = labelsOf(p.entries, labels)
           const contents = other.has(p.id)
             ? ''
-            : catalogue(p.entries, true)
+            : '\n  大类 · ' + (sectionsOf(p.entries, labels).map((s) => s.name).join(' → ') || '（空）') +
+              catalogue(p.entries, true)
                 .map(
                   (m) =>
                     '\n  ' +
-                    labels[m.slot] +
+                    names[m.slot] +
                     ' · ' +
                     m.title +
                     (m.enabled === false ? '（关闭）' : '') +

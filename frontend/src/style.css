@@ -590,6 +590,7 @@ main,
 .slot-cap .section-title,
 .guide-step-name {
   flex: 1;
+  min-width: 0;
   justify-content: flex-start;
   font-weight: 650;
   color: var(--ink);
@@ -640,9 +641,17 @@ button.guide-boundary {
 .guide-option { gap: 14px; }
 .guide-option .jump-link { overflow-wrap: anywhere; }
 .guide-create { border: 1px dashed var(--rim); color: var(--accent); padding: 13px; }
+.rail-list .new-section { width: 100%; padding: 8px; margin-top: 12px; }
+.section-controls { justify-content: flex-start; gap: 6px; }
+.section-controls .delete-section { margin-left: auto; }
+.section-controls .entry-order select { width: auto; }
+.slot-cap[draggable='true'] .section-title { cursor: grab; }
+.guide-group .module-row { margin-left: 13px; }
+.guide-start .hint, .section-dialog, .guide-step-name { overflow-wrap: anywhere; }
 .guide-inject .row { justify-content: flex-start; }
 .guide-step { margin-top: 12px; }
-button.guide-step-name { width: 100%; padding: 7px 0; margin-bottom: 4px; }
+button.guide-step-name { width: 100%; padding: 7px 0; margin-bottom: 4px; white-space: normal; text-align: left; }
+.guide-step-name .end { flex: none; }
 .guide-inject {
   border-left: 2px solid var(--sea);
   padding: 9px 14px;
@@ -656,12 +665,15 @@ button.guide-step-name { width: 100%; padding: 7px 0; margin-bottom: 4px; }
   color: var(--accent);
   background: var(--tint);
 }
+.guide-group.dragging,
 .module-row.dragging {
   opacity: 0.45;
 }
+.guide-group.drop-before,
 .module-row.drop-before {
   box-shadow: 0 -2px var(--accent);
 }
+.guide-group.drop-after,
 .module-row.drop-after {
   box-shadow: 0 2px var(--accent);
 }

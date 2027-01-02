@@ -6,7 +6,7 @@ import {
   ui,
   go,
   guideParts,
-  snapshot,
+  guideLabels,
   draft,
   guides,
   editingProfile,
@@ -269,7 +269,7 @@ watch([run, () => ui.previewTab], () => {
           <details v-if="omitted.length">
             <summary>跳过 {{ omitted.length }} 段引导</summary>
             <button class="jump-link" v-for="m in omitted" :key="m.id" @click="go('guide', m.id)">
-              {{ m.base ? snapshot.slots[m.slot] : m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
+              {{ m.base ? guideLabels[m.slot] : m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
             </button>
           </details>
           <h3>QQ 显示</h3>

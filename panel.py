@@ -319,7 +319,7 @@ class Panel:
         return {
             "values": values,
             "defaults": DEFAULTS,
-            "revision": digest(values, SLOTS, INJECTIONS),
+            "revision": digest(values, SLOTS, INJECTIONS, "guide-sections-v1"),
             "injections": INJECTIONS,
             "slots": SLOTS,
         }

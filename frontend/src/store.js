@@ -3,6 +3,9 @@ import { animate } from 'motion-v'
 import { bridge } from './common'
 import {
   slots,
+  slotsOf,
+  labelsOf,
+  sectionsOf,
   available,
   single,
   parseProfiles,
@@ -144,6 +147,9 @@ export const editingProfile = computed(
   () => profileById(guides.value, editingId.value) || activeProfile.value,
 )
 export const edits = computed(() => editingProfile.value?.entries)
+export const guideSlots = computed(() => slotsOf(edits.value))
+export const guideLabels = computed(() => labelsOf(edits.value, snapshot.value?.slots || {}))
+export const sections = computed(() => sectionsOf(edits.value, snapshot.value?.slots || {}))
 export const mods = computed(() => catalogue(edits.value))
 export const guideParts = computed(() => catalogue(edits.value, true))
 export const compareId = ref('')
@@ -177,7 +183,7 @@ export function applyProfiles(data) {
     ? JSON.stringify(data)
     : snapshot.value.values.guide_entries
 }
-function applyEdits(entries) {
+export function applyEdits(entries) {
   applyProfiles(updateProfile(guides.value, editingProfile.value.id, { entries }))
 }
 export function patchBase(slot, patch) {
@@ -186,19 +192,19 @@ export function patchBase(slot, patch) {
   applyEdits(withBase(edits.value, slot, value))
 }
 export function addEntry(slot, after, text = '') {
-  if (!available(mods.value, slot)) return
+  if (!available(mods.value, slot, undefined, guideSlots.value)) return
   const id = 'custom_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
   const base = single(slot) ? snapshot.value.slots[slot] : '新词条'
   let title = base
   for (let n = 2; mods.value.some((m) => m.title === title); n++) title = base + ' ' + n
   const obj = { ...edits.value, [id]: { title, text } }
   const next = after ? mods.value[mods.value.indexOf(after) + 1] : null
-  const list = place(mods.value, { id }, slot, next?.id)
+  const list = place(mods.value, { id }, slot, next?.id, guideSlots.value)
   applyEdits(withLayout(obj, list))
   return id
 }
 export function moveEntry(m, slot, before) {
-  const list = place(mods.value, m, slot, before)
+  const list = place(mods.value, m, slot, before, guideSlots.value)
   applyEdits(withLayout(edits.value, list))
 }
 export function removeEntry(m) {
@@ -256,7 +262,7 @@ export async function sync(save = false, confirmed = false) {
     snapshot.value = data
     Object.assign(draft, data.values)
     if (!save && activeProfile.value) selectProfile(activeProfile.value.id)
-    if (!slots.includes(ui.module) && !mods.value.some((m) => m.id === ui.module))
+    if (!guideSlots.value.includes(ui.module) && !mods.value.some((m) => m.id === ui.module))
       ui.module = slots[0]
     ui.review = false
     if (save)

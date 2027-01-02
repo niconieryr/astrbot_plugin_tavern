@@ -11,6 +11,10 @@ import {
   draft,
   mods,
   guideParts,
+  guideLabels as labels,
+  guideSlots as slots,
+  sections,
+  applyEdits,
   edits,
   guides,
   editingProfile,
@@ -25,7 +29,9 @@ import {
   moveEntry,
   removeEntry,
 } from './store'
-import { slots, afterChat, available, injectionsAfter, single } from './guide'
+import {
+  available, injectionsAfter, single, validProfileName, saveSection, reorderSection, deleteSection,
+} from './guide'
 
 const query = ref(''),
   view = ref('full')
@@ -38,7 +44,7 @@ const current = computed(() => mods.value.find((m) =>
   single(ui.module) ? m.slot === ui.module : m.id === ui.module,
 ))
 const section = computed(
-  () => current.value?.slot || (slots.includes(ui.module) ? ui.module : slots[0]),
+  () => current.value?.slot || (slots.value.includes(ui.module) ? ui.module : slots.value[0]),
 )
 const on = (m) => m.enabled !== false
 const boundaries = (slot) => injectionsAfter(snapshot.value.injections, slot)
@@ -50,21 +56,66 @@ const baseText = computed({
 })
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
-  return slots
+  return slots.value
     .map((slot) => ({
       slot,
       items: mods.value.filter(
         (m) =>
           m.slot === slot &&
           (!term ||
-            [m.title, m.text, snapshot.value.slots[slot]].join(' ').toLowerCase().includes(term)),
+            [m.title, m.text, labels.value[slot]].join(' ').toLowerCase().includes(term)),
       ),
     }))
-    .filter(({ slot, items }) => !term || items.length || snapshot.value.slots[slot].includes(term)
+    .filter(({ slot, items }) => !term || items.length || labels.value[slot].toLowerCase().includes(term)
       || edits.value?._bases?.[slot]?.text.toLowerCase().includes(term))
 })
 const siblings = computed(() => mods.value.filter((m) => m.slot === section.value))
 const position = computed(() => siblings.value.indexOf(current.value))
+const sectionIndex = computed(() => sections.value.findIndex((s) => s.id === section.value))
+const sectionDialog = ref()
+const sectionInput = ref()
+const renameId = ref('')
+const sectionName = ref('')
+const sectionError = computed(() => {
+  const name = sectionName.value
+  if (!validProfileName(name)) return '大类名称需为 1 至 40 字，不能包含首尾空格或换行。'
+  return slots.value.some((id) => id !== renameId.value && labels.value[id] === name)
+    ? '已有同名大类，请换个名称。'
+    : ''
+})
+function editSection(id = '') {
+  renameId.value = id
+  sectionName.value = id ? labels.value[id] : '新大类'
+  if (!id) {
+    for (let i = 2; Object.values(labels.value).includes(sectionName.value); i++)
+      sectionName.value = '新大类 ' + i
+  }
+  sectionDialog.value.showModal()
+  nextTick(() => sectionInput.value.select())
+}
+function submitSection() {
+  if (sectionError.value) return
+  const next = saveSection(edits.value, snapshot.value.slots, sectionName.value, renameId.value)
+  applyEdits(next)
+  sectionDialog.value.close()
+  select(renameId.value || next._sections.at(-1).id)
+}
+function removeSection() {
+  const id = section.value
+  const index = sectionIndex.value
+  const count = siblings.value.length
+  const message = '删除「' + labels.value[id] + '」及其基础正文和 ' + count +
+    ' 条补充词条？仅影响当前编辑的配置，该大类未保存的内容会丢失。'
+  ask(message, () => {
+    applyEdits(deleteSection(edits.value, snapshot.value.slots, id))
+    select(sections.value[index]?.id || sections.value.at(-1)?.id || 'bridge')
+  })
+}
+function moveSection(id, index) {
+  applyEdits(reorderSection(edits.value, snapshot.value.slots, id, index))
+  select(id)
+  nextTick(reveal)
+}
 const title = computed({
   get: () => current.value?.title || '',
   set: (v) => patch(current.value, 'title', v),
@@ -101,7 +152,7 @@ function remove() {
   })
 }
 function move(m, slot, before) {
-  if (!available(mods.value, slot, m.id)) return
+  if (!available(mods.value, slot, m.id, slots.value)) return
   moveEntry(m, slot, before)
   query.value = ''
   select(m.id)
@@ -112,7 +163,32 @@ function reorder(i) {
   move(current.value, current.value.slot, others[i]?.id)
 }
 const dragging = ref(null),
+  draggedSection = ref(''),
   marker = ref('')
+function startSection(e, id) {
+  if (single(id) || query.value.trim()) return
+  draggedSection.value = id
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('application/x-tavern-section', id)
+}
+function overSection(e, target) {
+  const id = draggedSection.value
+  if (!id) return
+  if (single(target) || target === id) {
+    marker.value = ''
+    return
+  }
+  e.preventDefault()
+  e.dataTransfer.dropEffect = 'move'
+  const box = e.currentTarget.querySelector('.slot-cap').getBoundingClientRect()
+  const after = e.clientY > box.top + box.height / 2
+  marker.value = target + (after ? '-after' : '-before')
+  if (e.type !== 'drop') return
+  const others = sections.value.filter((s) => s.id !== id)
+  const index = others.findIndex((s) => s.id === target)
+  if (index !== -1) moveSection(id, index + Number(after))
+  dragEnd()
+}
 function dragStart(e, m) {
   dragging.value = m.id
   e.dataTransfer.effectAllowed = 'move'
@@ -120,10 +196,11 @@ function dragStart(e, m) {
 }
 function dragEnd() {
   dragging.value = null
+  draggedSection.value = ''
   marker.value = ''
 }
 function dragOver(e, slot, target) {
-  if (!dragging.value || !available(mods.value, slot, dragging.value)) return
+  if (!dragging.value || !available(mods.value, slot, dragging.value, slots.value)) return
   e.preventDefault()
   e.dataTransfer.dropEffect = 'move'
   const box = e.currentTarget.getBoundingClientRect()
@@ -151,7 +228,7 @@ const lines = computed(() => dialogue(text.value))
 function select(id) {
   ui.module = id
   ui.peek = false
-  view.value = slots.includes(id) ? 'full' : 'part'
+  view.value = slots.value.includes(id) ? 'full' : 'part'
   query.value = ''
 }
 function compareProfiles() {
@@ -168,6 +245,9 @@ watch(() => editingProfile.value?.id, () => {
   query.value = ''
   if (catalogue.value) catalogue.value.scrollTop = 0
 })
+watch(slots, (order) => {
+  if (!order.includes(ui.module) && !current.value) select(order[0])
+})
 function reveal() {
   catalogue.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 }
@@ -183,7 +263,7 @@ watch(
 watch(
   () => ui.module,
   (id) => {
-    if (slots.includes(id)) view.value = 'full'
+    if (slots.value.includes(id)) view.value = 'full'
     query.value = ''
     nextTick(reveal)
   },
@@ -193,7 +273,7 @@ watch(
   (id, old) => {
     if (!id) {
       view.value = 'full'
-      if (old && ui.module === old) ui.module = slots[0]
+      if (old && ui.module === old) ui.module = slots.value[0]
     }
   },
 )
@@ -232,17 +312,32 @@ function follow() {
     词条记录无法解析，请修复插件配置中的 guide_entries。原记录已保留。
   </div>
   <GuideProfiles v-else />
+  <dialog ref="sectionDialog" class="prompt section-dialog">
+    <form class="stack" @submit.prevent="submitSection">
+      <h2>{{ renameId ? '重命名大类' : '新增大类' }}</h2>
+      <p class="hint">{{ renameId ? '名称仅供辨认，不会发给模型。' : '新大类排在列表末尾，正文和补充词条均留空。' }}</p>
+      <label>大类名称
+        <input ref="sectionInput" v-model="sectionName" :aria-invalid="!!sectionError" required autocomplete="off" />
+      </label>
+      <p v-if="sectionError" class="warning" role="alert">{{ sectionError }}</p>
+      <div class="tools">
+        <button type="button" @click="sectionDialog.close()">取消</button>
+        <button class="primary" type="submit" :disabled="!!sectionError">{{ renameId ? '重命名' : '新增' }}</button>
+      </div>
+    </form>
+  </dialog>
   <Desk v-if="edits" name="guide" left="编辑" right="预览">
     <template #compact>
       <select aria-label="选择分类或词条" :value="single(section) ? section : ui.module" @change="select($event.target.value)">
         <template v-for="{ slot, items } in groups" :key="slot">
-          <option v-if="single(slot)" :value="slot">{{ snapshot.slots[slot] }}{{ items.length ? '' : ' · 未填写' }}</option>
-          <optgroup v-else :label="snapshot.slots[slot]">
-            <option :value="slot">{{ snapshot.slots[slot] }} · 基础正文与补充词条</option>
+          <option v-if="single(slot)" :value="slot">{{ labels[slot] }}{{ items.length ? '' : ' · 未填写' }}</option>
+          <optgroup v-else :label="labels[slot]">
+            <option :value="slot">{{ labels[slot] }} · 基础正文与补充词条</option>
             <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title || '未命名' }}</option>
           </optgroup>
         </template>
       </select>
+      <button class="link new-section" @click="editSection()"><Ico name="plus" />新增大类</button>
       <label class="inline"
         >全局<input
           type="checkbox"
@@ -273,19 +368,37 @@ function follow() {
         />
       </div>
       <div ref="catalogue" class="rail-list">
-        <div v-for="{ slot, items } in groups" :key="slot">
+        <div
+          v-for="{ slot, items } in groups"
+          :key="slot"
+          class="guide-group"
+          :class="{
+            dragging: draggedSection === slot,
+            'drop-before': marker === slot + '-before',
+            'drop-after': marker === slot + '-after',
+          }"
+          @dragover="overSection($event, slot)"
+          @drop="overSection($event, slot)"
+        >
           <div
             class="cap slot-cap"
             :class="{ dropping: marker === slot }"
+            :draggable="!single(slot) && !query.trim()"
+            @dragstart="startSection($event, slot)"
+            @dragend="dragEnd"
             @dragover="dragOver($event, slot)"
             @drop="dragOver($event, slot)"
           >
+            <span v-if="!single(slot) && !query.trim()" class="grip" title="拖动大类和下方全部词条">
+              <Ico name="grip" />
+            </span>
             <button
               class="plain section-title"
+              :title="labels[slot]"
               :aria-current="ui.module === slot || (single(slot) && section === slot) ? 'true' : null"
               @click="select(slot)"
             >
-              {{ snapshot.slots[slot] }}
+              <span class="entry-name">{{ labels[slot] }}</span>
               <template v-if="!single(slot)">
                 <span class="number">{{ items.length }}</span>
                 <Ico
@@ -296,20 +409,20 @@ function follow() {
                 />
               </template>
               <span v-else-if="!items.length" class="number">未填写</span>
-              <span v-else-if="items[0].title !== snapshot.slots[slot]" class="number entry-name">{{ items[0].title }}</span>
+              <span v-else-if="items[0].title !== labels[slot]" class="number entry-name">{{ items[0].title }}</span>
             </button>
             <input
               v-if="single(slot) && items.length"
               type="checkbox"
               role="switch"
               :checked="on(items[0])"
-              :aria-label="'启用' + snapshot.slots[slot]"
+              :aria-label="'启用' + labels[slot]"
               @change="patch(items[0], 'enabled', $event.target.checked)"
             />
             <button
               v-if="!single(slot)"
               class="plain"
-              :aria-label="'在' + snapshot.slots[slot] + '新增词条'"
+              :aria-label="'在' + labels[slot] + '新增词条'"
               title="新增词条"
               @click="add(slot)"
             >
@@ -360,6 +473,7 @@ function follow() {
           </button>
         </div>
         <div class="empty" v-if="!groups.length">未找到匹配的词条</div>
+        <button class="guide-create new-section" @click="editSection()"><Ico name="plus" />新增大类</button>
       </div>
       <label class="rail-bottom row"
         >全局酒馆开关<input
@@ -381,7 +495,7 @@ function follow() {
         placeholder="词条标题"
         :aria-invalid="!!titleError"
       />
-      <h2 v-else>{{ snapshot.slots[section] }}</h2>
+      <h2 v-else class="entry-name" :title="labels[section]">{{ labels[section] }}</h2>
       <button v-if="!single(section)" class="link add-entry" @click="add(section, current)">
         <Ico name="plus" />新增词条
       </button>
@@ -394,6 +508,19 @@ function follow() {
       /></label>
     </template>
     <div v-if="!current && !single(section)" :key="section" class="pad guide-start">
+      <div class="row wrap section-controls">
+        <div class="entry-order">
+          <button class="plain" title="上移大类" aria-label="上移大类" :disabled="sectionIndex <= 0"
+            @click="moveSection(section, sectionIndex - 1)"><Ico name="up" /></button>
+          <select aria-label="大类顺序" :value="sectionIndex" @change="moveSection(section, Number($event.target.value))">
+            <option v-for="(s, i) in sections" :key="s.id" :value="i">{{ i + 1 }} / {{ sections.length }}</option>
+          </select>
+          <button class="plain" title="下移大类" aria-label="下移大类" :disabled="sectionIndex === sections.length - 1"
+            @click="moveSection(section, sectionIndex + 1)"><Ico name="down" /></button>
+        </div>
+        <button class="link rename-section" @click="editSection(section)"><Ico name="pen" />改名</button>
+        <button class="link delete-entry delete-section" @click="removeSection"><Ico name="trash" />删除大类</button>
+      </div>
       <button
         v-if="draft.prompt_backend === 'SillyTavern'"
         class="link"
@@ -417,7 +544,7 @@ function follow() {
       <textarea
         id="guide-base"
         v-model="baseText"
-        :placeholder="'填写「' + snapshot.slots[section] + '」的基础正文，可留空'"
+        :placeholder="'填写「' + labels[section] + '」的基础正文，可留空'"
         rows="6"
         spellcheck="false"
       />
@@ -444,7 +571,7 @@ function follow() {
       <button class="guide-create" @click="add(section)">
         <Ico name="plus" />添加补充词条
       </button>
-      <p class="hint">聊天记录之后依次注入{{ afterChat.map((slot) => snapshot.slots[slot]).join('、') }}。只发送正文。</p>
+      <p class="hint">聊天记录之后依次注入{{ sections.map((s) => s.name).join(' → ') }}。只发送正文。</p>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
@@ -454,8 +581,8 @@ function follow() {
           aria-label="插入位置"
           @change="move(current, $event.target.value)"
         >
-          <option v-for="slot in slots" :key="slot" :value="slot" :disabled="!available(mods, slot, current.id)">
-            {{ snapshot.slots[slot] }}
+          <option v-for="slot in slots" :key="slot" :value="slot" :disabled="!available(mods, slot, current.id, slots)">
+            {{ labels[slot] }}
           </option>
         </select>
         <div v-if="!single(section)" class="entry-order">
@@ -502,7 +629,7 @@ function follow() {
         </p>
       </div>
       <button v-else class="link" @click="select(section)">
-        编辑「{{ snapshot.slots[section] }}」基础正文与补充选项 <Ico name="next" />
+        编辑「{{ labels[section] }}」基础正文与补充选项 <Ico name="next" />
       </button>
       <p v-if="current && !on(current)" class="warning">已停用，保存后不参与组装。</p>
       <textarea
@@ -510,7 +637,7 @@ function follow() {
         v-model="text"
         id="bText"
         aria-label="词条正文"
-        :placeholder="single(section) ? '填写' + snapshot.slots[section] + '正文' : '填写词条正文'"
+        :placeholder="single(section) ? '填写' + labels[section] + '正文' : '填写词条正文'"
         spellcheck="false"
         @click="follow"
         @keyup="follow"
@@ -518,7 +645,7 @@ function follow() {
       />
       <div class="row hint wrap">
         <span>
-          {{ snapshot.slots[section] }} · {{ Array.from(text).length.toLocaleString() }} 字
+          {{ labels[section] }} · {{ Array.from(text).length.toLocaleString() }} 字
         </span>
       </div>
     </div>
@@ -560,8 +687,8 @@ function follow() {
           <p class="hint">按发送顺序显示正文。分类和词条标题仅供定位，自动注入内容以当轮资料为准。</p>
           <div class="guide-step" v-for="(slot, i) in slots" :key="slot">
             <button class="plain guide-step-name" @click="select(slot)">
-              <span class="number">0{{ i + 1 }}</span
-              >{{ snapshot.slots[slot] }}
+              <span class="number">{{ String(i + 1).padStart(2, '0') }}</span
+              >{{ labels[slot] }}
               <span class="hint end">{{ active.filter((m) => m.slot === slot).length }} 段</span>
             </button>
             <div v-for="m in active.filter((m) => m.slot === slot)" :key="m.id">

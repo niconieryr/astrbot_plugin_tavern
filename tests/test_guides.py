@@ -56,6 +56,148 @@ class GuideChecks(unittest.TestCase):
         offsets = [text.index(marker) for marker in markers]
         self.assertEqual(offsets, sorted(offsets))
 
+    def test_custom_sections_control_both_transports_and_keep_names_local(self):
+        obj = entries()
+        obj["_sections"] = [
+            {"id": "style", "name": "编辑名甲"},
+            {"id": "section_custom", "name": "编辑名乙"},
+            {"id": "section_blank", "name": "空白"},
+            {"id": "extra", "name": "编辑名丙"},
+            {"id": "format", "name": "编辑名丁"},
+            {"id": "role", "name": "编辑名戊"},
+        ]
+        obj["_bases"] = {
+            "section_custom": {"text": "新段正文"},
+            "role": {"text": "关闭基础", "enabled": False},
+        }
+        obj["custom_1"] = {"title": "选项标题甲", "text": "后段"}
+        obj["custom_2"] = {"title": "选项标题乙", "text": "前段"}
+        obj["_layout"]["section_custom"] = ["custom_2", "custom_1"]
+        obj["custom_f"]["enabled"] = False
+        cfg = config(guide_entries=dumps(obj))
+        self.assertEqual(active_guide(cfg["guide_entries"])["entries"], obj)
+        blocks, skipped = assemble(cfg)
+        self.assertEqual(
+            list(blocks), ["summon", "bridge"] + [s["id"] for s in obj["_sections"]]
+        )
+        self.assertEqual(blocks["section_custom"], "新段正文\n\n前段\n\n后段")
+        self.assertEqual(set(skipped), {"role", "custom_f"})
+        for native, structured in [(True, True), (False, True), (False, False)]:
+            t = Turn(dict(cfg), "session", {}, [], "cid", None)
+            result = Preset().project(
+                t,
+                [{"role": "user", "content": "本轮输入"}],
+                structured,
+                context_tools=native,
+            )
+            self.ordered(
+                result,
+                [
+                    "开场甲",
+                    "回忆乙",
+                    "本轮输入",
+                    "文风戊",
+                    "新段正文",
+                    "前段",
+                    "后段",
+                    "格式丁",
+                    "对话丙",
+                ],
+            )
+            self.assertEqual(
+                t.stats["guide_sections"],
+                ["编辑名甲", "编辑名乙", "编辑名丁", "编辑名戊"],
+            )
+            for marker in (
+                "编辑名",
+                "选项标题",
+                "section_custom",
+                "custom_2",
+                "关闭基础",
+                "设定己",
+            ):
+                self.assertNotIn(marker, dumps(result))
+
+    def test_section_rename_keeps_cache_and_reorder_updates_it(self):
+        obj = {
+            "_sections": [
+                {"id": "role", "name": "原名"},
+                {"id": "section_b", "name": "第二类"},
+            ],
+            "_bases": {"section_b": {"text": "正文乙"}, "role": {"text": "正文甲"}},
+        }
+        t = Turn(config(), "session", {}, [], "cid", None)
+        p = Preset()
+
+        def project():
+            t.config["guide_entries"] = dumps(obj)
+            return p.project(t, [{"role": "user", "content": "当轮输入"}], True)
+
+        before = project()
+        self.ordered(before, ["当轮输入", "正文甲", "正文乙"])
+        obj["_sections"][0]["name"] = "新的分类名"
+        self.assertEqual(project(), before)
+        self.assertEqual(t.stats["baseline"], "reused")
+        self.assertEqual(t.stats["guide_sections"][0], "新的分类名")
+        obj["_sections"].reverse()
+        self.ordered(project(), ["当轮输入", "正文乙", "正文甲"])
+        self.assertEqual(t.stats["baseline"], "changed")
+
+    def test_all_sections_can_be_deleted_in_just_one_profile(self):
+        group = profiles()
+        first = group["profiles"][0]["entries"]
+        for key in ["role", "style", "format", "extra"]:
+            for item in first["_layout"].pop(key):
+                del first[item]
+        first["_sections"] = []
+        cfg = config(guide_entries=dumps(group))
+        self.assertEqual(assemble(cfg)[0], {"summon": "开场甲", "bridge": "回忆乙"})
+        self.assertEqual(active_guide(cfg["guide_entries"])["entries"]["_sections"], [])
+        result = preview({"values": cfg, "messages": ["输入甲"]})
+        self.ordered(result["messages"], ["开场甲", "回忆乙", "输入甲"])
+        self.assertNotIn("guide_sections", dumps(result["messages"]))
+        self.assertNotIn("对话丙", dumps(result["messages"]))
+        group["active"] = "profile_b"
+        self.assertEqual(
+            list(assemble(config(guide_entries=dumps(group)))[0]), list(SLOTS)
+        )
+
+    def test_invalid_section_lists_and_orphans_in_inactive_profiles_rejected(self):
+        group = profiles()
+        item = {"id": "section_new", "name": "新类"}
+        for sections in (
+            None,
+            {},
+            "bad",
+            [42],
+            [{}],
+            [dict(item, other=True)],
+            [dict(item, id=[])],
+            [dict(item, id="summon")],
+            [dict(item, id="bridge")],
+            [dict(item, id="custom_a")],
+            [dict(item, id="__proto__")],
+            [item, dict(item, name="重用标识")],
+            [item, dict(item, id="role")],
+            *[
+                [dict(item, name=n)]
+                for n in ("", " X", "a\nb", "衔接", "召唤术", "a" * 41, None)
+            ],
+        ):
+            group["profiles"][1]["entries"] = {"_sections": sections}
+            with (
+                self.subTest(sections=sections),
+                self.assertRaisesRegex(ValueError, "第二版.*大类"),
+            ):
+                config(guide_entries=dumps(group))
+        for bad in (
+            {"_layout": {"role": []}},
+            {"_bases": {"format": {"text": "失去大类"}}},
+        ):
+            group["profiles"][1]["entries"] = {"_sections": [], **bad}
+            with self.assertRaisesRegex(ValueError, "第二版"):
+                config(guide_entries=dumps(group))
+
     def test_bases_then_selected_supplements_follow_chat_without_labels(self):
         obj = entries()
         obj["_bases"] = {
