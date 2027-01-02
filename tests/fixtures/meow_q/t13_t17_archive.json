@@ -1,0 +1,98 @@
+{
+  "schema_version": "meow_q_v1",
+  "note": "Fictional test fixtures for T13-T17 (replay tiers, legacy say, archive windows 19/20/31/32/33/44, legacy 1..12 chapters, background job lifecycle).",
+  "archive_matrix_high_step16": [
+    {
+      "history_pairs": 19,
+      "archived_range": null,
+      "recent_range": [1, 19],
+      "expected_submit_range": null,
+      "expected_chapters_used": 0,
+      "expected_summaries_in_init": 0
+    },
+    {
+      "history_pairs": 20,
+      "archived_range": [1, 12],
+      "recent_range": [13, 20],
+      "expected_submit_range": null,
+      "expected_chapters_used": 0,
+      "expected_summaries_in_init": 12
+    },
+    {
+      "history_pairs": 31,
+      "archived_range": [1, 12],
+      "recent_range": [13, 31],
+      "expected_submit_range": null,
+      "expected_chapters_used": 0,
+      "expected_summaries_in_init": 12
+    },
+    {
+      "history_pairs": 32,
+      "archived_range": [1, 24],
+      "recent_range": [25, 32],
+      "expected_submit_range": [1, 16],
+      "expected_chapters_used": 0,
+      "expected_summaries_in_init": 24
+    },
+    {
+      "history_pairs": 33,
+      "archived_range": [1, 24],
+      "recent_range": [25, 33],
+      "expected_submit_range": null,
+      "expected_chapters_used": 1,
+      "expected_summaries_in_init": 8,
+      "note": "Assuming chapter 1 (1..16) already succeeded; remaining 17..24 are 8 summaries."
+    },
+    {
+      "history_pairs": 44,
+      "archived_range": [1, 36],
+      "recent_range": [37, 44],
+      "expected_submit_range": [17, 32],
+      "expected_chapters_used": 1,
+      "expected_summaries_in_init": 20,
+      "note": "Assuming chapter 1 (1..16) already succeeded; 17..36 are 20 summaries, next batch is 17..32."
+    }
+  ],
+  "chapter_length_bounds": {
+    "min_reference": 450,
+    "max_reference": 900,
+    "required_storage_cap_min": 1200,
+    "summary_min_reference": 150,
+    "summary_max_reference": 250,
+    "required_summary_cap_min": 300
+  },
+  "replay_tiers": {
+    "轻度": {"game": true, "comment": true, "summary": true, "options": true, "think_nya": false},
+    "标准": {"game": true, "comment": true, "summary": false, "options": false, "think_nya": false},
+    "深度": {"game": true, "comment": false, "summary": false, "options": false, "think_nya": false}
+  },
+  "legacy_say_history": [
+    {
+      "role": "user",
+      "content": "窗台上的纸船是谁折的？"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "legacy_say_1",
+          "type": "function",
+          "function": {
+            "name": "say",
+            "arguments": "{\"text\":\"我刚才顺手折的。\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "name": "say",
+      "tool_call_id": "legacy_say_1",
+      "content": ""
+    },
+    {
+      "role": "user",
+      "content": "船头画了什么？"
+    }
+  ]
+}

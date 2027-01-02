@@ -1,0 +1,35 @@
+{
+  "schema_version": "meow_q_v1",
+  "note": "Fictional test fixtures for T04 (first turn, consecutive group senders, quote+image, mid-tool steering).",
+  "first_turn": {
+    "sender": {"id": "100001", "name": "林小雨"},
+    "content": "请问明天公园北门几点开门？",
+    "time": "2027-01-02 10:00",
+    "expected_occurrences": 1,
+    "expected_location": "sync"
+  },
+  "group_burst": [
+    {
+      "sender": {"id": "200001", "name": "阿木"},
+      "content": "我带了折纸船。",
+      "time": "2027-01-02 10:05"
+    },
+    {
+      "sender": {"id": "200002", "name": "苏苏"},
+      "content": "船头那个角画了东西。",
+      "time": "2027-01-02 10:06",
+      "quote": {
+        "sender_id": "200001",
+        "sender_name": "阿木",
+        "content": "我带了折纸船。",
+        "has_image": true
+      },
+      "mentions": ["999999"]
+    }
+  ],
+  "mid_tool_steer": {
+    "sender": {"id": "200003", "name": "周周"},
+    "content": "顺便帮我看一下东门有没有开。",
+    "time": "2027-01-02 10:07"
+  }
+}
