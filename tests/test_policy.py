@@ -87,7 +87,7 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(t, past, True)
         self.assertEqual(past, orig)
         self.assertEqual(out[-2:], current)
-        self.assertNotIn("tool_history", payload(out[3]))
+        self.assertNotIn("tool_history", payload(out[2]))
         self.assertNotIn("旧工具内容", dumps(out))
         self.assertNotIn('"thought_signature":"test"', dumps(out[:-2]))
         self.assertEqual(t.stats["missing_tool_summaries"], 1)
@@ -98,7 +98,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(budget["after"], 0)
         t.config["tool_budget"] = 1
         out = Preset().project(t, past, True)
-        self.assertNotIn("tool_history", payload(out[3]))
+        self.assertNotIn("tool_history", payload(out[2]))
         self.assertEqual(out[-2:], current)
         self.assertEqual(t.stats["budgets"]["tools"]["after"], 0)
 
@@ -113,7 +113,7 @@ class PolicyTests(unittest.TestCase):
         ]
         t = turn()
         out = Preset().project(t, history, True)
-        old, now = payload(out[3]), payload(out[-3])
+        old, now = payload(out[2]), payload(out[-3])
         self.assertEqual(old["user_input"], fake)
         self.assertEqual(old["sender"]["id"], "91")
         self.assertEqual(old["group"], "音乐社")
@@ -131,8 +131,8 @@ class PolicyTests(unittest.TestCase):
         t = turn(scan=5, entries="背景|样例|测试词|不可触发")
         t.examples = examples_from([{**m, "_no_save": True} for m in seed])
         out = Preset().project(t, seed + [user("消息")], True)
-        self.assertIn("<style_examples>", payload(out[3])["instructions"])
-        self.assertNotIn("测试词", dumps(out[4:]))
+        self.assertIn("<style_examples>", payload(out[2])["instructions"])
+        self.assertNotIn("测试词", dumps(out[3:]))
         self.assertEqual(t.stats["examples"], 1)
         self.assertEqual(t.stats["recent"], 0)
         self.assertFalse(t.snapshot)
@@ -151,21 +151,23 @@ class PolicyTests(unittest.TestCase):
         t = turn(memory_budget=tokens(tag + two + end) + 3)
         history = [user([text("谁弹吉他"), text(block, _no_save=True)])]
         out = Preset().project(t, history, True)
+        sync_payload = payload(out[-1])
         self.assertIn(
             tag + two + end,
-            payload(out[3])["memory_briefing"],
+            sync_payload["memory_briefing"],
         )
         self.assertEqual(t.stats["memory_items"], 1)
         self.assertEqual(t.stats["memory_omitted"], 1)
-        self.assertEqual(payload(out[3])["memory_clues"], ["含账号，核对主语"])
+        self.assertEqual(sync_payload["memory_clues"], ["含账号，核对主语"])
         t.config["memory_budget"] = 0
         out = Preset().project(t, history, True)
+        sync_payload = payload(out[-1])
         self.assertEqual(t.stats["memory_items"], 2)
         self.assertEqual(
-            payload(out[3])["memory_clues"],
+            sync_payload["memory_clues"],
             ["仅昵称，可能重名", "含账号，核对主语"],
         )
-        self.assertEqual(payload(out[3])["memory_briefing"], [block])
+        self.assertEqual(sync_payload["memory_briefing"], [block])
         t.config.update(memory_budget=1, attribute_memory=False)
         live = tool(
             "d", json.dumps(dict(applied_filters={}, results=[{"content": two}]))
@@ -185,8 +187,8 @@ class PolicyTests(unittest.TestCase):
             user("这轮" * 200),
         ]
         out = Preset().project(t, msgs, True)
-        self.assertEqual(payload(out[3])["context"], "init_world")
-        self.assertEqual(payload(out[3])["user_input"], "近")
+        self.assertEqual(payload(out[2])["context"], "init_world")
+        self.assertEqual(payload(out[2])["user_input"], "近")
         self.assertEqual(payload(out[-3])["user_input"], "这轮" * 200)
         self.assertEqual(t.stats["budget_dropped"], 1)
         self.assertEqual(t.stats["recent"], 1)
@@ -194,7 +196,7 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(t, msgs[:-1] * 3 + [user("当前")], True)
         self.assertEqual(t.stats["recent"], 0)
         self.assertEqual(t.stats["archived"], 4)
-        self.assertEqual(len(payload(out[3])["archived_chapters"]), 4)
+        self.assertEqual(len(payload(out[2])["archived_chapters"]), 4)
         self.assertEqual(payload(out[-1])["user_input"], "当前")
 
     def test_preview(self):
@@ -241,9 +243,9 @@ class PolicyTests(unittest.TestCase):
         out = Preset().project(
             other, [user([text("安安在吗"), text(block, _no_save=True)])], True
         )
-        base = payload(out[3])
-        self.assertNotIn("私聊内容", dumps(base))
-        self.assertIn("群聊游戏记录", dumps(base))
+        sync = payload(out[-1])
+        self.assertNotIn("私聊内容", dumps(sync))
+        self.assertIn("群聊游戏记录", dumps(sync))
         self.assertEqual(other.stats["memory_items"], 1)
         self.assertEqual(other.stats["memory_omitted"], 1)
         # Same user (#1111) speaking in group matches tail ID (mild mode keeps it).
@@ -259,10 +261,10 @@ class PolicyTests(unittest.TestCase):
         out_owner = Preset().project(
             owner, [user([text("安安"), text(block, _no_save=True)])], True
         )
-        base_owner = payload(out_owner[3])
-        self.assertIn("私聊内容", dumps(base_owner))
+        sync_owner = payload(out_owner[-1])
+        self.assertIn("私聊内容", dumps(sync_owner))
         self.assertEqual(
-            base_owner["memory_clues"], ["含账号，核对主语", "含账号，核对主语"]
+            sync_owner["memory_clues"], ["含账号，核对主语", "含账号，核对主语"]
         )
         # Private chat keeps everything untouched.
         dm = Turn(
@@ -276,7 +278,7 @@ class PolicyTests(unittest.TestCase):
         out_dm = Preset().project(
             dm, [user([text("hi"), text(block, _no_save=True)])], True
         )
-        self.assertIn("私聊内容", dumps(payload(out_dm[3])))
+        self.assertIn("私聊内容", dumps(payload(out_dm[-1])))
         # When all items are filtered out, boilerplate mentioning 「用户档案」 must not leave an empty shell.
         only_priv = (
             "<RAG-Faiss-Memory>\n以下是过往记忆参考（其中「用户档案」仅属于本轮当前发言者）：\n\n"
@@ -286,5 +288,5 @@ class PolicyTests(unittest.TestCase):
         out_empty = Preset().project(
             other, [user([text("在吗"), text(only_priv, _no_save=True)])], True
         )
-        self.assertNotIn("memory_briefing", payload(out_empty[3]))
-        self.assertNotIn("memory_clues", payload(out_empty[3]))
+        self.assertNotIn("memory_briefing", payload(out_empty[-1]))
+        self.assertNotIn("memory_clues", payload(out_empty[-1]))

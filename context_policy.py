@@ -297,13 +297,26 @@ def separate_speech(rounds, current, replies, notes=()):
                 )
             # Older versions also sent unmarked provider text alongside tools.
             # Only replay speeches backed by the original, matching call.
-            allowed = [
-                spoken_text(f.get("arguments"), replay=True)
-                for call in msg["tool_calls"]
-                if (f := call.get("function") or {}).get("name")
-                in (SAY, "soliumbra_say")
-            ]
-            allowed = [v for v in allowed if v]
+            allowed = []
+            for call in msg["tool_calls"]:
+                fn = call.get("function") or {}
+                fname = fn.get("name")
+                if fname in (SAY, "soliumbra_say"):
+                    val = spoken_text(fn.get("arguments"), replay=True)
+                    if val:
+                        allowed.append(val)
+                elif fname == "soliumbra_reply":
+                    raw_args = fn.get("arguments")
+                    if isinstance(raw_args, str):
+                        obj = parse_result(raw_args)
+                    else:
+                        obj = raw_args
+                    if isinstance(obj, dict) and isinstance(
+                        obj.get("game_content"), str
+                    ):
+                        val = visible(obj["game_content"])[0]
+                        if val:
+                            allowed.append(val)
             if (
                 len(allowed) > 1
                 and isinstance(content, str)

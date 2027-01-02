@@ -44,7 +44,7 @@ def answer(messages):
         json.loads(call["function"]["arguments"])
         for m in messages
         for call in m.get("tool_calls", [])
-        if call["function"]["name"] == NAME
+        if call["function"]["name"] in (NAME, "soliumbra_reply")
     )
 
 
@@ -190,20 +190,20 @@ class ReplayTests(unittest.TestCase):
             db = Ledger(Path(tmp) / "notes.db")
             db.save(start.scope, *start.pending)
             history += [assistant("八点见"), user("再说一次")]
-            for level, keep in [
+            for level, keep_gc in [
                 (
                     "轻度",
-                    {"comment": "备注", "options": "甲\n乙", "summary": "约好时间"},
+                    "<game>八点见</game>\n<comment>备注</comment>\n<summary>约好时间</summary>\n<options>甲\n乙</options>",
                 ),
-                ("标准", {"comment": "备注"}),
-                ("深度", {}),
+                ("标准", "<game>八点见</game>\n<comment>备注</comment>"),
+                ("深度", "<game>八点见</game>"),
             ]:
                 t = turn(history_clean=level, replay=False)
                 t.records = db.read(t.scope)
                 out = Preset().project(t, history, True)
                 self.assertEqual(
                     answer(out),
-                    {"text": "八点见", "tool_summary": "查到排练时间", **keep},
+                    {"game_content": keep_gc, "tool_summary": "查到排练时间"},
                 )
                 base = tool_payloads(out)[0]
                 self.assertEqual(base["sender"]["id"], "12")
