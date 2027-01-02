@@ -458,3 +458,101 @@ def plan_archive_coverage(
             cursor += step
 
     return covered_ranges, pending_batches
+
+
+_REPLY_TOOL_NAMES = frozenset({REPLY_TOOL, LEGACY_SAY_TOOL, LEGACY_SOLIUMBRA_SAY})
+
+
+def normalize_history_reply_calls(messages):
+    """Convert pure reply-tool assistant history turns on a read-only copy.
+
+    Supports ``soliumbra_reply``, legacy ``say``, and ``soliumbra_say`` when
+    an assistant history entry has ``tool_calls`` and no plain ``content``.
+    Skips immediately following empty tool receipts for those converted call
+    IDs. Leaves mixed real-tool turns and the original input completely intact.
+    """
+    result = []
+    skip_ids = set()
+    for raw in messages:
+        if not isinstance(raw, dict):
+            result.append(raw)
+            continue
+        role = raw.get("role")
+        if role == "tool" and skip_ids:
+            tid = raw.get("tool_call_id")
+            if tid and tid in skip_ids:
+                skip_ids.discard(tid)
+                content = raw.get("content")
+                if not content or (isinstance(content, str) and not content.strip()):
+                    continue
+        if role != "assistant":
+            result.append(raw.copy())
+            continue
+        calls = raw.get("tool_calls")
+        if not calls or not isinstance(calls, list):
+            result.append(raw.copy())
+            continue
+        names = [
+            ((c.get("function") or {}).get("name") or "") if isinstance(c, dict) else ""
+            for c in calls
+        ]
+        if not names or not all(n in _REPLY_TOOL_NAMES for n in names):
+            result.append(raw.copy())
+            continue
+        bubbles = []
+        summary = ""
+        comment = ""
+        options = ""
+        converted_ids = set()
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            fn = call.get("function") or {}
+            name = fn.get("name") or ""
+            args = fn.get("arguments")
+            if _reply_codec is not None:
+                if name == REPLY_TOOL:
+                    parsed = _reply_codec.parse_reply_call(
+                        args, tool_name=name, has_tool_results=False, strip_period=False
+                    )
+                else:
+                    parsed = _reply_codec.parse_legacy_say(args)
+                for b in parsed.bubbles:
+                    if b.text:
+                        bubbles.append(b.text)
+                if parsed.summary:
+                    summary = parsed.summary
+                if parsed.comment:
+                    comment = parsed.comment
+                if parsed.options:
+                    options = parsed.options
+            else:
+                # Minimal fallback if reply_codec unavailable
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except (ValueError, RecursionError):
+                        args = {}
+                if isinstance(args, dict):
+                    raw_text = args.get("game_content") or args.get("text") or ""
+                    cleaned = _clean_tag_text(raw_text)
+                    if cleaned:
+                        bubbles.append(cleaned)
+            if cid := call.get("id"):
+                converted_ids.add(cid)
+        if not (bubbles or summary or comment or options):
+            result.append(raw.copy())
+            continue
+        pieces = [f"<game>{b}</game>" for b in bubbles]
+        if comment:
+            pieces.append(f"<comment>{comment}</comment>")
+        if summary:
+            pieces.append(f"<summary>{summary}</summary>")
+        if options:
+            pieces.append(f"<options>{options}</options>")
+        item = raw.copy()
+        item.pop("tool_calls", None)
+        item["content"] = "\n".join(pieces)
+        result.append(item)
+        skip_ids.update(converted_ids)
+    return result

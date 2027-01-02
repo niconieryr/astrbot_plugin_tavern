@@ -38,6 +38,7 @@ from .history_projection import (
     chapter_threshold,
     format_replay_game_content,
     normalize_clean_level,
+    normalize_history_reply_calls,
     plan_archive_coverage,
     split_confirmed_bubbles,
 )
@@ -611,7 +612,7 @@ class Preset:
         config = turn.config
         rules = entries(config.get("entries", ""))
         scan = max(1, min(12, int(config.get("scan", 2))))
-        messages = [m.copy() for m in messages]
+        messages = normalize_history_reply_calls(messages)
         before = measure(messages)
         messages, examples = separate_examples(messages, turn.examples)
         aligned = 0

@@ -119,7 +119,8 @@ class Batch:
         self.interrupted = False
         self.seen = set()
         self._pos = 0
-        self._collected = False
+        self._done_ids = set()
+        self._done_pos = set()
         self.owner = asyncio.current_task()
 
     def _allowed_media_ids(self):
@@ -150,10 +151,11 @@ class Batch:
     def _impressions_enabled(self):
         return bool(self.turn.config.get("media_impressions", True))
 
-    def receive(self, fc, *, call_id=None):
-        key = call_id or getattr(fc, "id", None)
+    def receive(self, fc, *, call_id=None, call_pos=None):
+        raw_id = call_id or getattr(fc, "id", None)
+        key = raw_id
         if not key:
-            key = f"pos_{self._pos}"
+            key = f"pos_{call_pos if call_pos is not None else self._pos}"
             self._pos += 1
         partial = getattr(fc, "partial_args", None)
         will_continue = getattr(fc, "will_continue", False)
@@ -161,6 +163,10 @@ class Batch:
             if self.flow and fc.name == self.reply_name and isinstance(partial, str):
                 self.flow.feed_fragment(key, partial, request_id=self.request_id)
             return
+        if raw_id:
+            self._done_ids.add(str(raw_id))
+        if call_pos is not None:
+            self._done_pos.add(int(call_pos))
         if fc.name != self.reply_name:
             if self.flow:
                 self.flow.record_real_tool(key, fc.name, request_id=self.request_id)
@@ -219,6 +225,7 @@ class Batch:
         # Preserve order, IDs and per-part signatures, including non-reply tools.
         chunk = None
         parts = []
+        fc_pos = 0
         async with aclosing(stream):
             async for item in stream:
                 candidate = item.candidates[0] if item.candidates else None
@@ -238,12 +245,11 @@ class Batch:
                             getattr(fc, "partial_args", None)
                             or getattr(fc, "will_continue", False)
                         ):
-                            self._collected = True
                             self.receive(fc)
                             continue
                         if fc:
-                            self._collected = True
-                            self.receive(fc)
+                            self.receive(fc, call_pos=fc_pos)
+                            fc_pos += 1
                         parts.append(p)
                 elif chunk is None:
                     yield item
@@ -260,25 +266,27 @@ class Batch:
             async with aclosing(stream):
                 async for item in stream:
                     if not item.is_chunk:
-                        # A provider can switch clients after opening the request.
-                        # Still queue any completed calls we did not observe live.
-                        if not self._collected:
-                            ids = getattr(item, "tools_call_ids", None) or ()
-                            for idx, (name, args) in enumerate(
-                                zip(item.tools_call_name, item.tools_call_args)
+                        # A provider can switch clients after opening the request
+                        # or send only partial_args frames during collect().
+                        # Queue any completed calls not already received by ID or position.
+                        ids = getattr(item, "tools_call_ids", None) or ()
+                        for idx, (name, args) in enumerate(
+                            zip(item.tools_call_name, item.tools_call_args)
+                        ):
+                            raw_id = ids[idx] if idx < len(ids) and ids[idx] else None
+                            if (raw_id and str(raw_id) in self._done_ids) or (
+                                idx in self._done_pos
                             ):
-                                cid = (
-                                    ids[idx]
-                                    if idx < len(ids) and ids[idx]
-                                    else f"pos_{idx}"
+                                continue
+                            cid = raw_id or f"pos_{idx}"
+                            if self.use_new and self.flow is not None:
+                                self.receive(
+                                    SimpleNamespace(name=name, args=args, id=cid),
+                                    call_id=cid,
+                                    call_pos=idx,
                                 )
-                                if self.use_new and self.flow is not None:
-                                    self.receive(
-                                        SimpleNamespace(name=name, args=args, id=cid),
-                                        call_id=cid,
-                                    )
-                                elif name == SAY:
-                                    self.accept(args)
+                            elif name == SAY:
+                                self.accept(args)
                         if not self.turn.config.get("intermediate_reply", True):
                             if all(n == self.reply_name for n in item.tools_call_name):
                                 for row in self.rows:
