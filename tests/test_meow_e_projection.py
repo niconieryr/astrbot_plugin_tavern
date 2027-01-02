@@ -378,3 +378,74 @@ class MeowProjectionTests(unittest.TestCase):
         ):
             self.assertNotIn(token, st_dump)
         self.assertIn("say", st_wire[0]["content"])
+
+    def test_turn_skipped_blocks_legacy_1_12_in_32_and_schedules_13_28_in_44(self):
+        """Blocker #5: Turn.skipped is passed to archive_plan before partitioning."""
+        # Confirm Turn.skipped defaults to an empty set.
+        default_turn = make_turn()
+        self.assertIsInstance(default_turn.skipped, set)
+        self.assertEqual(default_turn.skipped, set())
+
+        history_44 = [
+            m
+            for i in range(1, 45)
+            for m in (user(f"纸船问题{i}"), assistant(f"纸船回答{i}"))
+        ]
+        # Compute legacy 1-12 batch digest using chapter_step=12.
+        old = make_turn(archive="高", chapters=True, ledger=True, chapter_step=12)
+        Preset().project(old, [*history_44[:64], user("第33问")], True)
+        legacy_key = next(
+            k for k, (offset, rows) in old.gaps.items() if offset == 0 and len(rows) == 12
+        )
+
+        # 32 pairs (archive_end=24): skipping 1-12 leaves 13-24 (12 < 16) -> no new task.
+        t32 = make_turn(archive="高", chapters=True, ledger=True)
+        t32.skipped = {legacy_key}
+        Preset().project(t32, [*history_44[:64], user("第33问")], True)
+        self.assertEqual(t32.gaps, {})
+
+        # 44 pairs (archive_end=36): skipping 1-12 leaves 13-36 (24 >= 16) -> schedules 13-28 (offset=12, len=16).
+        t44 = make_turn(archive="高", chapters=True, ledger=True)
+        t44.skipped = {legacy_key}
+        Preset().project(t44, [*history_44, user("第45问")], True)
+        scheduled = [(offset, len(rows)) for offset, rows in t44.gaps.values()]
+        self.assertEqual(scheduled, [(12, 16)])
+
+    def test_single_annotation_replay_rules_v11(self):
+        """Consistency #6 (v1.1): Single summary/comment preserved per level; failed turn omits both."""
+        cases = [
+            # (summary, extras, summaries_cfg, level, expect_summary, expect_comment)
+            ("单项小总结", {}, "可选", "轻度", True, False),
+            ("单项小总结", {}, "可选", "标准", False, False),
+            ("单项小总结", {}, "可选", "深度", False, False),
+            ("单项小总结", {}, "关闭", "轻度", False, False),
+            ("", {"comment": "单项留言"}, "可选", "轻度", False, True),
+            ("", {"comment": "单项留言"}, "可选", "标准", False, True),
+            ("", {"comment": "单项留言"}, "可选", "深度", False, False),
+            # Failed/interrupted turn drops candidate summary/comment/options before saving.
+            ("", {}, "可选", "轻度", False, False),
+        ]
+        for summary, extras, summaries_cfg, level, expect_s, expect_c in cases:
+            with self.subTest(
+                summary=summary, extras=extras, summaries=summaries_cfg, level=level
+            ):
+                p = Preset()
+                t0 = make_turn(history_clean=level, summaries=summaries_cfg)
+                hist = [user("纸船问题1")]
+                p.project(t0, hist, True)
+                p.remember(t0, "第一句", summary, extras=extras)
+                t1 = make_turn(history_clean=level, summaries=summaries_cfg)
+                t1.records = {t0.pending[0]: t0.pending[1]}
+                wire = p.project(
+                    t1, [*hist, assistant("第一句"), user("纸船问题2")], True
+                )
+                call = next(
+                    c["function"]
+                    for m in wire
+                    for c in m.get("tool_calls") or []
+                    if c["function"]["name"] == REPLY_TOOL
+                )
+                gc = json.loads(call["arguments"])["game_content"]
+                self.assertIn("<game>第一句</game>", gc)
+                self.assertEqual("<summary>单项小总结</summary>" in gc, expect_s)
+                self.assertEqual("<comment>单项留言</comment>" in gc, expect_c)
