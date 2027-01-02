@@ -575,15 +575,27 @@ class Bridge:
                 else flow.begin_request()
             )
             ids = reply.tools_call_ids or []
-            keep = [i for i, n in enumerate(names) if n != REPLY_TOOL]
-            seen_in_turn = set()
-            sent_texts = {
-                r["text"] for r in deliveries if r.get("status") == "sent"
-            }
+            seen_real_ids = set()
+            drop_real = set()
+            keep = []
+            for idx, n in enumerate(names):
+                if n == REPLY_TOOL:
+                    continue
+                rid = ids[idx] if idx < len(ids) and ids[idx] else None
+                if rid is not None:
+                    rid_str = str(rid)
+                    if rid_str in seen_real_ids:
+                        drop_real.add(idx)
+                        continue
+                    seen_real_ids.add(rid_str)
+                keep.append(idx)
             batch_handled = batch is not None and getattr(batch, "flow", None) is flow
             done_ids = batch._done_ids if batch_handled else set()
             done_pos = batch._done_pos if batch_handled else set()
+            reply_ord = 0
             for i, name in enumerate(names):
+                if i in drop_real:
+                    continue
                 raw_id = ids[i] if i < len(ids) and ids[i] else None
                 cid = raw_id or f"pos_{i}"
                 already_done = batch_handled and (
@@ -593,6 +605,8 @@ class Bridge:
                     if not already_done:
                         flow.record_real_tool(cid, name, request_id=req_id)
                     continue
+                cur_reply_ord = reply_ord
+                reply_ord += 1
                 if not already_done:
                     flow.complete_call(
                         cid,
@@ -609,28 +623,43 @@ class Bridge:
                     )
                 if keep:
                     # Keep safe acknowledgement args only; never leak think_nya or unsent text.
-                    safe_parsed = parse_reply_call(
-                        reply.tools_call_args[i],
-                        tool_name=name,
-                        allowed_media_ids=allowed_ids,
-                        has_tool_results=has_results,
-                        impressions=impressions_on,
-                    )
-                    safe_texts = []
-                    for b in safe_parsed.bubbles:
-                        if not b.text or b.text in seen_in_turn:
-                            continue
-                        if deliveries and b.text not in sent_texts:
-                            continue
-                        if not turn.say or (not batch and b.text == turn.say.last):
-                            continue
-                        seen_in_turn.add(b.text)
-                        safe_texts.append(b.text)
+                    # Preserve duplicate legitimate bubble texts in order; never filter via text sets.
+                    if batch_handled:
+                        match_keys = {cid, f"pos_{i}", f"pos_{cur_reply_ord}"}
+                        safe_texts = [
+                            r["text"]
+                            for r in deliveries
+                            if r.get("request_id") == req_id
+                            and r.get("call_id") in match_keys
+                            and r.get("status") == "sent"
+                            and r.get("text")
+                        ]
+                    else:
+                        safe_parsed = parse_reply_call(
+                            reply.tools_call_args[i],
+                            tool_name=name,
+                            allowed_media_ids=allowed_ids,
+                            has_tool_results=has_results,
+                            impressions=impressions_on,
+                        )
+                        safe_texts = []
+                        for b in safe_parsed.bubbles:
+                            if not b.text:
+                                continue
+                            if not turn.say or b.text == turn.say.last:
+                                continue
+                            safe_texts.append(b.text)
                     safe_gc = "".join(f"<game>{t}</game>" for t in safe_texts)
                     reply.tools_call_args[i] = {"game_content": safe_gc}
                     if turn.say and safe_texts:
                         turn.say.last = safe_texts[-1]
                     bodies.extend(safe_texts)
+            if drop_real:
+                keep_calls(
+                    reply, [i for i in range(len(names)) if i not in drop_real]
+                )
+                names = reply.tools_call_name
+                keep = [i for i, n in enumerate(names) if n != REPLY_TOOL]
             flow_result = flow.result()
             if not keep:
                 reply.role = "assistant"

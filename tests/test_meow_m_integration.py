@@ -345,3 +345,122 @@ class MeowMIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["summary"], "")
             self.assertNotIn("extras", saved)
             self.assertNotIn("XYZ", dumps(saved))
+
+    def test_mixed_batch_intermediate_reply_off_drops_unsent_transition(self):
+        """When intermediate_reply=False in a mixed batch, unsent speech must not leak."""
+        from astrbot_plugin_tavern.bridge import Bridge
+        from astrbot_plugin_tavern.speech import ReplyAckTool
+
+        b = Bridge()
+        t = Turn(
+            {"intermediate_reply": False}, "s_mix_off", {}, [], "cid_mix_off", None
+        )
+        t.structured = True
+        t.say = ReplyAckTool()
+        t.batch = SimpleNamespace(
+            flow=ReplyFlow(),
+            request_id="req_mix_off",
+            rows=[],
+            _done_ids=set(),
+            _done_pos=set(),
+            comments=0,
+            received_ms=None,
+            interrupted=False,
+        )
+        t.reply_flow = t.batch.flow
+        resp = LLMResponse(
+            "tool",
+            tools_call_name=["soliumbra_reply", "lookup_library"],
+            tools_call_args=[
+                {"game_content": "<game>未发出的过渡语</game>"},
+                {"q": "开放时间"},
+            ],
+            tools_call_ids=["rep_1", "tool_1"],
+        )
+        b.complete(t, resp)
+        self.assertEqual(resp.completion_text, "")
+        self.assertEqual(resp.tools_call_args[0], {"game_content": ""})
+        self.assertEqual(resp.tools_call_name, ["soliumbra_reply", "lookup_library"])
+        self.assertEqual(resp.tools_call_ids, ["rep_1", "tool_1"])
+
+    def test_mixed_batch_preserves_legitimate_duplicate_bubble_texts(self):
+        """Two identical bubbles: keep both when both sent, keep one when second fails."""
+        from astrbot_plugin_tavern.bridge import Bridge
+        from astrbot_plugin_tavern.speech import ReplyAckTool
+
+        for statuses, expected_text, expected_gc in (
+            (["sent", "sent"], "等等\n等等", "<game>等等</game><game>等等</game>"),
+            (["sent", "failed"], "等等", "<game>等等</game>"),
+        ):
+            b = Bridge()
+            flow = ReplyFlow()
+            t = Turn({"intermediate_reply": True}, "s_dup", {}, [], "cid_dup", None)
+            t.structured = True
+            t.say = ReplyAckTool()
+            req_id = flow.begin_request()
+            _, rows, _ = flow.complete_call(
+                "rep_dup",
+                {"game_content": "<game>等等</game><game>等等</game>"},
+                tool_name="soliumbra_reply",
+                request_id=req_id,
+            )
+            for row, status in zip(rows, statuses):
+                row["status"] = status
+            t.batch = SimpleNamespace(
+                flow=flow,
+                request_id=req_id,
+                rows=rows,
+                _done_ids={"rep_dup"},
+                _done_pos={0},
+                comments=0,
+                received_ms=None,
+                interrupted=False,
+            )
+            t.reply_flow = flow
+            resp = LLMResponse(
+                "tool",
+                tools_call_name=["soliumbra_reply", "lookup_library"],
+                tools_call_args=[
+                    {"game_content": "<game>等等</game><game>等等</game>"},
+                    {},
+                ],
+                tools_call_ids=["rep_dup", "tool_dup_1"],
+            )
+            b.complete(t, resp)
+            self.assertEqual(resp.completion_text, expected_text)
+            self.assertEqual(resp.tools_call_args[0], {"game_content": expected_gc})
+            self.assertIn("lookup_library", resp.tools_call_name)
+
+    def test_nonstream_complete_dedups_repeated_real_tool_id_keeps_distinct(self):
+        """Non-stream Bridge.complete deduplicates repeated real IDs and keeps distinct IDs."""
+        from astrbot_plugin_tavern.bridge import Bridge
+        from astrbot_plugin_tavern.speech import ReplyAckTool
+
+        b = Bridge()
+        t = Turn({}, "s_id_dedup", {}, [], "cid_id_dedup", None)
+        t.structured = True
+        t.say = ReplyAckTool()
+        resp = LLMResponse(
+            "tool",
+            tools_call_name=[
+                "soliumbra_reply",
+                "lookup_library",
+                "lookup_library",
+                "lookup_library",
+                "lookup_library",
+            ],
+            tools_call_args=[
+                {"game_content": "<game>我查一下</game>"},
+                {"k": "dup"},
+                {"k": "dup_ignored"},
+                {},
+                {},
+            ],
+            tools_call_ids=["rep_1", "tool_dup", "tool_dup", "tool_a", "tool_b"],
+        )
+        b.complete(t, resp)
+        self.assertEqual(
+            resp.tools_call_ids, ["rep_1", "tool_dup", "tool_a", "tool_b"]
+        )
+        self.assertEqual(resp.tools_call_args[1], {"k": "dup"})
+        self.assertEqual(resp.tools_call_args[2:], [{}, {}])
