@@ -114,13 +114,18 @@ test('saved custom title, text and switch can be undone separately', () => {
 
 test('the rail and preview place three sources in the same order even if the host sorts JSON', () => {
   const sources = {
-    history: { after: 'bridge', title: '聊天记录' },
+    history: { after: 'init_end', title: '聊天记录' },
     memory: { after: 'bridge', title: '记忆' },
     persona: { after: 'summon', title: '人设' },
   }
   assert.deepEqual(slots.flatMap((slot) => [
     labels[slot], ...injectionsAfter(sources, slot).map((s) => s.title)
-  ]), ['召唤术', '人设', '衔接', '记忆', '聊天记录', '角色控制', '涩涩要求', '文风要求', '额外设定', '格式要求'])
+  ]), ['召唤术', '人设', '衔接', '记忆', '角色控制', '涩涩要求', '文风要求', '额外设定', '格式要求', '聊天记录'])
+  for (const order of [['summon', 'bridge'], ['summon', 'bridge', 'custom_b', 'custom_a']]) {
+    assert.deepEqual(order.flatMap((slot) => [
+      slot, ...injectionsAfter(sources, slot, order).map((s) => s.title)
+    ]), ['summon', '人设', 'bridge', '记忆', ...order.slice(2), '聊天记录'])
+  }
 })
 
 test('occupied single sections reject a second entry and allow a move after deletion', () => {

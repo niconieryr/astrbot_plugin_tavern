@@ -51,7 +51,7 @@ const section = computed(
   () => current.value?.slot || (slots.value.includes(ui.module) ? ui.module : slots.value[0]),
 )
 const on = (m) => m.enabled !== false
-const boundaries = (slot) => injectionsAfter(snapshot.value.injections, slot)
+const boundaries = (slot) => injectionsAfter(snapshot.value.injections, slot, slots.value)
 const active = computed(() => guideParts.value.filter(on))
 const base = computed(() => edits.value?._bases?.[section.value])
 const baseText = computed({
@@ -76,6 +76,12 @@ const groups = computed(() => {
 const siblings = computed(() => mods.value.filter((m) => m.slot === section.value))
 const position = computed(() => siblings.value.indexOf(current.value))
 const sectionIndex = computed(() => sections.value.findIndex((s) => s.id === section.value))
+const fixedDialog = ref()
+const fixedSteps = computed(() => orderSteps.value.filter((item) => fixedSlotKeys.includes(item.slot)))
+function openFixed(slot) {
+  fixedDialog.value.showModal()
+  if (slot) nextTick(() => document.getElementById('fixed-' + slot)?.focus())
+}
 const sectionDialog = ref()
 const sectionInput = ref()
 const renameId = ref('')
@@ -316,6 +322,39 @@ function follow() {
     词条记录无法解析，请修复插件配置中的 guide_entries。原记录已保留。
   </div>
   <GuideProfiles v-else />
+  <dialog v-if="edits" ref="fixedDialog" class="prompt fixed-slots" aria-labelledby="fixed-title">
+    <div class="row">
+      <h2 id="fixed-title">固定槽位 · {{ editingProfile.name }}</h2>
+      <button class="end primary" @click="fixedDialog.close()">完成</button>
+    </div>
+    <p class="hint">编号对应组装顺序，留空即可跳过。修改保留在当前配置的草稿中，点顶栏「保存」后生效。</p>
+    <div class="stack" style="margin-top: 8px">
+      <div v-for="{ slot, step } in fixedSteps" :key="slot" class="setting">
+        <div class="row">
+          <label :for="'fixed-' + slot"><span class="number">{{ step }}</span> {{ fixedSlotLabels[slot] }}</label>
+          <label class="inline">
+            启用
+            <input
+              type="checkbox"
+              role="switch"
+              :disabled="!(edits._fixed?.[slot]?.text || '').trim()"
+              :checked="edits._fixed?.[slot]?.enabled !== false"
+              @change="patchFixed(slot, { enabled: $event.target.checked })"
+            />
+          </label>
+        </div>
+        <textarea
+          :id="'fixed-' + slot"
+          rows="2"
+          spellcheck="false"
+          :value="edits._fixed?.[slot]?.text || ''"
+          :placeholder="'填写「' + fixedSlotLabels[slot] + '」，留空不注入'"
+          @input="patchFixed(slot, { text: $event.target.value })"
+        />
+      </div>
+    </div>
+    <div class="tools"><button @click="fixedDialog.close()">返回编辑</button></div>
+  </dialog>
   <dialog ref="sectionDialog" class="prompt section-dialog">
     <form class="stack" @submit.prevent="submitSection">
       <h2>{{ renameId ? '重命名大类' : '新增大类' }}</h2>
@@ -489,6 +528,7 @@ function follow() {
       /></label>
     </template>
     <template #head>
+      <button class="link" @click="openFixed()">固定槽位</button>
       <input
         v-if="current"
         class="entry-title"
@@ -576,34 +616,6 @@ function follow() {
         <Ico name="plus" />添加补充词条
       </button>
       <p class="hint">自定义大类位于近期历史之前（init_world 09～10），依次注入 {{ sections.map((s) => s.name).join(' → ') || '（空）' }}。只发送正文，保存后下一轮完整重建。</p>
-      <details class="fixed-slots">
-        <summary>固定槽位（01～14 · 留空省略）</summary>
-        <div class="stack" style="margin-top: 8px">
-          <div v-for="slot in fixedSlotKeys" :key="slot" class="setting">
-            <div class="row">
-              <label :for="'fixed-' + slot">{{ fixedSlotLabels[slot] }} <small class="muted">({{ slot }})</small></label>
-              <label class="inline">
-                启用
-                <input
-                  type="checkbox"
-                  role="switch"
-                  :disabled="!(edits._fixed?.[slot]?.text || '').trim()"
-                  :checked="edits._fixed?.[slot]?.enabled !== false"
-                  @change="patchFixed(slot, { enabled: $event.target.checked })"
-                />
-              </label>
-            </div>
-            <textarea
-              :id="'fixed-' + slot"
-              rows="2"
-              spellcheck="false"
-              :value="edits._fixed?.[slot]?.text || ''"
-              :placeholder="'填写「' + fixedSlotLabels[slot] + '」，留空不注入'"
-              @input="patchFixed(slot, { text: $event.target.value })"
-            />
-          </div>
-        </div>
-      </details>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
@@ -717,36 +729,44 @@ function follow() {
         </template>
         <template v-else>
           <p class="hint">按 01～15 组装顺序显示。分类、词条标题和编号仅供本地管理，绝不注入模型可见文本。</p>
-          <details class="guide-inject" open>
-            <summary><strong>组装顺序（01～15）</strong></summary>
-            <div v-for="item in orderSteps" :key="item.step" class="row wrap" style="padding: 2px 0">
-              <span><span class="number">{{ item.step }}</span> {{ item.label }}</span>
-              <small class="hint">{{ item.source }}</small>
-            </div>
-          </details>
-          <div class="guide-step" v-for="(slot, i) in slots" :key="slot">
-            <button class="plain guide-step-name" @click="select(slot)">
-              <span class="number">{{ String(i + 1).padStart(2, '0') }}</span
-              >{{ labels[slot] }}
-              <span class="hint end">{{ active.filter((m) => m.slot === slot).length }} 段</span>
-            </button>
-            <div v-for="m in active.filter((m) => m.slot === slot)" :key="m.id">
-              <button class="link" @click="select(m.id)">{{ m.title }} ↗</button>
-              <div
-                v-for="(line, i) in dialogue(m.text)"
-                class="speech"
-                :class="{ mine: line.who === '夏目安安' }"
-                :key="i"
-              >
-                <small>{{ line.who }}</small><span>{{ line.body.trim() }}</span>
+          <div class="guide-step" v-for="item in orderSteps" :key="item.step">
+            <template v-if="fixedSlotKeys.includes(item.slot)">
+              <button class="plain guide-step-name" @click="openFixed(item.slot)">
+                <span class="number">{{ item.step }}</span>{{ item.label }}
+                <span class="hint end">{{ !edits._fixed?.[item.slot]?.text?.trim() ? '留空' :
+                  edits._fixed[item.slot].enabled === false ? '已关闭' : '编辑 ↗' }}</span>
+              </button>
+              <div v-if="edits._fixed?.[item.slot]?.enabled !== false && edits._fixed?.[item.slot]?.text?.trim()" class="speech">
+                <span>{{ edits._fixed[item.slot].text }}</span>
               </div>
-            </div>
-            <div v-for="injection in boundaries(slot)" :key="injection.title" class="guide-inject">
+            </template>
+            <template v-else-if="item.slot === 'sections' || single(item.slot)">
+              <p class="row"><span class="number">{{ item.step }}</span><strong>{{ item.label }}</strong></p>
+              <p v-if="item.slot === 'sections' && !sections.length" class="hint">暂无大类</p>
+              <div v-for="slot in single(item.slot) ? [item.slot] : slots.filter(s => !single(s))" :key="slot">
+                <button class="plain guide-step-name" @click="select(slot)">
+                  {{ single(slot) ? '编辑正文' : labels[slot] }}
+                  <span class="hint end">{{ active.filter((m) => m.slot === slot).length }} 段 ↗</span>
+                </button>
+                <div v-for="m in active.filter((m) => m.slot === slot)" :key="m.id">
+                  <button class="link" @click="select(m.id)">{{ m.title }} ↗</button>
+                  <div
+                    v-for="(line, i) in dialogue(m.text)"
+                    class="speech"
+                    :class="{ mine: line.who === '夏目安安' }"
+                    :key="i"
+                  >
+                    <small>{{ line.who }}</small><span>{{ line.body.trim() }}</span>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div v-else class="guide-inject">
               <div class="row">
-                <Ico name="down" /><strong>{{ injection.title }}</strong>
+                <span class="number">{{ item.step }}</span><strong>{{ item.label }}</strong>
               </div>
-              <p>{{ injection.items.join(' · ') }}</p>
-              <p v-if="injection === snapshot.injections.memory && !draft.split_memory" class="warning">
+              <p>{{ item.source }}</p>
+              <p v-if="item.slot === 'sync' && !draft.split_memory" class="warning">
                 已关闭自动召回记忆分离
               </p>
             </div>

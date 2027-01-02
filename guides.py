@@ -49,7 +49,7 @@ INJECTIONS = {
         ],
     },
     "history": {
-        "after": "bridge",
+        "after": "init_end",
         "step": "11",
         "position": "history",
         "title": "聊天记录注入",
@@ -57,7 +57,6 @@ INJECTIONS = {
             "近期对话与引用",
             "工具摘要与媒体回放",
             "当前用户消息",
-            "本轮状态与提醒（sync）",
         ],
     },
 }

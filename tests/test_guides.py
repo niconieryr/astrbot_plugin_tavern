@@ -516,7 +516,7 @@ class GuideChecks(unittest.TestCase):
         )
         self.assertEqual(
             [x["after"] for x in view["injections"].values()],
-            ["summon", "bridge", "bridge"],
+            ["summon", "bridge", "init_end"],
         )
         self.assertEqual(view["values"]["guide_entries"], "{}")
         self.assertNotIn("b_edits", view["values"])

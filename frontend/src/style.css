@@ -632,6 +632,8 @@ button.guide-boundary {
 .profile-picker > :last-child { flex: none; white-space: nowrap; }
 .profile-actions { gap: 4px; }
 .profile-status { flex: 1 1 140px; text-align: right; }
+dialog.fixed-slots { width: min(94vw, 680px); overflow-y: auto; }
+.fixed-slots textarea { width: 100%; min-height: 90px; padding: 10px 12px; resize: vertical; }
 .guide-start { display: flex; flex-direction: column; gap: 12px; }
 .guide-start > * { flex-shrink: 0; }
 .guide-start textarea { min-height: 150px; padding: 12px 14px; }
