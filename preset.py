@@ -393,6 +393,7 @@ class Turn:
     frozen_fields: dict = field(default_factory=dict)
     chapter_key: str = ""
     chapters: dict = field(default_factory=dict, repr=False)
+    skipped: set[str] = field(default_factory=set, repr=False)
     gaps: dict = field(default_factory=dict, repr=False)
     model: str = ""
     sizes: dict = field(default_factory=dict)
@@ -1229,7 +1230,6 @@ class Preset:
                     history.append(item)
         compact = []
         if archive:
-            cleared_batches = getattr(turn, "cleared_batches", ())
             covered_ranges, pending_batches = plan_archive_coverage(
                 keys,
                 archive_end,
@@ -1238,7 +1238,7 @@ class Preset:
                 level=config.get("archive", "高"),
                 step=chapter_step,
                 legacy_step=step or 12,
-                cleared_batches=cleared_batches,
+                cleared_batches=turn.skipped,
             )
             covered_map = {s: (e, txt) for s, e, _k, txt in covered_ranges}
             pos = 0
