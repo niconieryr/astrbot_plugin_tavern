@@ -167,6 +167,37 @@ class TestMeowQRound3Wire(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(requests and traces)
         return NS(requests=requests, executed=executed, sent=sent, records=traces, turn=turn)
 
+    async def test_mixed_repeated_reply_id_keeps_distinct_identical_bubbles(self):
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                d = await self._exercise(
+                    [_speech(A, "f"), _speech(A, "f"), _speech(A, "g"),
+                     _lookup("A", "q"), _speech(B)],
+                    direct=direct,
+                )
+                self.assertEqual(d.executed, ["A"])
+                self.assertEqual(d.records[0][0], "第一句\n第一句\n第二句")
+                self.assertEqual(
+                    [a["game_content"] for a in d.records[0][1] if "game_content" in a],
+                    [A, A, B],
+                )
+                if direct:
+                    self.assertEqual(d.sent, ["第一句", "第一句", "第二句", "查完了"])
+                self.assertNotIn("未发送", str(d.requests[1]["contents"][-1]))
+
+    async def test_suppressed_transition_and_format_retry_discard_old_notes(self):
+        stale = "<summary>查询前的旧摘要</summary><options>旧选项</options>"
+        for direct in (True, False):
+            for first in ([_speech(A + stale), _lookup("A")], [_speech(stale)]):
+                with self.subTest(direct=direct, count=len(first)):
+                    d = await self._exercise(
+                        first, direct=direct, intermediate=False, follow=[_speech(B)]
+                    )
+                    self.assertEqual(d.records[-1], ("第二句", [], False, "", ""))
+                    self.assertEqual(d.turn.reply_flow.result().options, "")
+                    self.assertNotIn("旧", str(d.turn.pending))
+                    self.assertEqual(d.sent, ["第二句"] if direct else [])
+
     async def test_r1_control_distinct_ids(self):
         d = await self._exercise([_speech(A, "r1"), _lookup("A", "a"), _lookup("B", "b")])
         self.assertEqual(d.executed, ["A", "B"])

@@ -22,9 +22,10 @@ from .reply_flow import (
     REPLY_TOOL,
     SUMMARY_MAX_LEN,
     ReplyFlow,
+    deduplicate_calls,
     effective_call_id,
     is_explicit_call_id,
-    parse_reply_call,
+    keep_calls,
 )
 from .sillytavern import SillyTavern, AssemblyError
 from .speech import (
@@ -122,17 +123,6 @@ def check_context(turn, reply):
 
 def web_search(name):
     return name == "web_search" or name.startswith("web_search_")
-
-
-def keep_calls(reply, keep):
-    reply.tools_call_name = [reply.tools_call_name[i] for i in keep]
-    reply.tools_call_args = [reply.tools_call_args[i] for i in keep]
-    reply.tools_call_ids = [reply.tools_call_ids[i] for i in keep]
-    reply.tools_call_extra_content = {
-        k: v
-        for k, v in reply.tools_call_extra_content.items()
-        if k in reply.tools_call_ids
-    }
 
 
 REPLY = FunctionTool(
@@ -523,6 +513,8 @@ class Bridge:
         media = turn.media_notes and turn.media_notes.rows
         images = turn.playback and turn.playback.current
         has_results = bool(turn.tool_names or artwork or media or images)
+        if reply.tools_call_name and not turn.use_st:
+            deduplicate_calls(reply)
         names = reply.tools_call_name
         if any(name in TOOLS for name in names):
             bind_replayed(turn)
@@ -553,27 +545,6 @@ class Bridge:
         turn.pending = None
         flow = getattr(turn, "reply_flow", None) if not turn.use_st else None
         flow_result = None
-        # R1 & R4: deduplicate repeated explicit real tool call IDs on ALL batches
-        # (both pure real-tool batches and mixed batches). Never deduplicate missing
-        # IDs or AstrBot Gemini's backfilled tool-name IDs.
-        if names and not turn.use_st:
-            ids = reply.tools_call_ids or []
-            seen_real_ids = set()
-            keep_indices = []
-            dropped_dup = False
-            for idx, n in enumerate(names):
-                if n != REPLY_TOOL:
-                    rid = ids[idx] if idx < len(ids) and ids[idx] else None
-                    if is_explicit_call_id(rid, n):
-                        rid_str = str(rid)
-                        if rid_str in seen_real_ids:
-                            dropped_dup = True
-                            continue
-                        seen_real_ids.add(rid_str)
-                keep_indices.append(idx)
-            if dropped_dup:
-                keep_calls(reply, keep_indices)
-                names = reply.tools_call_name
         if turn.structured and not turn.use_st and REPLY_TOOL in names:
             if flow is None:
                 flow = ReplyFlow()
@@ -613,8 +584,9 @@ class Bridge:
                     if not already_done:
                         flow.record_real_tool(cid, name, request_id=req_id)
                     continue
+                new_rows = []
                 if not already_done:
-                    flow.complete_call(
+                    _, new_rows, _ = flow.complete_call(
                         cid,
                         reply.tools_call_args[i],
                         tool_name=name,
@@ -645,24 +617,17 @@ class Bridge:
                             and r.get("text")
                         ]
                     else:
-                        safe_parsed = parse_reply_call(
-                            reply.tools_call_args[i],
-                            tool_name=name,
-                            allowed_media_ids=allowed_ids,
-                            has_tool_results=has_results,
-                            impressions=impressions_on,
-                        )
-                        safe_texts = []
-                        for b in safe_parsed.bubbles:
-                            if not b.text:
-                                continue
-                            if not turn.say or b.text == turn.say.last:
-                                continue
-                            safe_texts.append(b.text)
+                        safe_texts = [r["text"] for r in new_rows] if turn.say else []
+                        # A retried host acknowledgement may repeat the same ID and
+                        # payload. Different calls may intentionally say the same thing.
+                        if safe_texts and explicit:
+                            ack = (cid, tuple(safe_texts))
+                            if ack == turn.say.last:
+                                safe_texts = []
+                            else:
+                                turn.say.last = ack
                     safe_gc = "".join(f"<game>{t}</game>" for t in safe_texts)
                     reply.tools_call_args[i] = {"game_content": safe_gc}
-                    if turn.say and safe_texts:
-                        turn.say.last = safe_texts[-1]
                     bodies.extend(safe_texts)
             flow_result = flow.result()
             if not keep:

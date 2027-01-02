@@ -17,6 +17,7 @@ from .dialogue_card import mood
 from .reply_flow import (
     REPLY_TOOL,
     ReplyFlow,
+    deduplicate_calls,
     effective_call_id,
     is_explicit_call_id,
 )
@@ -230,11 +231,11 @@ class Batch:
     async def collect(self, stream):
         # AstrBot 4.30.5 ends tool parsing at the first call-containing frame.
         # Preserve order, IDs and per-part signatures, including non-reply tools.
-        # Deduplicate repeated frames carrying the exact same non-empty real tool ID.
+        # Compact duplicate frames before numbering, including reply acknowledgements.
         chunk = None
         parts = []
         fc_pos = 0
-        seen_real_ids = set()
+        seen_ids = set()
         async with aclosing(stream):
             async for item in stream:
                 candidate = item.candidates[0] if item.candidates else None
@@ -258,13 +259,13 @@ class Batch:
                             continue
                         if fc:
                             raw_id = getattr(fc, "id", None)
-                            if fc.name != self.reply_name and is_explicit_call_id(
+                            if (self.use_new or fc.name != self.reply_name) and is_explicit_call_id(
                                 raw_id, fc.name
                             ):
-                                rid = str(raw_id)
-                                if rid in seen_real_ids:
+                                key = (fc.name == self.reply_name, str(raw_id))
+                                if key in seen_ids:
                                     continue
-                                seen_real_ids.add(rid)
+                                seen_ids.add(key)
                             self.receive(fc, call_pos=fc_pos)
                             fc_pos += 1
                         parts.append(p)
@@ -286,6 +287,8 @@ class Batch:
                         # A provider can switch clients after opening the request
                         # or send only partial_args frames during collect().
                         # Queue any completed calls not already received by ID or position.
+                        if self.use_new:
+                            deduplicate_calls(item)
                         ids = getattr(item, "tools_call_ids", None) or ()
                         for idx, (name, args) in enumerate(
                             zip(item.tools_call_name, item.tools_call_args)
@@ -296,11 +299,9 @@ class Batch:
                                 idx in self._done_pos
                             ):
                                 continue
-                            cid = effective_call_id(raw_id, name, idx)
                             if self.use_new and self.flow is not None:
                                 self.receive(
-                                    SimpleNamespace(name=name, args=args, id=cid),
-                                    call_id=raw_id if explicit else None,
+                                    SimpleNamespace(name=name, args=args, id=raw_id),
                                     call_pos=idx,
                                 )
                             elif name == SAY:

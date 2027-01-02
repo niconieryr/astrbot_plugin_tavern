@@ -38,6 +38,39 @@ def effective_call_id(raw_id, tool_name: str, call_pos: int) -> str:
     return f"pos_{call_pos}"
 
 
+def keep_calls(reply, keep):
+    """Keep the host's parallel call lists and per-ID signatures aligned."""
+    ids = reply.tools_call_ids or []
+    reply.tools_call_name = [reply.tools_call_name[i] for i in keep]
+    reply.tools_call_args = [reply.tools_call_args[i] for i in keep]
+    reply.tools_call_ids = [ids[i] for i in keep if i < len(ids)]
+    reply.tools_call_extra_content = {
+        k: v
+        for k, v in reply.tools_call_extra_content.items()
+        if k in reply.tools_call_ids
+    }
+
+
+def deduplicate_calls(reply):
+    """Drop repeated provider IDs before assigning positions or acknowledging calls."""
+    ids = getattr(reply, "tools_call_ids", None)
+    if not ids:
+        return
+    seen = set()
+    keep = []
+    for i, name in enumerate(reply.tools_call_name):
+        raw_id = ids[i] if i < len(ids) else None
+        if is_explicit_call_id(raw_id, name):
+            # A reply must never shadow an executable tool.
+            key = (name == REPLY_TOOL, str(raw_id))
+            if key in seen:
+                continue
+            seen.add(key)
+        keep.append(i)
+    if len(keep) != len(reply.tools_call_name):
+        keep_calls(reply, keep)
+
+
 @dataclass
 class BubbleRecord:
     bubble_id: str
@@ -143,10 +176,19 @@ class ReplyFlow:
         self.request_seq += 1
         req_id = request_id or f"req_{self.request_seq}"
         self.active_request_id = req_id
+        self._clear_closing()
         self.real_tool_pending = False
         self.interrupted = False
         self.cancelled = False
         return req_id
+
+    def _clear_closing(self) -> None:
+        """A superseded answer cannot supply even a single note to its successor."""
+        self.has_closing_pair = False
+        self.closing_source_call = None
+        self.summary = ""
+        self.comment = ""
+        self.options = ""
 
     def feed_fragment(
         self, call_key: str, fragment: str, *, request_id: str | None = None
@@ -229,11 +271,8 @@ class ReplyFlow:
             new_rows.append(row)
 
         # Any new public body revokes an earlier closing pair.
-        if new_rows and self.has_closing_pair:
-            self.has_closing_pair = False
-            self.closing_source_call = None
-            self.summary = ""
-            self.comment = ""
+        if new_rows:
+            self._clear_closing()
 
         # Closing pair is atomic: a late single annotation must NOT half-overwrite
         # an already-established complete closing pair. Only a new body, real tool,
@@ -249,7 +288,7 @@ class ReplyFlow:
             if parsed.comment:
                 self.comment = parsed.comment
 
-        if parsed.options:
+        if parsed.options and not self.real_tool_pending:
             self.options = parsed.options
         if parsed.tool_summary and has_tool_results:
             self.tool_summary = parsed.tool_summary
@@ -270,11 +309,7 @@ class ReplyFlow:
         req_id = request_id or self.active_request_id or "req_1"
         self.real_tool_pending = True
         self.real_tool_calls.append((req_id, str(call_key), str(tool_name)))
-        if self.has_closing_pair:
-            self.has_closing_pair = False
-            self.closing_source_call = None
-            self.summary = ""
-            self.comment = ""
+        self._clear_closing()
 
     def mark_interrupted(self, *, cancelled: bool = False) -> None:
         self.interrupted = True

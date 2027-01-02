@@ -107,7 +107,7 @@ class ReplyAckTool(FunctionTool):
             description="发送公开回复与后台附注",
             parameters=REPLY_ACK_SCHEMA,
         )
-        self.last = ""
+        self.last: tuple[str, tuple[str, ...]] | None = None
 
     async def call(self, context, **kwargs):
         if not kwargs.get("game_content"):
