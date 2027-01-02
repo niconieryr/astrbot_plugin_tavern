@@ -204,6 +204,9 @@ def _strip_hidden_inline(text: str) -> str:
         raw_attrs = text[m.end() : gt].strip()
         self_closing = not closing and raw_attrs.endswith("/")
         if closing:
+            if raw_attrs:
+                i = gt + 1
+                continue
             if stack and stack[-1] == tag:
                 stack.pop()
             elif tag in stack:
@@ -416,6 +419,12 @@ def parse_game_content(
             stripped_attrs = stripped_attrs[:-1].rstrip()
 
         if closing:
+            if stripped_attrs:
+                parts.issues.append(
+                    Issue("malformed_tag", f"invalid closing tag </{raw_name}>", tag)
+                )
+                i = gt + 1
+                continue
             if not stack:
                 parts.issues.append(Issue("mismatched_tag", "orphan closing tag", tag))
                 _flush_stray(stray_start, i)
