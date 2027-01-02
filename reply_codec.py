@@ -342,8 +342,8 @@ def parse_game_content(
     n = len(text)
     i = 0
 
-    stack: list[tuple[str, int, dict[str, str], bool]] = []
-    # Each frame: (tag, content_start, attrs, has_nested_hidden)
+    stack: list[tuple[str, int, dict[str, str], bool, bool]] = []
+    # Each frame: (tag, content_start, attrs, has_nested_hidden, malformed)
     bubble_chunks: list[str] = []
     active_bubble_start: int | None = None
 
@@ -422,7 +422,7 @@ def parse_game_content(
                 stray_start = gt + 1
                 i = gt + 1
                 continue
-            top_tag, start_idx, attrs, _ = stack[-1]
+            top_tag, start_idx, attrs, _, is_malformed = stack[-1]
             if top_tag != tag:
                 parts.issues.append(
                     Issue("mismatched_tag", f"expected </{top_tag}> got </{tag}>", tag)
@@ -433,6 +433,16 @@ def parse_game_content(
             inner = text[start_idx:i]
             if not stack:
                 stray_start = gt + 1
+                if is_malformed:
+                    if tag == _PUBLIC_TAG:
+                        bubble_chunks.clear()
+                        active_bubble_start = None
+                    elif tag == "summary":
+                        saw_summary = True
+                    elif tag == "comment":
+                        saw_comment = True
+                    i = gt + 1
+                    continue
                 if tag == _PUBLIC_TAG:
                     if active_bubble_start is not None:
                         bubble_chunks.append(text[active_bubble_start:i])
@@ -519,13 +529,9 @@ def parse_game_content(
 
         # Opening or self-closing tag.
         attrs, attrs_ok = _parse_attrs(stripped_attrs)
-        if not attrs_ok:
+        is_malformed = not attrs_ok
+        if is_malformed:
             parts.issues.append(Issue("malformed_tag", "invalid attributes", tag))
-            if not stack:
-                _flush_stray(stray_start, i)
-                stray_start = gt + 1
-            i = gt + 1
-            continue
 
         if self_closing:
             if not stack:
@@ -548,10 +554,10 @@ def parse_game_content(
             _flush_stray(stray_start, i)
             if tag == "media":
                 parts.issues.append(Issue("media_outside_notes", "top-level media ignored", "media"))
-            stack.append((tag, gt + 1, attrs, False))
+            stack.append((tag, gt + 1, attrs if attrs_ok else {}, False, is_malformed))
             if tag == _PUBLIC_TAG:
                 bubble_chunks.clear()
-                active_bubble_start = gt + 1
+                active_bubble_start = (gt + 1) if not is_malformed else None
             stray_start = gt + 1
         else:
             if tag == _PUBLIC_TAG:
@@ -559,13 +565,13 @@ def parse_game_content(
             if len(stack) == 1 and stack[0][0] == _PUBLIC_TAG and active_bubble_start is not None:
                 bubble_chunks.append(text[active_bubble_start:i])
                 active_bubble_start = None
-            stack.append((tag, gt + 1, attrs, True))
+            stack.append((tag, gt + 1, attrs if attrs_ok else {}, True, is_malformed))
         i = gt + 1
 
     if not stack:
         _flush_stray(stray_start, n)
     else:
-        for unclosed_tag, _, _, _ in reversed(stack):
+        for unclosed_tag, _, _, _, _ in reversed(stack):
             parts.issues.append(Issue("unclosed_tag", f"unclosed <{unclosed_tag}>", unclosed_tag))
             if unclosed_tag == "summary" and len(stack) == 1:
                 saw_summary = True

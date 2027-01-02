@@ -129,6 +129,65 @@ class ReplyCodecTests(unittest.TestCase):
         self.assertFalse(parts.has_closing_pair)
         self.assertIn("mismatched_tag", [i.code for i in parts.issues])
 
+    def test_t06_malformed_hidden_and_annotation_blocks_isolated(self):
+        # 1. Malformed hidden block must swallow nested <game> while allowing later valid <game>.
+        parts = parse_game_content(
+            "<think_nya broken><game>PRIVATE</game></think_nya><game>公开</game>"
+        )
+        self.assertEqual([b.text for b in parts.bubbles], ["公开"])
+        self.assertNotIn("PRIVATE", json.dumps(parts.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in parts.issues])
+        self.assertIn("nested_game_ignored", [i.code for i in parts.issues])
+
+        # 2. Malformed hidden block inside a valid <game> must strip PRIVATE and keep 公开.
+        inner = parse_game_content(
+            "<game>公开<think_nya broken>PRIVATE</think_nya></game>"
+        )
+        self.assertEqual([b.text for b in inner.bubbles], ["公开"])
+        self.assertNotIn("PRIVATE", json.dumps(inner.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in inner.issues])
+
+        # 3. Malformed annotation block must isolate nested <game> and never produce closing pair.
+        ann = parse_game_content(
+            "<comment broken><game>PRIVATE</game></comment><game>公开</game>"
+        )
+        self.assertEqual([b.text for b in ann.bubbles], ["公开"])
+        self.assertEqual(ann.comment, "")
+        self.assertFalse(ann.has_closing_pair)
+        self.assertNotIn("PRIVATE", json.dumps(ann.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in ann.issues])
+
+        # 4. Malformed summary block must not satisfy closing pair.
+        bad_sum = parse_game_content(
+            "<summary broken>伪造总结</summary><comment>正常留言</comment>"
+        )
+        self.assertEqual(bad_sum.summary, "")
+        self.assertEqual(bad_sum.comment, "正常留言")
+        self.assertFalse(bad_sum.has_closing_pair)
+        self.assertIn("malformed_tag", [i.code for i in bad_sum.issues])
+
+        # 5. Unclosed malformed hidden block must discard affected region.
+        unclosed = parse_game_content(
+            "<game>先说</game><think_nya broken><game>PRIVATE</game>"
+        )
+        self.assertEqual([b.text for b in unclosed.bubbles], ["先说"])
+        self.assertNotIn("PRIVATE", json.dumps(unclosed.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in unclosed.issues])
+        self.assertIn("unclosed_tag", [i.code for i in unclosed.issues])
+
+        # 6. Unclosed malformed hidden block inside <game> must not leak PRIVATE.
+        unclosed_inner = parse_game_content(
+            "<game>公开<think_nya broken>PRIVATE</game>"
+        )
+        self.assertEqual(unclosed_inner.bubbles, [])
+        self.assertNotIn("PRIVATE", json.dumps(unclosed_inner.to_dict(), ensure_ascii=False))
+
+        # 7. Malformed <game> itself is discarded without leaking.
+        bad_game = parse_game_content("<game broken>PRIVATE</game><game>正常</game>")
+        self.assertEqual([b.text for b in bad_game.bubbles], ["正常"])
+        self.assertNotIn("PRIVATE", json.dumps(bad_game.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in bad_game.issues])
+
     def test_t07_media_duplicate_unknown_missing_desc_and_impressions(self):
         xml = (
             "<game>收到</game>"
