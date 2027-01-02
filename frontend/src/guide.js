@@ -3,13 +3,83 @@ export const slots = ['opening', 'memory', 'history', 'format']
 const record = (v) => v && typeof v === 'object' && !Array.isArray(v)
 
 // Permit blank titles and text while typing. Only the server validates a save.
-export function parseGuide(raw) {
-  let obj
+export function parseProfiles(raw) {
+  let data
   try {
-    obj = JSON.parse(raw)
+    data = JSON.parse(raw)
   } catch {
     return null
   }
+  if (!record(data)) return null
+  if (!('profiles' in data)) {
+    if (!readEntries(data)) return null
+    const id = 'profile_default'
+    return { active: id, profiles: [{ id, name: '默认配置', entries: data }] }
+  }
+  if (!Array.isArray(data.profiles) || Object.keys(data).length !== 2) return null
+  const ids = new Set()
+  const names = new Set()
+  for (const item of data.profiles) {
+    if (!record(item) || Object.keys(item).length !== 3) return null
+    const { id, name, entries } = item
+    if (
+      typeof id !== 'string' ||
+      !/^profile_[a-z0-9_]{1,48}$/.test(id) ||
+      ids.has(id) ||
+      !validProfileName(name) ||
+      names.has(name) ||
+      !readEntries(entries)
+    )
+      return null
+    ids.add(id)
+    names.add(name)
+  }
+  return ids.has(data.active) ? data : null
+}
+
+export function validProfileName(name) {
+  return (
+    typeof name === 'string' &&
+    !!name &&
+    name.trim() === name &&
+    Array.from(name).length <= 40 &&
+    !/[\x00-\x1f\x7f]/.test(name)
+  )
+}
+
+export function profileById(data, id = data?.active) {
+  return data?.profiles.find((p) => p.id === id)
+}
+
+export function updateProfile(data, id, patch) {
+  return { ...data, profiles: data.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
+}
+
+export function createProfile(data, name, source) {
+  const id = 'profile_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
+  const entries = source ? structuredClone(source.entries) : {}
+  return { ...data, profiles: [...data.profiles, { id, name, entries }] }
+}
+
+export function deleteProfile(data, id) {
+  if (id === data.active) return data
+  return { ...data, profiles: data.profiles.filter((p) => p.id !== id) }
+}
+
+// Preview just this profile, even if another draft still has an empty entry.
+export function previewValues(values, profile) {
+  if (!profile || values.prompt_backend === 'SillyTavern') return values
+  return {
+    ...values,
+    guide_entries: JSON.stringify({ active: profile.id, profiles: [profile] }),
+  }
+}
+
+export function parseGuide(raw) {
+  return profileById(parseProfiles(raw))?.entries ?? null
+}
+
+function readEntries(obj) {
   if (!record(obj) || ('_layout' in obj && !record(obj._layout))) return null
   const pending = new Set()
   for (const [id, entry] of Object.entries(obj)) {
@@ -116,6 +186,76 @@ export function guideDiff(labels, original, edits, apply) {
         },
       })
     }
+  }
+  return changes
+}
+
+export function profileDiff(labels, saved, draft, apply) {
+  const changes = []
+  const previous = new Map(saved.profiles.map((p) => [p.id, p]))
+  const current = new Map(draft.profiles.map((p) => [p.id, p]))
+  const switched = saved.active !== draft.active
+  const canRevertSwitch = switched && current.has(saved.active)
+  if (canRevertSwitch) {
+    changes.push({
+      name: '猫神引导 · 当前配置',
+      before: previous.get(saved.active).name,
+      after: current.get(draft.active).name,
+      undo: () => apply({ ...draft, active: saved.active }),
+    })
+  }
+  // Names can be reused after deletion. Undo membership and renames atomically,
+  // retaining independent entry edits in every surviving profile.
+  if (
+    previous.size !== current.size ||
+    draft.profiles.some((p) => previous.get(p.id)?.name !== p.name)
+  ) {
+    const describe = (data, other) =>
+      data.profiles
+        .map((p) => {
+          const contents = other.has(p.id)
+            ? ''
+            : catalogue(p.entries)
+                .map(
+                  (m) =>
+                    '\n  ' +
+                    labels[m.slot] +
+                    ' · ' +
+                    m.title +
+                    (m.enabled === false ? '（关闭）' : '') +
+                    '\n' +
+                    m.text,
+                )
+                .join('')
+          return (p.id === data.active ? '当前 · ' : '') + p.name + contents
+        })
+        .join('\n\n')
+    changes.push({
+      name: '猫神引导 · 配置增删和命名',
+      before: describe(saved, current),
+      after: describe(draft, previous),
+      undo: () =>
+        apply({
+          active: previous.has(draft.active) ? draft.active : saved.active,
+          profiles: saved.profiles.map((p) => ({
+            ...p,
+            entries: current.get(p.id)?.entries ?? p.entries,
+          })),
+        }),
+    })
+  }
+  for (const p of draft.profiles) {
+    const old = previous.get(p.id)
+    if (!old) continue
+    const diff = guideDiff(labels, old.entries, p.entries, (entries) =>
+      apply(updateProfile(draft, p.id, { entries })),
+    )
+    for (const change of diff)
+      changes.push({
+        ...change,
+        key: p.id + ':' + (change.key || 'layout'),
+        name: p.name + ' · ' + change.name,
+      })
   }
   return changes
 }

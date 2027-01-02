@@ -2,6 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue'
 import { motion } from 'motion-v'
 import Desk from './Desk.vue'
+import GuideProfiles from './GuideProfiles.vue'
 import {
   ui,
   go,
@@ -10,6 +11,11 @@ import {
   draft,
   mods,
   edits,
+  guides,
+  editingProfile,
+  activeProfile,
+  compareId,
+  simulate,
   patch,
   ask,
   enter,
@@ -133,6 +139,20 @@ function select(id) {
   view.value = slots.includes(id) ? 'full' : 'part'
   query.value = ''
 }
+function compareProfiles() {
+  const other = activeProfile.value.id !== editingProfile.value.id
+    ? activeProfile.value
+    : guides.value.profiles.find((p) => p.id !== editingProfile.value.id)
+  compareId.value = other.id
+  go('lab')
+  ui.peek = true
+  simulate(true)
+}
+watch(() => editingProfile.value?.id, () => {
+  dragEnd()
+  query.value = ''
+  if (catalogue.value) catalogue.value.scrollTop = 0
+})
 function reveal() {
   catalogue.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 }
@@ -162,7 +182,7 @@ watch(
     }
   },
 )
-watch([() => ui.module, view], async () => {
+watch([() => ui.module, () => editingProfile.value?.id, view], async () => {
   cursor.value = -1
   await nextTick()
   if (book.value) {
@@ -196,7 +216,8 @@ function follow() {
   <div v-if="!edits" class="empty">
     词条记录无法解析，请修复插件配置中的 guide_entries。原记录已保留。
   </div>
-  <Desk v-else name="guide" left="编辑" right="预览">
+  <GuideProfiles v-else />
+  <Desk v-if="edits" name="guide" left="编辑" right="预览">
     <template #compact>
       <select aria-label="选择分类或词条" :value="ui.module" @change="select($event.target.value)">
         <optgroup v-for="{ slot, items } in groups" :key="slot" :label="snapshot.slots[slot]">
@@ -444,7 +465,9 @@ function follow() {
           </button>
           <button :aria-pressed="view === 'full'" @click="view = 'full'">完整预览</button>
         </div>
-        <button class="link end" @click="lab()"><Ico name="play" />查看组装</button>
+        <button v-if="guides.profiles.length > 1 && draft.prompt_backend !== 'SillyTavern'"
+          class="link end" @click="compareProfiles">对比配置</button>
+        <button class="link" @click="lab()"><Ico name="play" />查看组装</button>
       </div>
       <div ref="book" class="pad book">
         <template v-if="current && view === 'part'">

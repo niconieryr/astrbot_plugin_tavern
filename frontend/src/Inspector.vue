@@ -2,10 +2,10 @@
 import { onMounted, watch, ref } from 'vue'
 import { remember, preference } from './store'
 import { attachInspector } from './inspector'
-import { ui, snapshot, go, mods } from './store'
+import { ui, snapshot, go, guides, selectProfile } from './store'
 let view
 onMounted(() => {
-  view = attachInspector(go, mods)
+  view = attachInspector(go, guides, selectProfile)
   view.activate(ui.page === 'trace')
 })
 watch(

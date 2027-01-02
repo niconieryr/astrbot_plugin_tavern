@@ -6,6 +6,11 @@ import {
   ui,
   go,
   mods,
+  draft,
+  guides,
+  editingProfile,
+  selectProfile,
+  compareId,
   run,
   baseline,
   runError,
@@ -18,6 +23,13 @@ import {
   resetTest,
 } from './store'
 const result = ref()
+const compareProfiles = computed(() => draft.prompt_backend !== 'SillyTavern' && guides.value?.profiles.length > 1)
+const leftLabel = computed(() => compareProfiles.value && compareId.value
+  ? baseline.value?.stats.guide_profile
+  : '已保存' + (baseline.value?.stats.guide_profile ? ' · ' + baseline.value.stats.guide_profile : ''))
+const rightLabel = computed(() => compareProfiles.value && compareId.value
+  ? run.value?.stats.guide_profile
+  : '草稿' + (run.value?.stats.guide_profile ? ' · ' + run.value.stats.guide_profile : ''))
 const stringify = (v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2))
 function parse(value) {
   try {
@@ -134,6 +146,21 @@ watch([run, () => ui.previewTab], () => {
     >
     <div class="pad stack">
       <p>使用虚构数据检查组装与清洗。不读取真实对话，不调用模型或发送消息。</p>
+      <div class="pair" v-if="compareProfiles">
+        <label>预览引导
+          <select :value="editingProfile.id" @change="selectProfile($event.target.value)">
+            <option v-for="p in guides.profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </label>
+        <label>对比对象
+          <select v-model="compareId">
+            <option value="">已保存的全部设置</option>
+            <option v-for="p in guides.profiles.filter(p => p.id !== editingProfile.id)"
+              :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+        </label>
+        <span class="hint whole" v-if="compareId">两版使用相同的模拟输入和其他设置，只比较引导词条。预览不会切换聊天配置。</span>
+      </div>
       <label class="row"
         >示例、引用及历史工具数据<input type="checkbox" role="switch" v-model="test.demo"
       /></label>
@@ -186,7 +213,7 @@ watch([run, () => ui.previewTab], () => {
       <label>模拟模型输出<textarea class="sample" v-model="test.output" maxlength="4000" /></label>
     </div>
     <div class="pane-foot">
-      <button @click="launch(true)" :disabled="running">对比已保存配置</button
+      <button @click="launch(true)" :disabled="running">{{ compareProfiles && compareId ? '对比引导配置' : '对比已保存配置' }}</button
       ><button class="primary" @click="launch(false)" :disabled="running">
         <Ico name="play" />运行预览
       </button>
@@ -237,7 +264,7 @@ watch([run, () => ui.previewTab], () => {
             群背景{{ run.stats.group_background ? '已注入' : '未填写' }} · 群友
             {{ run.stats.member_profiles }} 人 · 动态状态 {{ run.stats.group_states }} 条
           </p>
-          <h3 v-if="run.stats.st_prompts == null">引导词条 · {{ mods.length - omitted.length }} / {{ mods.length }}</h3>
+          <h3 v-if="run.stats.st_prompts == null">{{ run.stats.guide_profile || '引导词条' }} · {{ mods.length - omitted.length }} / {{ mods.length }} 条</h3>
           <details v-if="omitted.length">
             <summary>跳过 {{ omitted.length }} 个词条</summary>
             <button class="jump-link" v-for="m in omitted" :key="m.id" @click="go('guide', m.id)">
@@ -269,14 +296,14 @@ watch([run, () => ui.previewTab], () => {
         </template>
         <Report v-else-if="ui.previewTab === 'budget'" :result="run" />
         <template v-else-if="baseline">
-          <h2>同一模拟输入 · 已保存 → 草稿</h2>
+          <h2>同一模拟输入 · {{ leftLabel }} → {{ rightLabel }}</h2>
           <p>按分段顺序对照。仅显示不同的段落，新增或移除后序号可能错开。</p>
           <p v-if="!delta.length">这些组装分段、工具和历史回放没有差异。</p>
           <details v-for="item in delta" :key="item.i">
             <summary>{{ item.b?.name || item.a?.name }}</summary>
-            <small>已保存 · {{ item.a?.name || '无' }}</small>
+            <small>{{ leftLabel }} · {{ item.a?.name || '无' }}</small>
             <pre>{{ item.a?.text || '—' }}</pre>
-            <small>草稿 · {{ item.b?.name || '无' }}</small>
+            <small>{{ rightLabel }} · {{ item.b?.name || '无' }}</small>
             <pre>{{ item.b?.text || '—' }}</pre>
           </details>
         </template>

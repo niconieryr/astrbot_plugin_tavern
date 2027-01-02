@@ -608,6 +608,27 @@ button.guide-boundary {
   min-height: 30px;
 }
 .guide-boundary .ico, .guide-inject .ico { width: 15px; }
+[data-view='guide'] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.profile-bar, .profile-picker, .profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.profile-bar {
+  flex-wrap: wrap;
+  padding: 8px var(--gap);
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.profile-picker { flex: 1 1 280px; max-width: 410px; }
+.profile-picker label { flex: 1; }
+.profile-picker select { flex: 1; text-overflow: ellipsis; }
+.profile-picker > :last-child { flex: none; white-space: nowrap; }
+.profile-actions { gap: 4px; }
+.profile-status { flex: 1 1 140px; text-align: right; }
 .guide-start { display: flex; flex-direction: column; gap: 12px; }
 .guide-create { border: 1px dashed var(--rim); color: var(--accent); padding: 13px; }
 .guide-note {
@@ -1439,6 +1460,10 @@ label.dm-item:hover,
   }
 }
 @media (max-width: 734px) {
+  .profile-bar { gap: 4px 9px; padding-block: 6px; }
+  .profile-picker { max-width: none; }
+  .profile-status { flex-basis: 90px; }
+  .profile-actions button.link { gap: 3px; padding-inline: 4px; }
   body {
     --gap: 15px;
     --head: 99px;

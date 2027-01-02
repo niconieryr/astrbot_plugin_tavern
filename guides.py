@@ -35,11 +35,54 @@ INJECTIONS = {
 }
 
 
-def overrides(raw):
+def active_guide(raw, *, validate_all=False):
+    """Read 1.58 entries without rewriting them. Only the selected guide is injected."""
     try:
-        edits = json.loads(raw)
+        data = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
         raise ValueError("猫神引导记录无法解析，请检查插件配置。") from None
+    if not isinstance(data, dict) or "profiles" not in data:
+        _validate_entries(data)
+        return {"id": "profile_default", "name": "默认配置", "entries": data}
+    if set(data) != {"active", "profiles"} or not isinstance(data["profiles"], list):
+        raise ValueError("猫神引导配置列表无效。")
+    ids, names = set(), set()
+    selected = None
+    for profile in data["profiles"]:
+        if not isinstance(profile, dict) or set(profile) != {"id", "name", "entries"}:
+            raise ValueError("猫神引导配置字段不完整或包含未知字段。")
+        key, name = profile["id"], profile["name"]
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"profile_[a-z0-9_]{1,48}", key)
+            or key in ids
+        ):
+            raise ValueError("猫神引导配置标识无效或重复。")
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= 40
+            or name != name.strip()
+            or re.search(r"[\x00-\x1f\x7f]", name)
+            or name in names
+        ):
+            raise ValueError(
+                "引导配置名称需为 1 至 40 字，不能重复或包含首尾空格、换行。"
+            )
+        ids.add(key)
+        names.add(name)
+        if key == data["active"]:
+            selected = profile
+        if validate_all or key == data["active"]:
+            try:
+                _validate_entries(profile["entries"])
+            except ValueError as exc:
+                raise ValueError(f"引导配置「{name}」中，{exc}") from exc
+    if selected is None:
+        raise ValueError("请指定一套已有的猫神引导配置。")
+    return selected
+
+
+def _validate_entries(edits):
     if not isinstance(edits, dict) or not isinstance(edits.get("_layout", {}), dict):
         raise ValueError("猫神引导词条或排版记录无效。")  # noqa: TRY004 - panel validation
     titles = set()
@@ -80,11 +123,14 @@ def overrides(raw):
             pending.remove(key)
     if pending:
         raise ValueError("请为所有词条选择插入位置。")
-    return edits
 
 
-def assemble(config):
-    edits = overrides(config.get("guide_entries", "{}"))
+def assemble(config, stats=None):
+    profile = active_guide(config.get("guide_entries", "{}"))
+    if stats is not None:
+        stats["guide_profile"] = profile["name"]
+        stats["guide_profile_id"] = profile["id"]
+    edits = profile["entries"]
     slots = {}
     skipped = {}
     for slot in SLOTS:

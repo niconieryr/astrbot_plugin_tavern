@@ -24,7 +24,7 @@ from .trace_store import WAKE_SENDER
 from .pictures import SESSION
 from .ledger import Ledger
 from .message_time import event_timing, message_clock
-from .guides import overrides
+from .guides import active_guide
 from .followups import observe
 from .qq_context import GROUP_FIELDS, group_rows, provenance
 from .preset import Turn, digest, entries, normalize_switches, route, session_mode
@@ -398,7 +398,7 @@ class Tavern(Star):
         except ValueError:
             config["entries"] = ""
         try:
-            overrides(config.get("guide_entries", "{}"))
+            active_guide(config.get("guide_entries", "{}"))
         except ValueError as exc:
             logger.warning("猫神引导配置无效，本轮跳过自定义词条。%s", exc)
             config["guide_entries"] = "{}"

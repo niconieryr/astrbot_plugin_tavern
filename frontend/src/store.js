@@ -1,7 +1,17 @@
 import { computed, reactive, shallowReactive, shallowRef, ref, watch, nextTick } from 'vue'
 import { animate } from 'motion-v'
 import { bridge } from './common'
-import { slots, parseGuide, catalogue, withLayout, guideDiff, place } from './guide'
+import {
+  slots,
+  parseProfiles,
+  profileById,
+  previewValues,
+  updateProfile,
+  profileDiff,
+  catalogue,
+  withLayout,
+  place,
+} from './guide'
 export const snapshot = shallowRef(null)
 // Replace list fields as a whole. AstrBot's postMessage bridge cannot clone Vue proxies.
 export const draft = shallowReactive({})
@@ -122,21 +132,49 @@ export function notify(t) {
 export function ask(text, action) {
   ui.confirm = { text, action }
 }
-const savedGuide = computed(() => parseGuide(snapshot.value?.values.guide_entries))
-export const edits = computed(() => parseGuide(draft.guide_entries))
+const savedGuides = computed(() => parseProfiles(snapshot.value?.values.guide_entries))
+export const guides = computed(() => parseProfiles(draft.guide_entries))
+export const savedProfile = computed(() => profileById(savedGuides.value))
+export const activeProfile = computed(() => profileById(guides.value))
+const editingId = ref('')
+export const editingProfile = computed(
+  () => profileById(guides.value, editingId.value) || activeProfile.value,
+)
+export const edits = computed(() => editingProfile.value?.entries)
 export const mods = computed(() => catalogue(edits.value))
+export const compareId = ref('')
+
+export function selectProfile(id) {
+  if (!profileById(guides.value, id)) return
+  editingId.value = id
+  ui.module = slots[0]
+}
+watch(
+  () => editingProfile.value?.id,
+  (id) => {
+    if (id === compareId.value) compareId.value = ''
+    if (editingId.value !== id) selectProfile(id)
+  },
+  { flush: 'sync' },
+)
+watch(guides, (data) => {
+  if (!profileById(data, compareId.value)) compareId.value = ''
+})
 export function patch(m, k, v) {
   const obj = { ...edits.value, [m.id]: { ...edits.value[m.id], [k]: v } }
   if (k === 'enabled' && v === true) delete obj[m.id].enabled
   applyEdits(obj)
 }
-function diffGuide(obj) {
-  return guideDiff(snapshot.value.slots, savedGuide.value, obj, applyEdits)
+function diffGuides(data) {
+  return profileDiff(snapshot.value.slots, savedGuides.value, data, applyProfiles)
 }
-function applyEdits(obj) {
-  draft.guide_entries = diffGuide(obj).length
-    ? JSON.stringify(obj)
+export function applyProfiles(data) {
+  draft.guide_entries = diffGuides(data).length
+    ? JSON.stringify(data)
     : snapshot.value.values.guide_entries
+}
+function applyEdits(entries) {
+  applyProfiles(updateProfile(guides.value, editingProfile.value.id, { entries }))
 }
 export function addEntry(slot, after) {
   const id = 'custom_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
@@ -172,8 +210,8 @@ export const changes = computed(() => {
   const list = []
   for (const k of Object.keys(old)) {
     if (!changed(k)) continue
-    if (k === 'guide_entries' && edits.value && savedGuide.value) {
-      list.push(...diffGuide(edits.value))
+    if (k === 'guide_entries' && guides.value && savedGuides.value) {
+      list.push(...diffGuides(guides.value))
     } else
       list.push({
         name: fields[k] || k,
@@ -206,10 +244,16 @@ export async function sync(save = false, confirmed = false) {
       throw Error('配置不完整，请刷新后重试。')
     snapshot.value = data
     Object.assign(draft, data.values)
+    if (!save && activeProfile.value) selectProfile(activeProfile.value.id)
     if (!slots.includes(ui.module) && !mods.value.some((m) => m.id === ui.module))
       ui.module = slots[0]
     ui.review = false
-    if (save) notify('已保存，下次请求生效。')
+    if (save)
+      notify(
+        ui.page === 'guide' && savedProfile.value
+          ? '已保存。猫神引导当前配置为「' + savedProfile.value.name + '」。'
+          : '已保存，下次请求生效。',
+      )
   } catch (e) {
     ui.error = e.message || '配置请求失败'
     ui.review = false
@@ -235,8 +279,11 @@ export const baseline = shallowRef(null)
 export const running = ref(false)
 export const runError = ref('')
 let request = 0
+const previewProfile = computed(() =>
+  ui.page === 'lab' ? editingProfile.value : activeProfile.value,
+)
 watch(
-  [test, draft, snapshot],
+  [test, draft, snapshot, () => previewProfile.value?.id, compareId],
   () => {
     request++
     run.value = null
@@ -262,9 +309,11 @@ export async function simulate(compare = false) {
   const data = { ...rest, messages: [...history.flat(), latest] }
   const post = (values) => bridge.apiPost('preview', { ...data, values: { ...values } })
   try {
+    const other =
+      draft.prompt_backend === 'SillyTavern' ? null : profileById(guides.value, compareId.value)
     const [next, prev] = await Promise.all([
-      post(draft),
-      compare ? post(snapshot.value.values) : null,
+      post(previewValues(draft, previewProfile.value)),
+      compare ? post(other ? previewValues(draft, other) : snapshot.value.values) : null,
     ])
     if (id !== request) return
     run.value = next
@@ -282,6 +331,7 @@ export async function simulate(compare = false) {
   }
 }
 export function lab(tab = 'summary') {
+  if (ui.page !== 'guide' && activeProfile.value) selectProfile(activeProfile.value.id)
   go('lab')
   ui.previewTab = tab
   ui.peek = true

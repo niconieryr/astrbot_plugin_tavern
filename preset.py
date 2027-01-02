@@ -653,7 +653,7 @@ class Preset:
             skipped = {}
             examples = []
         else:
-            slots, skipped = assemble(config)
+            slots, skipped = assemble(config, stats)
         stats["b_skipped"] = skipped
         fmt = PLAIN
         if turn.structured and not turn.use_st and media_reactions(config):

@@ -3,7 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
-from astrbot_plugin_tavern.guides import SLOTS, assemble
+from astrbot_plugin_tavern.guides import SLOTS, active_guide, assemble
 from astrbot_plugin_tavern.panel import Panel, preview, validate
 from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, dumps
 
@@ -27,6 +27,21 @@ def config(**kw):
     return validate({**DEFAULTS, "guide_entries": dumps(entries()), **kw})
 
 
+def profiles(active="profile_a"):
+    b = entries()
+    b["custom_a"]["text"] = "另一个开场"
+    b["custom_b"]["enabled"] = False
+    b["_layout"] = {"history": ["custom_c", "custom_a", "custom_b", "custom_d"]}
+    return {
+        "active": active,
+        "profiles": [
+            {"id": "profile_a", "name": "第一版", "entries": entries()},
+            {"id": "profile_b", "name": "第二版", "entries": b},
+            {"id": "profile_c", "name": "空白版", "entries": {}},
+        ],
+    }
+
+
 class GuideChecks(unittest.TestCase):
     def ordered(self, data, markers):
         text = dumps(data)
@@ -34,6 +49,87 @@ class GuideChecks(unittest.TestCase):
             self.assertEqual(text.count(marker), 1, marker)
         offsets = [text.index(marker) for marker in markers]
         self.assertEqual(offsets, sorted(offsets))
+
+    def test_legacy_and_named_guide_produce_identical_prompts(self):
+        single = config()
+        multi = config(guide_entries=dumps(profiles()))
+        self.assertEqual(active_guide(single["guide_entries"])["name"], "默认配置")
+        for structured in (True, False):
+            a, b = [
+                preview(
+                    {"values": dict(cfg, structured=structured), "messages": ["测试"]}
+                )
+                for cfg in (single, multi)
+            ]
+            self.assertEqual(a["messages"], b["messages"])
+            self.assertEqual(b["stats"]["guide_profile"], "第一版")
+            self.assertEqual(b["stats"]["guide_profile_id"], "profile_a")
+            self.assertNotIn("第一版", dumps(b["messages"]))
+            self.assertNotIn("另一个开场", dumps(b["messages"]))
+
+    def test_switch_profile_updates_cached_context_and_skips(self):
+        preset = Preset()
+        turn = Turn(config(), "test", {}, [], "cid", None)
+        for key in ("profile_a", "profile_b", "profile_c", "profile_a"):
+            turn.config["guide_entries"] = dumps(profiles(key))
+            result = preset.project(turn, [{"role": "user", "content": "问题甲"}], True)
+            self.assertEqual(turn.stats["guide_profile_id"], key)
+            if key == "profile_b":
+                self.ordered(result, ["对话丙", "另一个开场", "格式丁", "问题甲"])
+                self.assertNotIn("开场甲", dumps(result))
+                self.assertNotIn("回忆乙", dumps(result))
+                self.assertEqual(turn.stats["b_skipped"], {"custom_b": "手动关闭"})
+            elif key == "profile_c":
+                self.assertNotIn("【猫神 ·", dumps(result))
+                self.assertFalse(turn.stats["b_skipped"])
+            else:
+                self.ordered(result, ["开场甲", "回忆乙", "对话丙", "问题甲", "格式丁"])
+                self.assertNotIn("另一个开场", dumps(result))
+            self.assertIn(turn.stats["baseline"], {"new", "changed"})
+        turn.config["prompt_backend"] = "SillyTavern"
+        result = preset.project(turn, [{"role": "user", "content": "问题乙"}], True)
+        self.assertNotIn("guide_profile", turn.stats)
+        self.assertNotIn("【猫神 ·", dumps(result))
+
+    def test_saving_checks_inactive_entries_without_disabling_valid_active_guide(self):
+        data = profiles()
+        data["profiles"][1]["entries"]["custom_a"]["text"] = ""
+        raw = dumps(data)
+        with self.assertRaisesRegex(ValueError, "第二版.*正文不能为空"):
+            config(guide_entries=raw)
+        self.assertEqual(assemble({"guide_entries": raw}), assemble(config()))
+
+    def test_invalid_profile_records_rejected(self):
+        group = profiles()
+        a, b, _ = group["profiles"]
+        for bad in [
+            {"profiles": [a]},
+            dict(group, active="profile_missing"),
+            dict(group, active=None),
+            dict(group, profiles=[]),
+            dict(group, profiles={}),
+            dict(group, extra={}),
+            *[
+                dict(group, profiles=[a, p])
+                for p in [
+                    None,
+                    {},
+                    dict(b, id=a["id"]),
+                    dict(b, id="invalid"),
+                    dict(b, name=a["name"]),
+                    dict(b, name=""),
+                    dict(b, name=" 尾"),
+                    dict(b, name="换\n行"),
+                    dict(b, name="长" * 41),
+                    dict(b, name=[]),
+                    dict(b, unused=True),
+                    dict(b, entries=[]),
+                    dict(b, entries=group),
+                ]
+            ],
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                config(guide_entries=dumps(bad))
 
     def test_empty_by_default_even_with_old_records(self):
         old = dumps(

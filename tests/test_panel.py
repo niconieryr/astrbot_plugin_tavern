@@ -192,6 +192,36 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.panel.closed = True
         self.assertEqual((await self.save(result))["status"], "error")
 
+    async def test_guide_profile_save_reload_switch_and_stale_page(self):
+        old = {
+            "_layout": {"memory": ["custom_0"]},
+            "custom_0": {"title": "示例", "text": "原版内容"},
+        }
+        self.config["guide_entries"] = json.dumps(old)
+        stale = self.panel.snapshot()
+        body = self.panel.snapshot()
+        group = {
+            "active": "profile_default",
+            "profiles": [
+                {"id": "profile_default", "name": "原版", "entries": old},
+                {"id": "profile_copy", "name": "副本", "entries": {}},
+            ],
+        }
+        body["values"]["guide_entries"] = json.dumps(group)
+        saved = await self.save(body)
+        self.assertEqual((await self.save(stale))["status"], "error")
+        self.assertEqual(self.panel.snapshot(), saved)
+        group["active"] = "profile_copy"
+        saved["values"]["guide_entries"] = json.dumps(group)
+        result = await self.save(saved)
+        self.assertEqual(
+            result, Panel(SimpleNamespace(config=self.config.saved)).snapshot()
+        )
+        self.assertEqual(json.loads(self.config.saved["guide_entries"]), group)
+        projected = preview({"values": result["values"], "messages": ["测试"]})
+        self.assertEqual(projected["stats"]["guide_profile"], "副本")
+        self.assertNotIn("原版内容", str(projected["messages"]))
+
     async def test_failed_save(self):
         body = self.panel.snapshot()
         body["values"]["guide_entries"] = (

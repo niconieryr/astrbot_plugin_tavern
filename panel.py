@@ -7,7 +7,7 @@ import re
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request, stream_response
 
-from .guides import INJECTIONS, SLOTS, overrides
+from .guides import INJECTIONS, SLOTS, active_guide
 from .dialogue_card import MOODS
 from .clean import visible, history_extras
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
@@ -121,7 +121,7 @@ def validate(values):
             raise ValueError(
                 f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
             )
-    overrides(values["guide_entries"])
+    active_guide(values["guide_entries"], validate_all=True)
     for key in GROUP_FIELDS:
         list(group_rows(key, values[key]))
     values = {**values, **normalize_switches(values)}

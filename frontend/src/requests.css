@@ -27,6 +27,7 @@
   height: 21px;
 }
 #turnCount {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
   border-left: 1px solid var(--line);

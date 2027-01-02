@@ -1,9 +1,10 @@
 import { requestGroups, orderedRows, resultSummary, pairLatest, toolTitle } from './request-groups.mjs'
 import { icon, el, bridge, budgetReport, chart } from './common'
+import { catalogue, profileById } from './guide'
 
 // Keep the incremental log viewer mounted. Histories can be long and contain
 // decoded images, native selections, and partially streamed tool deliveries.
-export function attachInspector(go, modules) {
+export function attachInspector(go, guides, selectProfile) {
   const host = document.querySelector('.trace-host')
   const $ = (selector) => host.querySelector(selector)
   const all = (selector) => [...host.querySelectorAll(selector)]
@@ -558,7 +559,7 @@ export function attachInspector(go, modules) {
     return typeof v === 'string' ? v : JSON.stringify(v, null, 2)
   }
   const CONTEXT_START = '请读取 context 中的设定，并继续当前对话。'
-  function segments(body = {}, images = [], inputCount = 1) {
+  function segments(body = {}, images = [], inputCount = 1, profileId = 'profile_default') {
     const rows = []
     const labels = {
       guide_history: '聊天记录之前',
@@ -880,6 +881,7 @@ export function attachInspector(go, modules) {
       for (const f of t.functionDeclarations ?? t.function_declarations ?? [t])
         add('工具定义 · ' + (f.name || f.function?.name || Object.keys(f)[0]), f, 'tool')
     }
+    for (const row of rows) row.profileId = profileId
     return rows
   }
   const nativeTool = (name) => name === 'google_search_native' || name === 'google_url_context'
@@ -1287,18 +1289,22 @@ export function attachInspector(go, modules) {
           const field = el('pre', value, mode === 'json' ? 'json' : '')
           if (mode === 'input' && typeof value === 'string' && value.includes('【猫神 · ')) {
             // Only link explicit module markers. Never infer why a model replied.
+            const profile = profileById(guides.value, row.profileId)
+            const modules = catalogue(profile?.entries)
             const parts = value.split(/(【猫神 · [^】\n]+】)/g)
             const fragment = document.createDocumentFragment()
             for (const [index, text] of parts.entries()) {
-              const m = index % 2 ? modules.value.find((m) => '【猫神 · ' + m.title + '】' === text) : null
+              const m = index % 2 ? modules.find((m) => '【猫神 · ' + m.title + '】' === text) : null
               if (!m) {
                 fragment.append(text)
                 continue
               }
               const jump = el('button', text + ' ↗', 'link marker')
-              jump.title = '打开相应模块的当前草稿'
+              jump.title = '打开「' + profile.name + '」中的词条'
               jump.onclick = () => {
+                if (!profileById(guides.value, profile.id)?.entries[m.id]) return
                 if (drawer.open) closeDetail()
+                selectProfile(profile.id)
                 go('guide', m.id)
               }
               fragment.append(jump)
@@ -1729,9 +1735,10 @@ export function attachInspector(go, modules) {
     const step = turn.steps.find((s) => s.detail_id === detailId)
     if (!step) throw new Error('请求记录已更新，请重新打开。')
     const trace = d.timeline.find((t) => t.step === step.step)
-    const rows = segments(d.request || {}, trace?.images, d.inputs?.length)
+    const rows = segments(d.request || {}, trace?.images, d.inputs?.length, step.stats?.guide_profile_id)
     Object.assign(state, { data: d, step, rows, cacheStep: step.step })
-    $('#turnCount').textContent = turn.steps.length + ' 次请求 · ' + turn.tools.length + ' 次工具'
+    $('#turnCount').textContent = turn.steps.length + ' 次请求 · ' + turn.tools.length + ' 次工具' +
+      (step.stats?.guide_profile ? ' · 引导「' + step.stats.guide_profile + '」' : '')
     drawRail(turn, step, state)
     const host = $('#detailView')
     const current = rows.filter((r) => r.kind === 'current')
@@ -2700,6 +2707,8 @@ export function attachInspector(go, modules) {
         '第 ' + (turn.room_seq || turn.seq) + ' 轮  ·  ' + clockText(turn.answer_at || turn.at),
       ),
     )
+    const profile = steps.at(-1).stats?.guide_profile
+    if (profile) model.append(el('small', '引导「' + profile + '」'))
     heading.append(lensLabel('sparkle', ''), model)
     const chip = el('span', steps.at(-1).transport, 'status-chip')
     heading.append(chip)
@@ -2768,7 +2777,17 @@ export function attachInspector(go, modules) {
     const modeButtons = []
     const external = picked?.stats?.st_prompts != null
     const jump = el('button', external ? 'SillyTavern' : '猫神引导', 'link')
-    jump.onclick = () => external ? go('policy', 'backend') : go('guide')
+    const guideId = picked?.stats?.guide_profile_id || 'profile_default'
+    if (!external && !profileById(guides.value, guideId)) {
+      jump.disabled = true
+      jump.title = '该引导配置已删除或不可用'
+    }
+    jump.onclick = () => {
+      if (external) return go('policy', 'backend')
+      if (!profileById(guides.value, guideId)) return
+      selectProfile(guideId)
+      go('guide')
+    }
     const shortcuts = el('div', '', 'inspect-tabs')
     const settings = el('button', '清洗与预算', 'link')
     settings.onclick = () => go('policy', 'budget')
@@ -2817,7 +2836,7 @@ export function attachInspector(go, modules) {
         content.replaceChildren(el('div', '第 ' + step.step + ' 次 · ' + label, 'hint'))
         const rows =
           mode === 'input'
-            ? segments(current.request || {}, trace?.images, current.inputs?.length)
+            ? segments(current.request || {}, trace?.images, current.inputs?.length, step.stats?.guide_profile_id)
             : mode === 'output'
               ? trace
                 ? outputRows(trace)
