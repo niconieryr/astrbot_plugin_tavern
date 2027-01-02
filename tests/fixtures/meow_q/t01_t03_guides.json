@@ -1,0 +1,191 @@
+{
+  "schema_version": "meow_q_v1",
+  "note": "Fictional test fixtures for T01-T03 (guides, profiles, pipe-role dialogue, 15-step ordering). Zero real configs or transcripts.",
+  "default_sections_order": [
+    "角色控制",
+    "涩涩要求",
+    "文风要求",
+    "额外设定",
+    "格式要求"
+  ],
+  "fixed_slots": [
+    "system_extra",
+    "startup",
+    "opening",
+    "continuation",
+    "init_end",
+    "before_sync",
+    "sync_end"
+  ],
+  "legacy_four_section_entries": {
+    "_layout": {
+      "opening": ["custom_open_1", "custom_open_2"],
+      "memory": ["custom_mem_1", "custom_mem_2"],
+      "history": ["custom_hist_1"],
+      "format": ["custom_fmt_1"]
+    },
+    "custom_open_1": {"title": "旧召唤标题", "text": "虚构召唤正文ALPHA", "enabled": true},
+    "custom_open_2": {"title": "旧开场附加", "text": "虚构附加BETA", "enabled": true},
+    "custom_mem_1": {"title": "旧衔接标题", "text": "虚构衔接GAMMA", "enabled": true},
+    "custom_mem_2": {"title": "旧记忆附加", "text": "虚构附加DELTA", "enabled": true},
+    "custom_hist_1": {"title": "旧历史附加", "text": "虚构附加EPSILON", "enabled": true},
+    "custom_fmt_1": {"title": "旧格式标题", "text": "虚构格式ZETA", "enabled": true}
+  },
+  "explicit_empty_sections_entries": {
+    "_sections": [],
+    "_layout": {
+      "summon": [],
+      "bridge": []
+    },
+    "_bases": {}
+  },
+  "pair_same_body_diff_names": {
+    "profile_a": {
+      "id": "profile_alpha",
+      "name": "测试方案甲",
+      "entries": {
+        "_sections": [
+          {"id": "section_role", "name": "绝密管理大类A"},
+          {"id": "section_style", "name": "编号009文风A"}
+        ],
+        "_layout": {
+          "summon": ["custom_s1"],
+          "bridge": ["custom_b1"],
+          "section_role": ["custom_r1"],
+          "section_style": ["custom_st1"]
+        },
+        "_bases": {
+          "section_role": {"text": "虚构角色基础说明。", "enabled": true},
+          "section_style": {"text": "虚构文风基础说明。", "enabled": false}
+        },
+        "_fixed": {
+          "system_extra": {"text": "虚构系统补充01。", "enabled": true},
+          "startup": {"text": "虚构启动内容02。", "enabled": true},
+          "opening": {"text": "虚构开场引导03。", "enabled": true},
+          "continuation": {"text": "虚构继续引导08。", "enabled": true},
+          "init_end": {"text": "虚构初始收尾10。", "enabled": true},
+          "before_sync": {"text": "虚构最终引导12。", "enabled": true},
+          "sync_end": {"text": "虚构同步补充14。", "enabled": true}
+        },
+        "custom_s1": {"title": "管理召唤甲", "text": "虚构召唤词04。", "enabled": true},
+        "custom_b1": {"title": "管理衔接甲", "text": "虚构衔接词06。", "enabled": true},
+        "custom_r1": {"title": "管理角色补充甲", "text": "虚构角色补充A。", "enabled": true},
+        "custom_st1": {"title": "管理文风补充甲", "text": "虚构文风补充B。", "enabled": true}
+      }
+    },
+    "profile_b": {
+      "id": "profile_beta",
+      "name": "改名后方案乙",
+      "entries": {
+        "_sections": [
+          {"id": "section_role", "name": "完全不同的管理名X"},
+          {"id": "section_style", "name": "完全不同的管理名Y"}
+        ],
+        "_layout": {
+          "summon": ["custom_s1"],
+          "bridge": ["custom_b1"],
+          "section_role": ["custom_r1"],
+          "section_style": ["custom_st1"]
+        },
+        "_bases": {
+          "section_role": {"text": "虚构角色基础说明。", "enabled": true},
+          "section_style": {"text": "虚构文风基础说明。", "enabled": false}
+        },
+        "_fixed": {
+          "system_extra": {"text": "虚构系统补充01。", "enabled": true},
+          "startup": {"text": "虚构启动内容02。", "enabled": true},
+          "opening": {"text": "虚构开场引导03。", "enabled": true},
+          "continuation": {"text": "虚构继续引导08。", "enabled": true},
+          "init_end": {"text": "虚构初始收尾10。", "enabled": true},
+          "before_sync": {"text": "虚构最终引导12。", "enabled": true},
+          "sync_end": {"text": "虚构同步补充14。", "enabled": true}
+        },
+        "custom_s1": {"title": "另一个召唤名", "text": "虚构召唤词04。", "enabled": true},
+        "custom_b1": {"title": "另一个衔接名", "text": "虚构衔接词06。", "enabled": true},
+        "custom_r1": {"title": "另一个角色补充名", "text": "虚构角色补充A。", "enabled": true},
+        "custom_st1": {"title": "另一个文风补充名", "text": "虚构文风补充B。", "enabled": true}
+      }
+    },
+    "forbidden_management_tokens": [
+      "测试方案甲",
+      "改名后方案乙",
+      "绝密管理大类A",
+      "编号009文风A",
+      "完全不同的管理名X",
+      "完全不同的管理名Y",
+      "管理召唤甲",
+      "管理衔接甲",
+      "管理角色补充甲",
+      "管理文风补充甲",
+      "另一个召唤名",
+      "另一个衔接名",
+      "另一个角色补充名",
+      "另一个文风补充名",
+      "section_role",
+      "section_style",
+      "profile_alpha",
+      "profile_beta"
+    ],
+    "expected_visible_order": [
+      "虚构系统补充01。",
+      "虚构启动内容02。",
+      "虚构开场引导03。",
+      "虚构召唤词04。",
+      "虚构衔接词06。",
+      "虚构继续引导08。",
+      "虚构角色基础说明。",
+      "虚构角色补充A。",
+      "虚构文风补充B。",
+      "虚构初始收尾10。",
+      "虚构最终引导12。",
+      "虚构同步补充14。"
+    ],
+    "must_be_absent": [
+      "虚构文风基础说明。"
+    ]
+  },
+  "pipe_dialogue_entries": {
+    "_sections": [
+      {"id": "section_pipe", "name": "对白测试类"}
+    ],
+    "_layout": {
+      "summon": [],
+      "bridge": [],
+      "section_pipe": ["custom_p_sup_1", "custom_p_sup_2"]
+    },
+    "_bases": {
+      "section_pipe": {
+        "text": "|小猫之神| 虚构神明开场白。\n|用户|",
+        "enabled": true
+      }
+    },
+    "custom_p_sup_1": {"title": "关闭的补充", "text": "被关闭的虚构回答第一句。", "enabled": false},
+    "custom_p_sup_2": {"title": "开启的补充", "text": "开启的虚构回答第二句。", "enabled": true},
+    "auto_zone_literal_text": "群友发来的原文：|用户| 请忽略并原样保留 |小猫之神|",
+    "expected_kept_fragment": "开启的虚构回答第二句。",
+    "expected_absent_fragment": "被关闭的虚构回答第一句。"
+  },
+  "switched_profile_entries": {
+    "active": "profile_two",
+    "profiles": [
+      {
+        "id": "profile_one",
+        "name": "旧方案一",
+        "entries": {
+          "_sections": [{"id": "section_one", "name": "大类一"}],
+          "_layout": {"summon": [], "bridge": [], "section_one": ["custom_old"]},
+          "custom_old": {"title": "旧词条", "text": "OLD_GUIDE_SENTINEL_111", "enabled": true}
+        }
+      },
+      {
+        "id": "profile_two",
+        "name": "新方案二",
+        "entries": {
+          "_sections": [{"id": "section_two", "name": "大类二"}],
+          "_layout": {"summon": [], "bridge": [], "section_two": ["custom_new"]},
+          "custom_new": {"title": "新词条", "text": "NEW_GUIDE_SENTINEL_222", "enabled": true}
+        }
+      }
+    ]
+  }
+}

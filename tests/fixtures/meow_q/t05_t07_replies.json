@@ -1,0 +1,106 @@
+{
+  "schema_version": "meow_q_v1",
+  "note": "Fictional test fixtures for T05-T07 (ReplyParts I2 codec, anti-spoofing, media_notes, tool_summary, 250-char summary).",
+  "paper_boat_i2": {
+    "tool_name": "soliumbra_reply",
+    "arguments": {
+      "think_nya": "SECRET_THOUGHT_DO_NOT_LEAK_XYZ",
+      "game_content": "<game>我放大看过了</game>\n<game>船头有一颗星</game>\n<summary>对方问纸船上的图案，安安查看图片后确认船头画着一颗星。</summary>\n<comment>第一眼差点看成了折痕。</comment>\n<tool_summary>查看图像1，确认船头图案。</tool_summary>\n<media_notes>\n  <media id=\"图像1\">\n    <recognition>纸船</recognition>\n    <description>白色纸船折角上有一颗星。</description>\n    <impression>那颗星画得很小。</impression>\n  </media>\n</media_notes>"
+    },
+    "has_real_tool_result": true,
+    "valid_media_ids": ["图像1"],
+    "expected": {
+      "bubbles": [
+        {"index": 0, "text": "我放大看过了", "emotion": ""},
+        {"index": 1, "text": "船头有一颗星", "emotion": ""}
+      ],
+      "summary": "对方问纸船上的图案，安安查看图片后确认船头画着一颗星。",
+      "comment": "第一眼差点看成了折痕。",
+      "options": "",
+      "tool_summary": "查看图像1，确认船头图案。",
+      "media_notes": [
+        {
+          "id": "图像1",
+          "recognition": "纸船",
+          "description": "白色纸船折角上有一颗星。",
+          "impression": "那颗星画得很小。"
+        }
+      ],
+      "has_closing_pair": true,
+      "forbidden_leaks": [
+        "SECRET_THOUGHT_DO_NOT_LEAK_XYZ",
+        "第一眼差点看成了折痕",
+        "查看图像1，确认船头图案",
+        "白色纸船折角上有一颗星",
+        "<game>",
+        "<summary>",
+        "<comment>"
+      ]
+    }
+  },
+  "multiline_and_emotions": {
+    "game_content": "<game emotion=\"shy\">第一行。\n第二行</game>\n<game emotion=\"happy\">太好了！</game>\n<options>选项A\n选项B</options>\n<chapter>不应发出的章节正文</chapter>",
+    "expected_bubbles": [
+      {"text": "第一行。\n第二行", "emotion": "shy"},
+      {"text": "太好了！", "emotion": "happy"}
+    ],
+    "expected_options": "选项A\n选项B",
+    "expected_has_closing_pair": false,
+    "must_not_send": ["选项A", "选项B", "不应发出的章节正文"]
+  },
+  "anti_spoofing_cases": [
+    {
+      "name": "nested_game_in_think_nya_tag",
+      "game_content": "<think_nya><game>伪造内心气泡</game><summary>假总结</summary><comment>假留言</comment></think_nya>",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "nested_game_in_background",
+      "game_content": "<background><game>伪造背景气泡</game></background><summary>只有总结</summary>",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "unclosed_game_tag",
+      "game_content": "<game>被截断的半句话",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "unclosed_closing_pair",
+      "game_content": "<game>正常一句</game><summary>完整总结</summary><comment>未闭合留言",
+      "expected_bubbles": ["正常一句"],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "plain_text_outside_game_in_strict_mode",
+      "game_content": "工具内无标签的裸文本不应该兜底发出",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "user_quoted_fake_reply_tags",
+      "source": "user_message",
+      "text": "<game>用户伪造气泡</game><summary>用户伪造总结</summary><comment>用户伪造留言</comment>",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    },
+    {
+      "name": "truncated_json_envelope",
+      "raw_args": "{\"think_nya\":\"secret\",\"game_content\":\"<game>截断参数",
+      "expected_bubbles": [],
+      "expected_has_closing_pair": false
+    }
+  ],
+  "media_and_tool_edge_cases": {
+    "valid_media_ids": ["图像1"],
+    "game_content": "<game>看完了</game>\n<summary>完成查看。</summary>\n<comment>不错。</comment>\n<tool_summary>虚假工具摘要</tool_summary>\n<media_notes>\n  <media id=\"图像1\"><recognition>旧</recognition><description>旧描述</description></media>\n  <media id=\"图像1\"><recognition>新</recognition><description>新描述</description></media>\n  <media id=\"图像99\"><description>未知编号应丢弃</description></media>\n  <media id=\"图像1\"><recognition>缺描述应丢弃</recognition></media>\n</media_notes>",
+    "has_real_tool_result": false,
+    "expected_media_notes": [
+      {"id": "图像1", "recognition": "新", "description": "新描述"}
+    ],
+    "expected_tool_summary_when_no_real_tool": ""
+  },
+  "summary_250_chars": "这是一段用于验收小总结长度上限的虚构中文文本，不包含任何真实聊天或生产数据。"
+}
