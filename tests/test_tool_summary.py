@@ -89,7 +89,7 @@ class ToolSummaryTests(unittest.TestCase):
         t = self.capable()
         wire = self.p.project(t, [user("看一下")], True)
         schema = reply_tool(t).parameters
-        self.assertEqual(schema["required"], ["think_nya", "game_content"])
+        self.assertEqual(schema["required"], ["game_content"])
         self.assertIn("media_notes", schema["properties"]["game_content"]["description"])
         self.assertNotIn("最后写工具摘要时记得按号", dumps(wire))
         t.media_notes.rows.append({"number": 1})
@@ -181,7 +181,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(declaration, reply_tool(t).parameters)
         self.assertNotIn("tool_summary_request", dumps(out))
         self.assertEqual(t.tool_names, ["search", "recall"])
-        self.assertEqual(reply_tool(t).parameters["required"], ["think_nya", "game_content"])
+        self.assertEqual(reply_tool(t).parameters["required"], ["game_content"])
         brief = "查询活动场地，" + "首选室内。" * 60 + "记忆查询无匹配。"
         r = final(summary="约好见面", tool_summary=brief)
         self.b.complete(t, r)
@@ -196,7 +196,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(nxt.stats["replayed"], 1)
         self.assertEqual(dumps(replay).count(brief), 1)
         self.assertNotIn("原始返回", dumps(replay))
-        self.assertEqual(reply_tool(nxt).parameters["required"], ["think_nya", "game_content"])
+        self.assertEqual(reply_tool(nxt).parameters["required"], ["game_content"])
         self.assertEqual(nxt.tool_names, [])
         nxt.config["tool_budget"] = 1
         capped = self.p.project(nxt, history, True)
@@ -341,7 +341,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
             reply_tool(t).parameters["required"],
-            ["think_nya", "game_content"],
+            ["game_content"],
         )
         self.b.complete(t, final())
         self.assertEqual(t.steps[-1]["tool_summary_chars"], 0)

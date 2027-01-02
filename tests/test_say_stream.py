@@ -55,12 +55,11 @@ def chat(value, **fields):
                 inner += f"<impression>{item['impression']}</impression>"
             items.append(f'<media id="{item["id"]}">{inner}</media>')
         gc += "<media_notes>" + "".join(items) + "</media_notes>"
-    return {
-        "functionCall": {
-            "name": "soliumbra_reply",
-            "args": {"think_nya": "private-draft", "game_content": gc},
-        }
-    }
+    args = {}
+    if "think_nya" in fields:
+        args["think_nya"] = fields["think_nya"]
+    args["game_content"] = gc
+    return {"functionCall": {"name": "soliumbra_reply", "args": args}}
 
 
 def job(name):
@@ -220,7 +219,6 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                 [
                     dict(think_nya="private-draft", game_content="<game>开门啦。</game>"),
                     dict(
-                        think_nya="private-draft",
                         game_content=(
                             "<game>去北门。</game>"
                             "<summary>问了时间</summary>"
@@ -275,7 +273,7 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         blocks = (
             [
                 [{"text": "private", "thought": True}, {"text": "hidden"}],
-                [chat("稍等。", emotion="shy", comment="note")],
+                [chat("稍等。", emotion="shy", comment="note", think_nya="private-draft")],
                 [chat("我来看看。")],
                 [job("lookup"), job("route")],
             ]
@@ -520,8 +518,8 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
                     if t["function"]["name"] == "soliumbra_reply"
                 )
             schema = declaration["parameters"]
-            self.assertEqual(schema["required"], ["think_nya", "game_content"])
-            self.assertFalse(schema["properties"]["think_nya"].get("nullable"))
+            self.assertEqual(schema["required"], ["game_content"])
+            self.assertIn("think_nya", schema["properties"])
             self.assertNotIn("chapter", schema["properties"])
             self.assertNotIn("private-draft", text)
             self.assertIn("soliumbra_reply", tools_text)

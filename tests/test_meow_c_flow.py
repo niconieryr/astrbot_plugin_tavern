@@ -37,18 +37,19 @@ class ReplyFlowStateTests(unittest.TestCase):
         self.assertEqual(LEGACY_SAY_TOOL, "say")
         self.assertEqual(TOOL_COMPAT["say"], "soliumbra_reply")
         self.assertEqual(TOOL_COMPAT["soliumbra_say"], "soliumbra_reply")
-        # Both declarations must agree on the two required strings and their order.
+        # Both declarations must agree on field order and which field is required.
         t = Turn({}, "s", {"name": "tester"}, [], "c", None)
         tool = reply_tool(t)
         self.assertEqual(tool.name, "soliumbra_reply")
         props = tool.parameters["properties"]
         fields = ["think_nya", "game_content"]
         self.assertEqual(list(props), fields)
-        self.assertEqual(tool.parameters["required"], fields)
+        self.assertEqual(tool.parameters["required"], ["game_content"])
         self.assertEqual(tool.parameters["propertyOrdering"], fields)
         for prop in props.values():
             self.assertEqual(prop["type"], "string")
-            self.assertFalse(prop.get("nullable"))
+        self.assertTrue(props["think_nya"].get("nullable"))
+        self.assertFalse(props["game_content"].get("nullable"))
         self.assertEqual(ReplyAckTool().parameters, tool.parameters)
         self.assertNotIn("chapter", props)
         self.assertNotIn("八十字", str(tool.parameters))

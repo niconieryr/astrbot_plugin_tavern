@@ -53,8 +53,9 @@ REPLY_SCHEMA = {
     "properties": {
         "think_nya": {
             "type": "string",
+            "nullable": True,
             "description": (
-                "必填。召唤术中的 <think_nya> 对应这个独立字符串字段，无需包裹标签，"
+                "可选，连续发言或仅补交附注时可以省略。召唤术中的 <think_nya> 对应该字段，无需包裹标签，"
                 "不要写进 game_content。此字段与公开回复隔离，不发到 QQ。"
             ),
         },
@@ -68,7 +69,7 @@ REPLY_SCHEMA = {
             ),
         },
     },
-    "required": ["think_nya", "game_content"],
+    "required": ["game_content"],
     "propertyOrdering": ["think_nya", "game_content"],
 }
 SAY_RULE = (
