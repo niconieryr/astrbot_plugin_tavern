@@ -111,8 +111,21 @@ def _validate_entries(edits):
         raise ValueError("猫神引导词条或排版记录无效。")  # noqa: TRY004 - panel validation
     if "_layout" in edits:
         edits["_layout"] = _layout(edits["_layout"])
+    bases = edits.get("_bases", {})
+    if not isinstance(bases, dict) or bases.keys() - set(AFTER_CHAT):
+        raise ValueError("仅角色控制、文风要求、额外设定和格式要求可以填写基础正文。")
+    for slot, base in bases.items():
+        if (
+            not isinstance(base, dict)
+            or set(base) - {"text", "enabled"}
+            or not isinstance(base.get("text"), str)
+            or type(base.get("enabled", True)) is not bool
+        ):
+            raise ValueError(f"请检查「{SLOTS[slot]}」的基础正文和开关。")
+        if "{{" in base["text"] or "}}" in base["text"]:
+            raise ValueError(f"「{SLOTS[slot]}」的基础正文不接受模板变量。")
     titles = set()
-    pending = set(edits) - {"_layout"}
+    pending = set(edits) - {"_layout", "_bases"}
     for key in pending:
         entry = edits[key]
         if (
@@ -163,6 +176,13 @@ def assemble(config, stats=None):
     skipped = {}
     for slot in SLOTS:
         parts = []
+        # A section's optional base is independent of its ordered supplements.
+        base = edits.get("_bases", {}).get(slot)
+        if base and base["text"].strip():
+            if base.get("enabled", True):
+                parts.append(base["text"].strip())
+            else:
+                skipped[slot] = "基础正文已关闭"
         for key in edits.get("_layout", {}).get(slot, []):
             entry = edits[key]
             if not entry.get("enabled", True):

@@ -88,6 +88,17 @@ export function parseGuide(raw) {
 
 function readEntries(obj) {
   if (!record(obj) || ('_layout' in obj && !record(obj._layout))) return null
+  if ('_bases' in obj) {
+    if (!record(obj._bases)) return null
+    for (const [slot, base] of Object.entries(obj._bases)) {
+      if (
+        !slots.includes(slot) || single(slot) || !record(base) ||
+        typeof base.text !== 'string' ||
+        ('enabled' in base && typeof base.enabled !== 'boolean') ||
+        Object.keys(base).some((key) => !['text', 'enabled'].includes(key))
+      ) return null
+    }
+  }
   // Mirror guides._layout on the parsed copy. Leave the original setting untouched.
   const layout = obj._layout || {}
   if (['opening', 'memory', 'history'].some((key) => key in layout)) {
@@ -104,7 +115,7 @@ function readEntries(obj) {
   }
   const pending = new Set()
   for (const [id, entry] of Object.entries(obj)) {
-    if (id === '_layout') continue
+    if (id === '_layout' || id === '_bases') continue
     if (
       !/^custom_[a-z0-9_]{1,48}$/.test(id) ||
       !record(entry) ||
@@ -123,10 +134,25 @@ function readEntries(obj) {
   return pending.size ? null : obj
 }
 
-export function catalogue(edits) {
-  return slots.flatMap((slot) =>
-    (edits?._layout?.[slot] || []).map((id) => ({ id, slot, ...edits[id] })),
-  )
+export function withBase(edits, slot, value) {
+  if (!slots.includes(slot) || single(slot)) return edits
+  const bases = { ...edits._bases }
+  if (value?.text) bases[slot] = value
+  else delete bases[slot]
+  const next = { ...edits, _bases: bases }
+  if (!Object.keys(bases).length) delete next._bases
+  return next
+}
+
+// Bases appear in previews and change reviews, never in drag targets or option lists.
+export function catalogue(edits, includeBases = false) {
+  return slots.flatMap((slot) => {
+    const items = (edits?._layout?.[slot] || []).map((id) => ({ id, slot, ...edits[id] }))
+    const base = edits?._bases?.[slot]
+    if (includeBases && base?.text.trim())
+      items.unshift({ id: slot, slot, title: '基础正文', base: true, ...base })
+    return items
+  })
 }
 
 export const slotIds = (list, slot) => list.filter((m) => m.slot === slot).map((m) => m.id)
@@ -158,6 +184,20 @@ export function guideDiff(labels, original, edits, apply) {
   const saved = catalogue(original)
   const next = catalogue(edits)
   const changes = []
+  const describeBase = (value) => value ? (value.enabled === false ? '（关闭）\n' : '') + value.text : ''
+  for (const slot of slots) {
+    const before = original._bases?.[slot]
+    const after = edits._bases?.[slot]
+    if (before?.text === after?.text && (before?.enabled ?? true) === (after?.enabled ?? true))
+      continue
+    changes.push({
+      key: 'base:' + slot,
+      name: labels[slot] + ' · 基础正文',
+      before: describeBase(before),
+      after: describeBase(after),
+      undo: () => apply(withBase(edits, slot, before)),
+    })
+  }
   const moved = slots.filter((s) => slotIds(saved, s).join() !== slotIds(next, s).join())
   if (moved.length) {
     // Added/deleted records and their positions must be restored together.
@@ -236,7 +276,7 @@ export function profileDiff(labels, saved, draft, apply) {
         .map((p) => {
           const contents = other.has(p.id)
             ? ''
-            : catalogue(p.entries)
+            : catalogue(p.entries, true)
                 .map(
                   (m) =>
                     '\n  ' +

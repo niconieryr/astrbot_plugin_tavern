@@ -5,7 +5,8 @@ import Report from './Report.vue'
 import {
   ui,
   go,
-  mods,
+  guideParts,
+  snapshot,
   draft,
   guides,
   editingProfile,
@@ -38,7 +39,7 @@ function parse(value) {
     return value
   }
 }
-const omitted = computed(() => mods.value.filter((m) => run.value?.stats.b_skipped?.[m.id]))
+const omitted = computed(() => guideParts.value.filter((m) => run.value?.stats.b_skipped?.[m.id]))
 const tabs = computed(() => [
   ['summary', '概览'],
   ['parts', '分段'],
@@ -264,11 +265,11 @@ watch([run, () => ui.previewTab], () => {
             群背景{{ run.stats.group_background ? '已注入' : '未填写' }} · 群友
             {{ run.stats.member_profiles }} 人 · 动态状态 {{ run.stats.group_states }} 条
           </p>
-          <h3 v-if="run.stats.st_prompts == null">{{ run.stats.guide_profile || '引导词条' }} · {{ mods.length - omitted.length }} / {{ mods.length }} 条</h3>
+          <h3 v-if="run.stats.st_prompts == null">{{ run.stats.guide_profile || '引导词条' }} · {{ guideParts.length - omitted.length }} / {{ guideParts.length }} 段</h3>
           <details v-if="omitted.length">
-            <summary>跳过 {{ omitted.length }} 个词条</summary>
+            <summary>跳过 {{ omitted.length }} 段引导</summary>
             <button class="jump-link" v-for="m in omitted" :key="m.id" @click="go('guide', m.id)">
-              {{ m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
+              {{ m.base ? snapshot.slots[m.slot] : m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
             </button>
           </details>
           <h3>QQ 显示</h3>

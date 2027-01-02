@@ -632,16 +632,15 @@ button.guide-boundary {
 .profile-actions { gap: 4px; }
 .profile-status { flex: 1 1 140px; text-align: right; }
 .guide-start { display: flex; flex-direction: column; gap: 12px; }
+.guide-start > * { flex-shrink: 0; }
+.guide-start textarea { min-height: 150px; padding: 12px 14px; }
+.slot-cap .base-on { color: var(--accent); }
+.slot-cap .ico { width: 14px; }
+.guide-options { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 5px; }
+.guide-option { gap: 14px; }
+.guide-option .jump-link { overflow-wrap: anywhere; }
 .guide-create { border: 1px dashed var(--rim); color: var(--accent); padding: 13px; }
-.guide-note {
-  border-top: 1px solid var(--line);
-  margin-top: 12px;
-  padding-top: 20px;
-}
-.guide-note .row, .guide-inject .row { justify-content: flex-start; }
-.guide-note .row { margin-bottom: 8px; color: var(--ok); }
-.guide-note ul { padding-left: 22px; line-height: 2.2; }
-.guide-note li::marker { color: var(--sea); }
+.guide-inject .row { justify-content: flex-start; }
 .guide-step { margin-top: 12px; }
 button.guide-step-name { width: 100%; padding: 7px 0; margin-bottom: 4px; }
 .guide-inject {

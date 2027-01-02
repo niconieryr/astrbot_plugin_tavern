@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { available, catalogue, guideDiff, injectionsAfter, parseGuide, place, slots, slotIds, withLayout } from '../src/guide.js'
+import { available, catalogue, guideDiff, injectionsAfter, parseGuide, place, slots, slotIds, withBase, withLayout } from '../src/guide.js'
 
 const labels = {
   summon: '召唤术',
@@ -12,6 +12,39 @@ const labels = {
 }
 const parse = (obj) => parseGuide(JSON.stringify(obj))
 const custom = { title: '称呼', text: '测试文本' }
+
+test('section bases precede the selected options and stay separate from the sortable list', () => {
+  const original = {custom_a: custom, custom_b: {...custom, title:'选项二'}, _layout: {style:['custom_b','custom_a']}}
+  const data = withBase(withBase(original, 'style', {text:'基础'}), 'extra', {text:'独立',enabled:false})
+  assert.deepEqual(parse(data), data)
+  assert.deepEqual(catalogue(data,true).map(m=>m.id), ['style','custom_b','custom_a','extra'])
+  assert.deepEqual(catalogue(data), catalogue(original))
+  const sorted = withLayout(data, place(catalogue(data), catalogue(data)[1], 'role'))
+  assert.deepEqual(sorted._bases, data._bases)
+  assert.deepEqual(withBase(withBase(data,'style',{text:''}),'extra',null),original)
+  assert.deepEqual(withBase(original,'summon',{text:'非法'}),original)
+})
+
+test('undo a base separately from toggling and removing supplements', () => {
+  const original = {custom_a: custom, _layout: {role:['custom_a']}, _bases:{role:{text:'初版'}}}
+  let draft = withBase({...original, custom_a:{ ...custom,enabled:false }}, 'role', {text:'新正文',enabled:false})
+  const diff = () => guideDiff(labels,original,draft,(e)=>draft=e)
+  assert.equal(diff().length,2)
+  assert.match(diff()[0].after,/新正文/)
+  diff()[0].undo()
+  assert.deepEqual(draft._bases,original._bases)
+  assert.equal(draft.custom_a.enabled,false)
+  draft = {_bases:{role:{text:'保留'}}}
+  diff().find((c)=>!c.key).undo()
+  assert.deepEqual(draft.custom_a,custom)
+  assert.equal(draft._bases.role.text,'保留')
+})
+
+test('invalid base data is never silently erased', () => {
+  for (const value of [null,[],{summon:{text:'x'}},{bridge:{text:'x'}},{other:{text:'x'}},
+    {role:null},{style:{text:1}},{format:{text:'x', enabled:0}},{extra:{text:'x',other:1}}])
+    assert.equal(parse({_bases:value}),null)
+})
 
 test('all six slots start empty and accept their first entry', () => {
   assert.deepEqual(catalogue(parse({})), [])

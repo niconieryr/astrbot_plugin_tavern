@@ -49,7 +49,7 @@ function submit() {
 }
 function remove() {
   const { id, name } = editingProfile.value
-  ask('删除引导配置「' + name + '」和其中的全部词条？未保存的内容会丢失。', () => {
+  ask('删除引导配置「' + name + '」及其中的基础正文和全部词条？未保存的内容会丢失。', () => {
     applyProfiles(deleteProfile(guides.value, id))
   })
 }
@@ -96,10 +96,10 @@ function remove() {
       <span class="hint" v-if="action === '复制'"
         >复制「{{
           editingProfile.name
-        }}」的全部词条、开关和顺序，包括未保存的修改。副本可以独立编辑。</span
+        }}」的基础正文、全部词条、开关和顺序，包括未保存的修改。副本可以独立编辑。</span
       >
       <span class="hint" v-else-if="action === '新建'"
-        >六部分均留空。召唤术和衔接各写一条，后四部分可自由添加词条。新配置不会自动切换为当前配置。</span
+        >六部分均留空。召唤术和衔接各写一条，后四部分可填写基础正文并多选补充词条。新配置不会自动切换为当前配置。</span
       >
       <label
         >配置名称

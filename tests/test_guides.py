@@ -56,6 +56,119 @@ class GuideChecks(unittest.TestCase):
         offsets = [text.index(marker) for marker in markers]
         self.assertEqual(offsets, sorted(offsets))
 
+    def test_bases_then_selected_supplements_follow_chat_without_labels(self):
+        obj = entries()
+        obj["_bases"] = {
+            "format": {"text": "格式基础"},
+            "extra": {"text": "额外基础"},
+            "style": {"text": "文风基础"},
+            "role": {"text": "角色基础"},
+        }
+        obj["custom_g"] = {"title": "标题甲", "text": "其他补充"}
+        obj["custom_h"] = {"title": "标题乙", "text": "停用内容", "enabled": False}
+        obj["_layout"]["role"] = ["custom_g", "custom_h", "custom_c"]
+        cfg = config(guide_entries=dumps(obj))
+        blocks, skipped = assemble(cfg)
+        self.assertEqual(blocks["role"], "角色基础\n\n其他补充\n\n对话丙")
+        self.assertEqual(skipped, {"custom_h": "手动关闭"})
+        for native, structured in [(True, True), (False, True), (False, False)]:
+            t = Turn(dict(cfg), "session", {}, [], "cid", None)
+            result = Preset().project(
+                t,
+                [{"role": "user", "content": "本轮消息甲"}],
+                structured,
+                context_tools=native,
+            )
+            self.ordered(
+                result,
+                [
+                    "开场甲",
+                    "回忆乙",
+                    "本轮消息甲",
+                    "角色基础",
+                    "其他补充",
+                    "对话丙",
+                    "文风基础",
+                    "文风戊",
+                    "额外基础",
+                    "设定己",
+                    "格式基础",
+                    "格式丁",
+                ],
+            )
+            for marker in ["标题甲", "停用内容", "【猫神 ·", "_bases"]:
+                self.assertNotIn(marker, dumps(result))
+
+    def test_base_and_options_can_each_stand_alone(self):
+        obj = {
+            "_bases": {
+                "role": {"text": "单独正文"},
+                "style": {"text": "不发", "enabled": False},
+                "extra": {"text": "  "},
+            },
+            "_layout": {"style": ["custom_1"], "role": ["custom_2"]},
+            "custom_1": {"title": "风格", "text": "单独补充"},
+            "custom_2": {"title": "选项", "text": "不发", "enabled": False},
+        }
+        blocks, skipped = assemble(config(guide_entries=dumps(obj)))
+        self.assertEqual(
+            blocks, dict(dict.fromkeys(SLOTS, ""), role="单独正文", style="单独补充")
+        )
+        self.assertEqual(set(skipped), {"style", "custom_2"})
+        for slot in ["role", "style", "extra", "format"]:
+            cfg = config(guide_entries=dumps({"_bases": {slot: {"text": "只有基础"}}}))
+            data = preview({"values": cfg, "messages": ["先输入"]})
+            self.ordered(data["messages"], ["先输入", "只有基础"])
+
+    def test_base_only_edits_and_profile_switch_refresh_cached_text(self):
+        data = profiles()
+        t = Turn(config(), "session", {}, [], "cid", None)
+        p = Preset()
+        data["profiles"][1]["entries"]["_bases"] = {"role": {"text": "另一版"}}
+        for key, content, expected in [
+            ("profile_a", "初版", "初版"),
+            ("profile_a", "修改版", "修改版"),
+            ("profile_b", "修改版", "另一版"),
+            ("profile_c", "修改版", ""),
+        ]:
+            data["active"] = key
+            data["profiles"][0]["entries"]["_bases"] = {"role": {"text": content}}
+            t.config["guide_entries"] = dumps(data)
+            result = dumps(p.project(t, [{"role": "user", "content": "本轮"}], True))
+            for text in ["初版", "修改版", "另一版"]:
+                self.assertEqual(result.count(text), int(text == expected))
+            self.assertIn(t.stats["baseline"], {"new", "changed"})
+
+    def test_invalid_bases_in_inactive_profiles_block_save(self):
+        data = profiles()
+        for bad in [
+            [],
+            None,
+            {"summon": {"text": "test"}},
+            {"bridge": {}},
+            {"unknown": {}},
+            *[
+                {"style": b}
+                for b in [
+                    None,
+                    "x",
+                    {},
+                    {"text": 42},
+                    {"text": "{{user}}"},
+                    {"text": "x", "enabled": 0},
+                    {"text": "x", "title": "y"},
+                ]
+            ],
+        ]:
+            data["profiles"][1]["entries"]["_bases"] = bad
+            raw = dumps(data)
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(ValueError, "第二版.*基础正文"),
+            ):
+                config(guide_entries=raw)
+            self.assertEqual(assemble({"guide_entries": raw}), assemble(config()))
+
     def test_only_bodies_reach_the_model_and_renaming_preserves_the_baseline(self):
         obj = entries()
         obj["custom_g"] = {"title": "另一条", "text": "第二段正文"}

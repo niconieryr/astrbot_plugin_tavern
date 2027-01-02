@@ -9,6 +9,7 @@ import {
   profileById,
   profileDiff,
   updateProfile,
+  withBase,
 } from '../src/guide.js'
 
 const labels = {
@@ -29,6 +30,18 @@ const single = read(entries)
 const original = profileById(single)
 const pair = createProfile(single, '第二版', original)
 const copy = pair.profiles[1]
+
+test('copied bases, inactive edits, profile review and profile undo stay independent', () => {
+  const first = read(withBase(entries,'extra',{text:'初稿'}))
+  let draft = createProfile(first,'副本',profileById(first))
+  draft.profiles[1].entries._bases.extra.text='改写'
+  assert.equal(profileById(first).entries._bases.extra.text,'初稿')
+  const changes=profileDiff(labels,first,draft,(next)=>draft=next)
+  assert.equal(changes.length,1)
+  assert.match(changes[0].after,/改写/)
+  changes[0].undo()
+  assert.deepEqual(draft,first)
+})
 
 test('legacy entries are the active profile, new ones start empty', () => {
   assert.equal(original.name, '默认配置')

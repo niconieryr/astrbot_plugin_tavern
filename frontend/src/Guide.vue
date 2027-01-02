@@ -10,6 +10,7 @@ import {
   snapshot,
   draft,
   mods,
+  guideParts,
   edits,
   guides,
   editingProfile,
@@ -17,6 +18,7 @@ import {
   compareId,
   simulate,
   patch,
+  patchBase,
   ask,
   enter,
   addEntry,
@@ -40,7 +42,12 @@ const section = computed(
 )
 const on = (m) => m.enabled !== false
 const boundaries = (slot) => injectionsAfter(snapshot.value.injections, slot)
-const active = computed(() => mods.value.filter(on))
+const active = computed(() => guideParts.value.filter(on))
+const base = computed(() => edits.value?._bases?.[section.value])
+const baseText = computed({
+  get: () => base.value?.text || '',
+  set: (text) => patchBase(section.value, { text }),
+})
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
   return slots
@@ -53,7 +60,8 @@ const groups = computed(() => {
             [m.title, m.text, snapshot.value.slots[slot]].join(' ').toLowerCase().includes(term)),
       ),
     }))
-    .filter((g) => !term || g.items.length || snapshot.value.slots[g.slot].includes(term))
+    .filter(({ slot, items }) => !term || items.length || snapshot.value.slots[slot].includes(term)
+      || edits.value?._bases?.[slot]?.text.toLowerCase().includes(term))
 })
 const siblings = computed(() => mods.value.filter((m) => m.slot === section.value))
 const position = computed(() => siblings.value.indexOf(current.value))
@@ -230,7 +238,7 @@ function follow() {
         <template v-for="{ slot, items } in groups" :key="slot">
           <option v-if="single(slot)" :value="slot">{{ snapshot.slots[slot] }}{{ items.length ? '' : ' · 未填写' }}</option>
           <optgroup v-else :label="snapshot.slots[slot]">
-            <option :value="slot">{{ snapshot.slots[slot] }} · {{ items.length }} 条</option>
+            <option :value="slot">{{ snapshot.slots[slot] }} · 基础正文与补充词条</option>
             <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title || '未命名' }}</option>
           </optgroup>
         </template>
@@ -248,7 +256,7 @@ function follow() {
       <div class="rail-top stack">
         <div class="row">
           <h2>引导词条</h2>
-          <span class="tag">{{ active.length }} / {{ mods.length }}</span>
+          <span class="tag">{{ active.length }} / {{ guideParts.length }} 段</span>
         </div>
         <button
           v-if="draft.prompt_backend === 'SillyTavern'"
@@ -278,7 +286,15 @@ function follow() {
               @click="select(slot)"
             >
               {{ snapshot.slots[slot] }}
-              <span v-if="!single(slot)" class="number">{{ items.length }}</span>
+              <template v-if="!single(slot)">
+                <span class="number">{{ items.length }}</span>
+                <Ico
+                  v-if="edits._bases?.[slot]?.text.trim()"
+                  name="pen"
+                  :class="on(edits._bases[slot]) ? 'base-on' : 'muted'"
+                  :title="on(edits._bases[slot]) ? '已填写基础正文' : '基础正文已关闭'"
+                />
+              </template>
               <span v-else-if="!items.length" class="number">未填写</span>
               <span v-else-if="items[0].title !== snapshot.slots[slot]" class="number entry-name">{{ items[0].title }}</span>
             </button>
@@ -377,7 +393,7 @@ function follow() {
           @change="patch(current, 'enabled', $event.target.checked)"
       /></label>
     </template>
-    <div v-if="!current && !single(section)" class="pad guide-start">
+    <div v-if="!current && !single(section)" :key="section" class="pad guide-start">
       <button
         v-if="draft.prompt_backend === 'SillyTavern'"
         class="link"
@@ -385,18 +401,50 @@ function follow() {
       >
         当前使用 SillyTavern，词条暂停注入 ↗
       </button>
-      <p v-if="!siblings.length">这个分类还没有词条。留空时跳过此段引导。</p>
-      <button v-for="m in siblings" class="jump-link" :key="m.id" @click="select(m.id)">
-        {{ m.title || '未命名' }}<span class="hint end">{{ on(m) ? '已启用' : '已关闭' }}</span
-        ><Ico name="next" />
-      </button>
-      <button class="guide-create" @click="add(section)">
-        <Ico name="plus" />{{ siblings.length ? '在末尾添加' : '添加第一条' }}
-      </button>
-      <div class="guide-note">
-        <h3>聊天记录注入之后</h3>
-        <p>角色控制 → 文风要求 → 额外设定 → 格式要求。空分类会跳过。</p>
+      <div class="row">
+        <label for="guide-base">基础正文</label>
+        <label class="inline">
+          启用基础正文
+          <input
+            type="checkbox"
+            role="switch"
+            :disabled="!baseText.trim()"
+            :checked="base?.enabled !== false"
+            @change="patchBase(section, { enabled: $event.target.checked })"
+          />
+        </label>
       </div>
+      <textarea
+        id="guide-base"
+        v-model="baseText"
+        :placeholder="'填写「' + snapshot.slots[section] + '」的基础正文，可留空'"
+        rows="6"
+        spellcheck="false"
+      />
+      <div class="row hint wrap">
+        <span>{{ base?.enabled === false ? '基础正文已关闭，补充词条仍按各自开关注入。' : '先注入基础正文，再按顺序追加已选内容。清空后只用补充词条。' }}</span>
+        <span class="end">{{ Array.from(baseText).length.toLocaleString() }} 字</span>
+      </div>
+      <div class="row guide-options">
+        <h3>补充词条</h3>
+        <span class="hint">可多选 · 已选 {{ siblings.filter(on).length }} / {{ siblings.length }}</span>
+      </div>
+      <div class="row guide-option" v-for="m in siblings" :key="m.id">
+        <button class="jump-link" :class="{ muted: !on(m) }" @click="select(m.id)">
+          {{ m.title || '未命名' }}<Ico name="next" />
+        </button>
+        <input
+          type="checkbox"
+          role="switch"
+          :checked="on(m)"
+          :aria-label="'选用补充词条' + m.title"
+          @change="patch(m, 'enabled', $event.target.checked)"
+        />
+      </div>
+      <button class="guide-create" @click="add(section)">
+        <Ico name="plus" />添加补充词条
+      </button>
+      <p class="hint">聊天记录之后依次注入角色控制、文风要求、额外设定和格式要求。只发送正文。</p>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
@@ -453,7 +501,9 @@ function follow() {
           已关闭记忆分离，自动召回内容保留在原消息中。
         </p>
       </div>
-      <p class="hint" v-else>在聊天记录、当前消息和当轮提醒之后注入。</p>
+      <button v-else class="link" @click="select(section)">
+        编辑「{{ snapshot.slots[section] }}」基础正文与补充选项 <Ico name="next" />
+      </button>
       <p v-if="current && !on(current)" class="warning">已停用，保存后不参与组装。</p>
       <textarea
         ref="editor"
@@ -512,7 +562,7 @@ function follow() {
             <button class="plain guide-step-name" @click="select(slot)">
               <span class="number">0{{ i + 1 }}</span
               >{{ snapshot.slots[slot] }}
-              <span class="hint end">{{ active.filter((m) => m.slot === slot).length }} 条</span>
+              <span class="hint end">{{ active.filter((m) => m.slot === slot).length }} 段</span>
             </button>
             <div v-for="m in active.filter((m) => m.slot === slot)" :key="m.id">
               <button class="link" @click="select(m.id)">{{ m.title }} ↗</button>

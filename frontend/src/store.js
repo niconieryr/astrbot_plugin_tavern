@@ -11,6 +11,7 @@ import {
   updateProfile,
   profileDiff,
   catalogue,
+  withBase,
   withLayout,
   place,
 } from './guide'
@@ -144,6 +145,7 @@ export const editingProfile = computed(
 )
 export const edits = computed(() => editingProfile.value?.entries)
 export const mods = computed(() => catalogue(edits.value))
+export const guideParts = computed(() => catalogue(edits.value, true))
 export const compareId = ref('')
 
 export function selectProfile(id) {
@@ -177,6 +179,11 @@ export function applyProfiles(data) {
 }
 function applyEdits(entries) {
   applyProfiles(updateProfile(guides.value, editingProfile.value.id, { entries }))
+}
+export function patchBase(slot, patch) {
+  const value = { ...edits.value._bases?.[slot], ...patch }
+  if (value.enabled === true) delete value.enabled
+  applyEdits(withBase(edits.value, slot, value))
 }
 export function addEntry(slot, after, text = '') {
   if (!available(mods.value, slot)) return
