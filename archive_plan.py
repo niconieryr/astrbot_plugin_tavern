@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Callable, Iterable, Mapping, Sequence
 
 LEVELS: dict[str, tuple[int, int]] = {
     "短": (2, 4),
@@ -152,8 +152,7 @@ def _complement_ranges(
     for start, end in ordered:
         if start > cursor:
             out.append((cursor, start))
-        if end > cursor:
-            cursor = end
+        cursor = max(cursor, end)
     if cursor < limit:
         out.append((cursor, limit))
     return tuple(out)

@@ -9,7 +9,6 @@ from unittest.mock import Mock
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-
 from astrbot.api import FunctionTool, ToolSet
 from astrbot.api.provider import ProviderRequest
 from astrbot.core.agent.hooks import BaseAgentRunHooks
@@ -150,14 +149,14 @@ class TestMeowQStreamAndTools(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(server.close)
 
         provider = ProviderGoogleGenAI(
-            dict(
-                id="q_gemini",
-                model="gemini-q",
-                key=["test"],
-                api_base=str(server.make_url("/")),
-                type="googlegenai_chat_completion",
-                modalities=["text", "tool_use"],
-            ),
+            {
+                "id": "q_gemini",
+                "model": "gemini-q",
+                "key": ["test"],
+                "api_base": str(server.make_url("/")),
+                "type": "googlegenai_chat_completion",
+                "modalities": ["text", "tool_use"],
+            },
             {},
         )
         self.addAsyncCleanup(provider.terminate)
@@ -226,7 +225,7 @@ class TestMeowQStreamAndTools(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("qq_send_failed")
 
         self.event.send = fail_second
-        b1, b2, b3 = dict(text="第一句"), dict(text="第二句"), dict(text="第三句")
+        b1, b2, b3 = {"text": "第一句"}, {"text": "第二句"}, {"text": "第三句"}
         self.delivery.enqueue(b1)
         self.delivery.enqueue(b2)
         self.delivery.enqueue(b3)
@@ -240,10 +239,10 @@ class TestMeowQStreamAndTools(unittest.IsolatedAsyncioTestCase):
     async def test_t12_session_fifo_and_cross_session_independence(self):
         other = Delivery(self.event, "meow_q_other", lambda: None, 500)
         next_turn = Delivery(self.event, "meow_q_demo", lambda: None, 500)
-        self.delivery.enqueue(dict(text="A1"))
+        self.delivery.enqueue({"text": "A1"})
         await self.first_delivered.wait()
-        next_turn.enqueue(dict(text="A2"))
-        other.enqueue(dict(text="B1"))
+        next_turn.enqueue({"text": "A2"})
+        other.enqueue({"text": "B1"})
         await asyncio.gather(self.delivery.drain(), other.drain(), next_turn.drain())
         texts = [t for t, _ in self.sent]
         self.assertEqual(texts[0], "A1")

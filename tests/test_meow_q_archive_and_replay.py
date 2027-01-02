@@ -1,7 +1,6 @@
 """Task Q independent black-box acceptance tests: T13, T15, T16, T17 (replay, archive & chapters)."""
 
 import json
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing

@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from astrbot.api import FunctionTool, ToolSet
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.core.agent.hooks import BaseAgentRunHooks
@@ -14,9 +16,6 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
-from aiohttp import web
-from aiohttp.test_utils import TestServer
-
 from astrbot_plugin_tavern import bridge, chapters, panel
 from astrbot_plugin_tavern.ledger import Ledger
 from astrbot_plugin_tavern.main import fallback_providers
@@ -234,14 +233,14 @@ class TestMeowQRound2WireAndParallelTools(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(server.close)
 
         provider = ProviderGoogleGenAI(
-            dict(
-                id="q_parallel",
-                model="gemini-q",
-                key=["test"],
-                api_base=str(server.make_url("/")),
-                type="googlegenai_chat_completion",
-                modalities=["text", "tool_use"],
-            ),
+            {
+                "id": "q_parallel",
+                "model": "gemini-q",
+                "key": ["test"],
+                "api_base": str(server.make_url("/")),
+                "type": "googlegenai_chat_completion",
+                "modalities": ["text", "tool_use"],
+            },
             {},
         )
         self.addAsyncCleanup(provider.terminate)
@@ -320,7 +319,7 @@ class TestMeowQRound2Chapters(unittest.TestCase):
     # Blocker #5: 32 pairs with cleared legacy 1..12 => remaining 13..24 (12 < 16) => no new batch
     def test_r5_cleared_legacy_12_skipped_at_32_pairs(self):
         history = self._history(32)
-        cfg = dict(archive="高", chapters=True, ledger=True)
+        cfg = {"archive": "高", "chapters": True, "ledger": True}
         with tempfile.TemporaryDirectory() as tmp:
             db = Ledger(Path(tmp) / "review.sqlite")
             old = _new_turn(**cfg, chapter_step=12)
@@ -342,7 +341,7 @@ class TestMeowQRound2Chapters(unittest.TestCase):
     # Blocker #5: 44 pairs with cleared legacy 1..12 => archive 36 leaves 13..36 => batch 13..28
     def test_r5_cleared_legacy_12_starts_at_13_at_44_pairs(self):
         history = self._history(44)
-        cfg = dict(archive="高", chapters=True, ledger=True)
+        cfg = {"archive": "高", "chapters": True, "ledger": True}
         with tempfile.TemporaryDirectory() as tmp:
             db = Ledger(Path(tmp) / "review.sqlite")
             old = _new_turn(**cfg, chapter_step=12)
@@ -367,14 +366,14 @@ class TestMeowQRound2Chapters(unittest.TestCase):
             db_path = Path(tmp) / "review.sqlite"
             db = Ledger(db_path)
             for step, expected_first in ((12, (1, 12)), (16, (1, 16)), (24, (1, 24))):
-                cfg = dict(archive="高", chapters=True, ledger=True, chapter_step=step)
+                cfg = {"archive": "高", "chapters": True, "ledger": True, "chapter_step": step}
                 gaps = chapters.outstanding(
                     cfg, SCOPE, json.dumps(history), *db.load(SCOPE), db.skips(SCOPE)
                 )
                 ranges = sorted((start + 1, start + len(rows)) for start, rows in gaps.values())
                 self.assertEqual(ranges[0], expected_first)
             # Fill & clear 1..12, reopen SQLite (simulates restart), verify skip persists
-            cfg12 = dict(archive="高", chapters=True, ledger=True, chapter_step=12)
+            cfg12 = {"archive": "高", "chapters": True, "ledger": True, "chapter_step": 12}
             t12 = _new_turn(**cfg12)
             Preset().project(t12, [*history, _user(45)], True)
             k12 = next(k for k, (s, r) in t12.gaps.items() if s == 0 and len(r) == 12)

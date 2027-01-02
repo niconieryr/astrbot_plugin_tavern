@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from astrbot_plugin_tavern import panel
-from astrbot_plugin_tavern.preset import DEFAULTS, Preset, SCHEMA, Turn
+from astrbot_plugin_tavern.preset import DEFAULTS, SCHEMA, Preset, Turn
 
 
 class TestMeowQPanelRoutesLifecycle(unittest.TestCase):
@@ -102,7 +102,7 @@ class TestMeowQPanelRoutesLifecycle(unittest.TestCase):
                     put_kv_data=None,
                     conversation_manager=None,
                     provider_manager=None,
-                    platform_manager=SimpleNamespace(get_insts=lambda: []),
+                    platform_manager=SimpleNamespace(get_insts=list),
                 )
                 cfg = dict(DEFAULTS)
                 cfg["proactive_enabled"] = False

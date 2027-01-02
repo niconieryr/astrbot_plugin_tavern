@@ -19,9 +19,9 @@ WAKE_SENDER = "酒馆系统触发"
 SUMMARY_STORE_LIMIT = 300
 _HIDDEN_TAG = re.compile(
     r"<(think|thinking|think_nya|thought|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
-    re.I | re.S,
+    re.IGNORECASE | re.DOTALL,
 )
-_PRIVATE_KEY = re.compile(r"^think_?nya$|^reasoning(?:_?content)?$|^analysis$", re.I)
+_PRIVATE_KEY = re.compile(r"^think_?nya$|^reasoning(?:_?content)?$|^analysis$", re.IGNORECASE)
 
 
 def _strip_private(value, depth=0):

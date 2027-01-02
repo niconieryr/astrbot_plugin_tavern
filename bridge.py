@@ -30,7 +30,6 @@ from .reply_flow import (
 from .sillytavern import SillyTavern, AssemblyError
 from .speech import (
     SAY,
-    ReplyAckTool,
     SayTool,
     install,
     arguments,

@@ -10,7 +10,6 @@ import unittest
 from astrbot_plugin_tavern.guide_plan import (
     DIALOGUE_ROLES,
     FIXED_SLOT_IDS,
-    FIXED_SLOTS,
     GUIDE_STEPS,
     DialogueSegment,
     GuidePlan,

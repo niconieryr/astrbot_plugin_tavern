@@ -8,16 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from astrbot_plugin_tavern import archive_plan, chapter_import, chapters as chapters_mod
 from astrbot_plugin_tavern.archive_plan import (
     CHAPTER_MAX_CHARS,
     DEFAULT_CHAPTER_THRESHOLD,
-    LEVELS,
     SUMMARY_MAX_CHARS,
     archive_count,
     batch_digest,
@@ -28,7 +25,7 @@ from astrbot_plugin_tavern.archive_plan import (
     sanitize_chapter_text,
     sanitize_summary_text,
 )
-from astrbot_plugin_tavern.chapters import Chapters, SYSTEM, outstanding, prompt
+from astrbot_plugin_tavern.chapters import SYSTEM, Chapters, outstanding, prompt
 from astrbot_plugin_tavern.ledger import Ledger
 from astrbot_plugin_tavern.preset import dumps
 

@@ -8,7 +8,13 @@ from types import SimpleNamespace
 from astrbot_plugin_tavern.cache_report import compare
 from astrbot_plugin_tavern.input_view import describe
 from astrbot_plugin_tavern.inspection import HIDDEN, clean
-from astrbot_plugin_tavern.panel import FIXED_SLOTS, ORDER_STEPS, Panel, preview, validate
+from astrbot_plugin_tavern.panel import (
+    FIXED_SLOTS,
+    ORDER_STEPS,
+    Panel,
+    preview,
+    validate,
+)
 from astrbot_plugin_tavern.preset import DEFAULTS
 from astrbot_plugin_tavern.trace_store import TraceStore
 

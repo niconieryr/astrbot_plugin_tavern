@@ -1,8 +1,8 @@
 """Task E (I5) tests covering T03, T04, T13-T16, T19 and the 4 fictional fixtures."""
 
-from copy import deepcopy
 import json
 import unittest
+from copy import deepcopy
 
 from astrbot_plugin_tavern.history_projection import (
     CHAPTER_LIMIT,
@@ -11,7 +11,14 @@ from astrbot_plugin_tavern.history_projection import (
     plan_archive_coverage,
     split_confirmed_bubbles,
 )
-from astrbot_plugin_tavern.preset import DEFAULTS, Preset, Turn, archive_count, digest, dumps
+from astrbot_plugin_tavern.preset import (
+    DEFAULTS,
+    Preset,
+    Turn,
+    archive_count,
+    digest,
+    dumps,
+)
 
 
 def make_turn(**cfg):
@@ -103,7 +110,7 @@ class MeowProjectionTests(unittest.TestCase):
         """T03/T04: First turn with all _fixed slots follows exact 15-step order."""
         cfg_a = rich_guide_json("管理名A", "内部大类A", "内部词条A")
         cfg_b = rich_guide_json("管理名B", "内部大类B", "内部词条B")
-        history = [dict(role="system", content="虚构人设"), user("首轮唯一输入")]
+        history = [{"role": "system", "content": "虚构人设"}, user("首轮唯一输入")]
         original = deepcopy(history)
 
         ta = make_turn(guide_entries=cfg_a, world="常驻世界设定")

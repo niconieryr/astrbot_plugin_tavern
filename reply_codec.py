@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 from .clean import SUMMARY_LIMIT, normalize_clean_level, strip_final_period, visible
-from .visuals import PRIVATE as MEDIA_PRIVATE, validate_media_notes
+from .visuals import PRIVATE as MEDIA_PRIVATE
+from .visuals import validate_media_notes
 
 REPLY_TOOL = "soliumbra_reply"
 LEGACY_SAY_TOOL = "say"
@@ -65,7 +67,7 @@ _KNOWN_TAGS = _ANNOTATION_TAGS | _IGNORED_TAGS | _HIDDEN_TAGS | {_PUBLIC_TAG, "m
 
 _TAG_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_~-]*")
 _ATTR_RE = re.compile(r"""([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
-_NOTE_MARKER_RE = re.compile(r"\[\[NM_[0-9a-f]+\]\].*$", re.S)
+_NOTE_MARKER_RE = re.compile(r"\[\[NM_[0-9a-f]+\]\].*$", re.DOTALL)
 
 
 @dataclass
@@ -214,9 +216,10 @@ def _strip_hidden_inline(text: str) -> str:
                     stack.pop()
                 if stack:
                     stack.pop()
-        elif not self_closing:
-            if stack or tag in _HIDDEN_TAGS or tag in _ANNOTATION_TAGS or tag in _IGNORED_TAGS:
-                stack.append(tag)
+        elif not self_closing and (
+            stack or tag in _HIDDEN_TAGS or tag in _ANNOTATION_TAGS or tag in _IGNORED_TAGS
+        ):
+            stack.append(tag)
         i = gt + 1
     return "".join(out)
 
@@ -282,7 +285,7 @@ def _parse_media_notes_xml(
             issues.append(Issue("malformed_tag", "invalid media attributes", "media"))
             i = gt + 1
             continue
-        close_match = re.search(r"<\s*/\s*media\s*>", body[gt + 1 :], re.I)
+        close_match = re.search(r"<\s*/\s*media\s*>", body[gt + 1 :], re.IGNORECASE)
         if not close_match:
             issues.append(Issue("unclosed_tag", "unclosed media element", "media"))
             break
@@ -295,7 +298,7 @@ def _parse_media_notes_xml(
             fm = re.search(
                 rf"<\s*{field_name}\s*>(.*?)<\s*/\s*{field_name}\s*>",
                 inner,
-                re.I | re.S,
+                re.IGNORECASE | re.DOTALL,
             )
             if fm:
                 val = _strip_hidden_inline(fm.group(1)).strip()
@@ -689,7 +692,7 @@ def parse_legacy_say(args: Any, *, replay: bool = False) -> ReplyParts:
         r"【((?:媒体|图像)\d+(?:感受)?)】.*?(?:【/\1】|$)|【/(?:媒体|图像)\d+(?:感受)?】",
         "",
         raw,
-        flags=re.S,
+        flags=re.DOTALL,
     )
     text, note = visible(raw)
     text = text.strip()

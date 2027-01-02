@@ -43,7 +43,6 @@ from .history_projection import (
     split_confirmed_bubbles,
 )
 from .speech import (
-    SAY,
     drop_echo,
 )
 from .followups import mark_batches, bind_batches, entries_for
@@ -806,7 +805,7 @@ class Preset:
                     and isinstance(data.get("results"), list)
                 ):
                     recalled += len(data["results"])
-        keep, step = LEVELS.get(config.get("archive", "高"), (0, 0))
+        _, step = LEVELS.get(config.get("archive", "高"), (0, 0))
         chapter_step = chapter_threshold(config)
         clean_level = normalize_clean_level(config.get("history_clean", "标准"))
         summaries_enabled = config.get("summaries") != "关闭"

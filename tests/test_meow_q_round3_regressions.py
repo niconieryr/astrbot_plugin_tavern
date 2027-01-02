@@ -14,7 +14,6 @@ from astrbot.core.agent.run_context import ContextWrapper
 from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
 from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
 from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
-
 from astrbot_plugin_tavern import bridge
 from astrbot_plugin_tavern.preset import Turn
 from astrbot_plugin_tavern.streaming import Batch, Delivery
@@ -85,14 +84,14 @@ class TestMeowQRound3Wire(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(server.close)
 
         provider = ProviderGoogleGenAI(
-            dict(
-                id="mock_r3",
-                model="gemini-q",
-                key=["test"],
-                api_base=str(server.make_url("/")),
-                type="googlegenai_chat_completion",
-                modalities=["text", "tool_use"],
-            ),
+            {
+                "id": "mock_r3",
+                "model": "gemini-q",
+                "key": ["test"],
+                "api_base": str(server.make_url("/")),
+                "type": "googlegenai_chat_completion",
+                "modalities": ["text", "tool_use"],
+            },
             {},
         )
         self.addAsyncCleanup(provider.terminate)
@@ -121,7 +120,7 @@ class TestMeowQRound3Wire(unittest.IsolatedAsyncioTestCase):
             delivery.interval = 0
             self.addCleanup(delivery.cancel)
         turn = Turn(
-            dict(force_reply=True, summaries="可选", intermediate_reply=intermediate),
+            {"force_reply": True, "summaries": "可选", "intermediate_reply": intermediate},
             "q_r3_fake",
             {"id": "110011", "name": "甲"},
             req.extra_user_content_parts,

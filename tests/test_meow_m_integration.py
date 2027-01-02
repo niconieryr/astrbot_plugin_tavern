@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 from astrbot.api.provider import LLMResponse
 from astrbot_plugin_tavern.ledger import Ledger
@@ -51,7 +51,7 @@ class MeowMIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_partial_args_then_complete_in_consume_sends_once(self):
         """(a) collect sees only partial_args/will_continue; consume delivers full call."""
-        event, turn, batch = self._batch()
+        event, _turn, batch = self._batch()
         partial_chunk = _FakeChunk(
             [
                 _FakePart(
@@ -81,7 +81,7 @@ class MeowMIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_complete_without_id_then_consume_with_host_uuid_sends_once(self):
         """(b) collect sees complete call with id=None; consume carries host UUID."""
-        event, turn, batch = self._batch()
+        event, _turn, batch = self._batch()
         complete_chunk = _FakeChunk(
             [
                 _FakePart(
@@ -109,7 +109,7 @@ class MeowMIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_first_call_collected_second_only_in_consume(self):
         """collect sees pos 0; consume has pos 0 (deduped) + pos 1 (queued)."""
-        event, turn, batch = self._batch()
+        event, _turn, batch = self._batch()
         chunk = _FakeChunk(
             [
                 _FakePart(

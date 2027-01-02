@@ -7,26 +7,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from astrbot.api import FunctionTool, ToolSet
-from astrbot.api.provider import LLMResponse, ProviderRequest
-from astrbot.core.agent.events import MessageCompleted
-from astrbot.core.agent.hooks import BaseAgentRunHooks
-from astrbot.core.agent.run_context import ContextWrapper
-from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunner
-from astrbot.core.astr_agent_runtime.tool_executor import FunctionToolExecutor
-
-from astrbot_plugin_tavern.bridge import Bridge, NAME, reply_tool
+from astrbot.api.provider import LLMResponse
+from astrbot_plugin_tavern.bridge import NAME, Bridge, reply_tool
 from astrbot_plugin_tavern.preset import Turn
 from astrbot_plugin_tavern.reply_flow import (
     LEGACY_SAY_TOOL,
     REPLY_TOOL,
     TOOL_COMPAT,
-    ReplyFlow,
     USING_CODEC_STUB,
+    ReplyFlow,
     parse_legacy_say,
 )
 from astrbot_plugin_tavern.speech import SAY, ReplyAckTool, SayTool, install
 from astrbot_plugin_tavern.streaming import Batch, Delivery
-from test_speech import Provider, calls, make
+from test_speech import Provider, make
 
 
 def gc(content, think_nya=None):
@@ -437,7 +431,7 @@ class Fix2RegressionTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(mixed=mixed):
                 sent = []
 
-                async def send(chain):
+                async def send(chain, sent=sent):
                     if len(sent) == 1:
                         raise OSError("simulated_second_send_failure")
                     sent.append(chain.chain[0].text)
@@ -468,7 +462,7 @@ class Fix2RegressionTests(unittest.IsolatedAsyncioTestCase):
                     tools_call_args=[{"game_content": payload}] + ([{}] if mixed else []),
                 )
 
-                async def resp():
+                async def resp(reply=reply):
                     yield reply
 
                 await t.batch.consume(resp())

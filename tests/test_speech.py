@@ -15,7 +15,7 @@ from astrbot.core.provider.sources.gemini_source import ProviderGoogleGenAI
 
 from astrbot_plugin_tavern.bridge import Bridge, NAME, dump_message
 from astrbot_plugin_tavern.preset import Turn, dumps
-from astrbot_plugin_tavern.speech import SAY, REPLY_TOOL, ReplyAckTool, SayTool, spoken_text
+from astrbot_plugin_tavern.speech import SAY, REPLY_TOOL, ReplyAckTool, spoken_text
 
 
 def calls(*batch):
