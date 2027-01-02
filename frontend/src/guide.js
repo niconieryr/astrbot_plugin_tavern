@@ -50,10 +50,22 @@ export function labelsOf(edits, defaults) {
 }
 export const available = (list, slot, id, order = slots) =>
   order.includes(slot) && (!single(slot) || !list.some((m) => m.slot === slot && m.id !== id))
+const injectionKeys = ['persona', 'memory', 'history']
+// The fixed init_end step follows the last editable section, or bridge if none remain.
+const injectionSlot = (key, after, order) =>
+  key === 'history' && after === 'init_end' ? order.at(-1) : after
+export function validPanelSettings(data) {
+  if (!data?.values || !data.revision || !slots.every((s) => data.slots?.[s])) return false
+  return injectionKeys.every((key) => {
+    const source = data.injections?.[key]
+    return Array.isArray(source?.items) && source.items.length > 0 &&
+      slots.includes(injectionSlot(key, source.after, slots))
+  })
+}
 export const injectionsAfter = (injections, slot, order = slots) =>
-  ['persona', 'memory', 'history']
+  injectionKeys
+    .filter((key) => injectionSlot(key, injections[key].after, order) === slot)
     .map((key) => injections[key])
-    .filter(({ after }) => (after === 'init_end' ? order.at(-1) : after) === slot)
 const record = (v) => v && typeof v === 'object' && !Array.isArray(v)
 
 // Permit blank titles and text while typing. Only the server validates a save.

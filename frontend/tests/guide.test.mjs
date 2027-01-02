@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { available, catalogue, guideDiff, injectionsAfter, parseGuide, place, slots, slotIds, withBase, withLayout } from '../src/guide.js'
+import { available, catalogue, guideDiff, injectionsAfter, parseGuide, place, slots, slotIds, validPanelSettings, withBase, withLayout } from '../src/guide.js'
 
 const labels = {
   summon: '召唤术',
@@ -110,6 +110,46 @@ test('saved custom title, text and switch can be undone separately', () => {
     assert.deepEqual(parse(draft), draft)
   }
   assert.deepEqual(draft, old)
+})
+
+function settings() {
+  return {
+    values: { guide_entries: '{}' },
+    revision: 'test',
+    slots: labels,
+    injections: {
+      persona: { after: 'summon', items: ['人设'] },
+      memory: { after: 'bridge', items: ['归档'] },
+      history: { after: 'init_end', items: ['历史'] },
+    },
+  }
+}
+
+test('load and save accept the fixed history boundary and legacy settings', () => {
+  const data = settings()
+  assert.equal(validPanelSettings(data), true)
+  data.values.guide_entries = '{"_sections":[]}'
+  data.revision = 'saved'
+  assert.equal(validPanelSettings(data), true)
+  data.injections.history.after = 'bridge'
+  assert.equal(validPanelSettings(data), true)
+})
+
+test('panel rejects incomplete settings and unknown injection boundaries', () => {
+  for (const field of ['values', 'revision', 'slots', 'injections']) {
+    const data = settings()
+    delete data[field]
+    assert.equal(validPanelSettings(data), false)
+  }
+  const data = settings()
+  data.injections.history.after = 'unknown'
+  assert.equal(validPanelSettings(data), false)
+  data.injections.history.after = 'init_end'
+  data.injections.persona.after = 'init_end'
+  assert.equal(validPanelSettings(data), false)
+  data.injections.persona.after = 'summon'
+  data.injections.memory.items = []
+  assert.equal(validPanelSettings(data), false)
 })
 
 test('the rail and preview place three sources in the same order even if the host sorts JSON', () => {

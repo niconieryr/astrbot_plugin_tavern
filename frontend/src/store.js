@@ -9,6 +9,7 @@ import {
   fixedSlots,
   fixedLabels,
   defaultOrderSteps,
+  validPanelSettings,
   available,
   single,
   parseProfiles,
@@ -263,14 +264,7 @@ export async function sync(save = false, confirmed = false) {
     const data = save
       ? await bridge.apiPost('save', { values: { ...draft }, revision: snapshot.value.revision })
       : await bridge.apiGet('settings')
-    if (
-      !data?.values ||
-      !data.revision ||
-      !slots.every((s) => data.slots?.[s]) ||
-      !['persona', 'memory', 'history'].every((k) =>
-        data.injections?.[k]?.items?.length && slots.includes(data.injections[k].after))
-    )
-      throw Error('配置不完整，请刷新后重试。')
+    if (!validPanelSettings(data)) throw Error('配置不完整，请刷新后重试。')
     snapshot.value = data
     Object.assign(draft, data.values)
     if (!save && activeProfile.value) selectProfile(activeProfile.value.id)
