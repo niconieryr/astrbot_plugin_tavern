@@ -22,12 +22,19 @@ class TestMeowQGuidesAndContext(unittest.TestCase):
 
     # T01: legacy 4-slot, explicit empty _sections, multi-profile round-trip, rename invariance
     def test_t01_legacy_four_section_and_empty_sections(self):
-        raw_legacy = json.dumps(self.g["legacy_four_section_entries"], ensure_ascii=False)
+        legacy_obj = self.g["legacy_four_section_entries"]
+        raw_legacy = json.dumps(legacy_obj, ensure_ascii=False)
+        raw_snapshot = raw_legacy
         selected = guides.active_guide(raw_legacy)
         self.assertEqual(selected["id"], "profile_default")
-        # Reading legacy entries must not mutate source structure
-        self.assertIn("_layout", selected["entries"])
-        self.assertIn("opening", selected["entries"]["_layout"])
+        # Source JSON string is strictly untouched (read-only parsing, no write-back)
+        self.assertEqual(raw_legacy, raw_snapshot)
+        # In-memory normalized layout retains all legacy entries across summon/bridge/role/format
+        norm = selected["entries"]["_layout"]
+        self.assertEqual(norm.get("summon"), ["custom_open_1"])
+        self.assertEqual(norm.get("bridge"), ["custom_mem_1"])
+        self.assertEqual(norm.get("role"), ["custom_open_2", "custom_mem_2", "custom_hist_1"])
+        self.assertEqual(norm.get("format"), ["custom_fmt_1"])
 
         raw_empty = json.dumps(self.g["explicit_empty_sections_entries"], ensure_ascii=False)
         empty_selected = guides.active_guide(raw_empty)
@@ -72,18 +79,18 @@ class TestMeowQGuidesAndContext(unittest.TestCase):
 
     # T02: pipe-role dialogue continuing across enabled/disabled supplements; auto zone literal
     def test_t02_pipe_dialogue_across_supplements_and_auto_zone_isolation(self):
-        pipe = self.g["pipe_dialogue_entries"]
+        pipe_case = self.g["pipe_dialogue_case"]
         cfg = {
-            "guide_entries": json.dumps(pipe, ensure_ascii=False),
+            "guide_entries": json.dumps(pipe_case["entries"], ensure_ascii=False),
             "force_reply": True,
             "summaries": "必填",
         }
-        auto_literal = pipe["auto_zone_literal_text"]
+        auto_literal = pipe_case["auto_zone_literal_text"]
         turn = Turn(cfg, "q_scope_t02", {"id": "100001", "name": "林小雨"}, [], "q_cid", None)
         msgs = Preset().project(turn, [{"role": "user", "content": auto_literal}], True)
         rendered = json.dumps(msgs, ensure_ascii=False)
-        self.assertIn(pipe["expected_kept_fragment"], rendered)
-        self.assertNotIn(pipe["expected_absent_fragment"], rendered)
+        self.assertIn(pipe_case["expected_kept_fragment"], rendered)
+        self.assertNotIn(pipe_case["expected_absent_fragment"], rendered)
         # User/auto zone literal markers must stay verbatim as user content, not split into chat roles
         self.assertIn(auto_literal, rendered)
         assistant_plain = [

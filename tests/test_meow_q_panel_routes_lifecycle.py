@@ -64,7 +64,7 @@ class TestMeowQPanelRoutesLifecycle(unittest.TestCase):
         msgs = Preset().project(turn, [{"role": "user", "content": "普通测试消息"}], True)
         self.assertNotIn("MEOW_ONLY_SENTINEL_777", json.dumps(msgs, ensure_ascii=False))
 
-    # T20: Isolated plugin metadata and clean import without side effects
+    # T20: Isolated plugin metadata, frontend bundle validity, and Tavern load/terminate/reload lifecycle
     def test_t20_metadata_and_clean_frontend_bundle_exist(self):
         root = Path(__file__).resolve().parent.parent
         meta_path = root / "metadata.yaml"
@@ -73,8 +73,56 @@ class TestMeowQPanelRoutesLifecycle(unittest.TestCase):
         self.assertIn("astrbot_plugin_tavern", text)
         self.assertTrue((root / "main.py").exists())
         self.assertTrue((root / "README.md").exists())
-        # Verify views/panel static bundle exists
-        self.assertTrue((root / "views" / "panel").exists())
+        panel_dir = root / "views" / "panel"
+        self.assertTrue(panel_dir.exists())
+        js_bundle = panel_dir / "console.js"
+        css_bundle = panel_dir / "console.css"
+        self.assertTrue(js_bundle.exists() and js_bundle.stat().st_size > 1000)
+        self.assertTrue(css_bundle.exists() and css_bundle.stat().st_size > 100)
+
+    def test_t20_isolated_load_terminate_reload_preserves_ledger(self):
+        import asyncio
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from astrbot_plugin_tavern.ledger import Ledger
+        from astrbot_plugin_tavern.main import Tavern
+        from astrbot_plugin_tavern.preset import digest
+
+        async def exercise():
+            with tempfile.TemporaryDirectory() as tmp:
+                data_dir = Path(tmp)
+                seed_ledger = Ledger(data_dir / "notes.sqlite3")
+                batch_key = digest("q_t20", "legacy_1_12")
+                seed_ledger.fill("q_t20", batch_key, "虚构旧章节内容，用于重载验证。")
+
+                ctx = SimpleNamespace(
+                    get_kv_data=None,
+                    put_kv_data=None,
+                    conversation_manager=None,
+                    provider_manager=None,
+                    platform_manager=SimpleNamespace(get_insts=lambda: []),
+                )
+                cfg = dict(DEFAULTS)
+                cfg["proactive_enabled"] = False
+                cfg["inspect_body"] = False
+                cfg["chapters"] = False
+                cfg["ledger"] = True
+
+                with patch("astrbot_plugin_tavern.main.StarTools.get_data_dir", return_value=data_dir):
+                    plugin1 = Tavern(ctx, cfg)
+                    self.assertEqual(plugin1.ledger.chapters("q_t20")[batch_key], "虚构旧章节内容，用于重载验证。")
+                    await plugin1.terminate()
+                    self.assertTrue(plugin1.chapters.closed)
+
+                    plugin2 = Tavern(ctx, cfg)
+                    self.assertEqual(plugin2.ledger.chapters("q_t20")[batch_key], "虚构旧章节内容，用于重载验证。")
+                    self.assertFalse(plugin2.chapters.closed)
+                    await plugin2.terminate()
+                    self.assertTrue(plugin2.chapters.closed)
+
+        asyncio.run(exercise())
 
 
 if __name__ == "__main__":

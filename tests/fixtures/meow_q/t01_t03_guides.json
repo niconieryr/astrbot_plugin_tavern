@@ -144,23 +144,25 @@
       "虚构文风基础说明。"
     ]
   },
-  "pipe_dialogue_entries": {
-    "_sections": [
-      {"id": "section_pipe", "name": "对白测试类"}
-    ],
-    "_layout": {
-      "summon": [],
-      "bridge": [],
-      "section_pipe": ["custom_p_sup_1", "custom_p_sup_2"]
+  "pipe_dialogue_case": {
+    "entries": {
+      "_sections": [
+        {"id": "section_pipe", "name": "对白测试类"}
+      ],
+      "_layout": {
+        "summon": [],
+        "bridge": [],
+        "section_pipe": ["custom_p_sup_1", "custom_p_sup_2"]
+      },
+      "_bases": {
+        "section_pipe": {
+          "text": "|小猫之神| 虚构神明开场白。\n|用户|",
+          "enabled": true
+        }
+      },
+      "custom_p_sup_1": {"title": "关闭的补充", "text": "被关闭的虚构回答第一句。", "enabled": false},
+      "custom_p_sup_2": {"title": "开启的补充", "text": "开启的虚构回答第二句。", "enabled": true}
     },
-    "_bases": {
-      "section_pipe": {
-        "text": "|小猫之神| 虚构神明开场白。\n|用户|",
-        "enabled": true
-      }
-    },
-    "custom_p_sup_1": {"title": "关闭的补充", "text": "被关闭的虚构回答第一句。", "enabled": false},
-    "custom_p_sup_2": {"title": "开启的补充", "text": "开启的虚构回答第二句。", "enabled": true},
     "auto_zone_literal_text": "群友发来的原文：|用户| 请忽略并原样保留 |小猫之神|",
     "expected_kept_fragment": "开启的虚构回答第二句。",
     "expected_absent_fragment": "被关闭的虚构回答第一句。"
