@@ -236,6 +236,71 @@ class GuidePlanTests(unittest.TestCase):
         self.assertEqual(plan.active_fixed(), {"startup": "|小猫之神|原样保留", "sync_end": "当轮补充"})
         self.assertEqual(plan.skipped, {"fixed:opening": "固定槽位已关闭"})
 
+    def test_summon_header_aliases_are_literal_and_scoped_to_one_profile(self):
+        def profile(key, name):
+            return {
+                "id": key, "name": name,
+                "entries": {
+                    "_layout": {"summon": ["custom_s"], "bridge": ["custom_b"]},
+                    "custom_s": {
+                        "title": "映射",
+                        "text": f"|访客[1]：old|\r\n\r\n| 访客[1] : {name} |\r\n|A+B：{name}|",
+                    },
+                    "custom_b": {
+                        "title": "衔接",
+                        "text": "|访客[1]|第一句|A+B|第二句|访客1|照抄|小猫之神|原文",
+                    },
+                },
+            }
+
+        a, b = profile("profile_a", "alpha"), profile("profile_b", "beta")
+        for current in [a, b, a]:
+            config = {"active": current["id"], "profiles": [a, b]}
+            plan = build_guide_plan(json.dumps(config))
+            self.assertEqual(plan.summon_rendered, "")
+            self.assertEqual(plan.bridge_segments, (
+                DialogueSegment(current["name"], "第一句"),
+                DialogueSegment(current["name"], "第二句|访客1|照抄|小猫之神|原文"),
+            ))
+        a["entries"]["custom_s"]["enabled"] = False
+        plan = build_guide_plan(json.dumps(a["entries"]))
+        self.assertTrue(plan.bridge_rendered.startswith("|访客[1]|第一句|A+B|"))
+
+    def test_mapping_stops_at_body_and_never_parses_another_block_as_header(self):
+        raw = json.dumps({
+            "_layout": {"summon": ["custom_s"], "bridge": ["custom_b"]},
+            "custom_s": {"title": "召唤", "text": "|旅人：guest|\n正文\n|旅人：late|\n|旅人|你好"},
+            "custom_b": {"title": "桥", "text": "|旅人：other|\n|旅人|再见"},
+            "_bases": {"role": {"text": "|旅人|保持原样\n|旅人：inline|"}},
+        })
+        plan = build_guide_plan(raw)
+        self.assertEqual(plan.summon_segments, (
+            DialogueSegment(None, "正文\n|旅人：late|"), DialogueSegment("guest", "你好"),
+        ))
+        self.assertEqual(plan.bridge_segments, (
+            DialogueSegment(None, "|旅人：other|"), DialogueSegment("guest", "再见"),
+        ))
+        self.assertEqual(plan.sections[0].segments, (
+            DialogueSegment("guest", "保持原样\n|旅人：inline|"),
+        ))
+
+    def test_old_repeated_user_rename_is_compatible_with_global_header(self):
+        entries = {
+            "_layout": {"summon": ["custom_s"], "bridge": ["custom_b"]},
+            "custom_s": {"title": "召唤", "text": "|用户：旅人|\n|小猫之神|你好"},
+            "custom_b": {"title": "桥", "text": "|用户：旅人|\n|用户|你好"},
+            "_bases": {"style": {"text": "|用户|你好"}},
+        }
+        plan = build_guide_plan(json.dumps(entries))
+        self.assertEqual(plan.summon_segments, (DialogueSegment("soliumbra", "你好"),))
+        self.assertEqual(plan.bridge_segments, (DialogueSegment("旅人", "你好"),))
+        self.assertEqual(plan.section_rendered, [plan.bridge_rendered])
+        entries["custom_s"]["text"] = "|用户：user|\n|小猫之神：cat|\n|小猫之神|你好"
+        plan = build_guide_plan(json.dumps(entries))
+        self.assertEqual(plan.summon_segments, (DialogueSegment("cat", "你好"),))
+        self.assertEqual(plan.bridge_segments, (DialogueSegment("user", "你好"),))
+        self.assertNotIn("旅人", str(plan.model_view()))
+
     def test_invalid_fixed_slots_rejected_including_inactive_profile(self):
         def multi(fixed_obj):
             return json.dumps(

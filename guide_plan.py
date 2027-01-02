@@ -24,7 +24,8 @@ FIXED_SLOTS: dict[str, str] = {
 }
 FIXED_SLOT_IDS: tuple[str, ...] = tuple(FIXED_SLOTS)
 
-# Dialogue role labels supported inside guide entry bodies only.
+# Compatibility for profiles predating the summon header. A custom header
+# supplies its own vocabulary, including names unknown to this version.
 DIALOGUE_ROLES: dict[str, str] = {
     "小猫之神": "soliumbra",
     "用户": "用户",
@@ -141,8 +142,8 @@ GUIDE_STEPS: tuple[dict[str, str], ...] = (
     },
 )
 
-_USER_DIRECTIVE_RE = re.compile(r"\|用户[：:]([^|\r\n]+)\|")
-_ROLE_SPLIT_RE = re.compile(r"\n*\|(小猫之神|用户|友人|模型|model)\|")
+_DECLARATION = re.compile(r"\|([^|：:\r\n]+)[：:]([^|\r\n]+)\|")
+_OLD_USER_HEADER = re.compile(r"\A\|用户[：:]([^|\r\n]+)\|[ \t]*(?:\r?\n|\Z)")
 
 
 @dataclass(frozen=True)
@@ -241,24 +242,49 @@ class GuidePlan:
         }
 
 
-def parse_dialogue(text: str) -> tuple[tuple[DialogueSegment, ...], bool]:
+def _summon_header(text: str) -> tuple[dict[str, str], str]:
+    """Consume only complete declaration lines before the first body line."""
+    roles: dict[str, str] = {}
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if stripped := line.strip():
+            match = _DECLARATION.fullmatch(stripped)
+            if not match:
+                break
+            label, role = (part.strip() for part in match.groups())
+            if not label or not role:
+                break
+            roles[label] = role
+        offset += len(line)
+    # A lone user rename was the only directive in older summoning spells.
+    if roles.keys() == {"用户"}:
+        roles = {**DIALOGUE_ROLES, **roles}
+    return roles, text[offset:]
+
+
+def parse_dialogue(
+    text: str, *, roles: Mapping[str, str] | None = None
+) -> tuple[tuple[DialogueSegment, ...], bool]:
     """Parse vertical-bar role markers inside guide body text.
 
-    Only call this on concatenated guide entries (never on auto-injected
-    persona/memory/history/user text). Returns ``(segments, has_dialogue)``.
+    A standalone call parses a summoning spell. Other blocks receive the
+    active spell's mapping, never a mapping from another block or profile.
     """
     if not text:
         return (), False
 
-    detected_user = "用户"
-    directive = _USER_DIRECTIVE_RE.search(text)
-    if directive:
-        candidate = directive.group(1).strip()
-        if candidate:
-            detected_user = candidate
-        text = _USER_DIRECTIVE_RE.sub("", text).strip()
+    if roles is None:
+        roles, text = _summon_header(text)
+    elif old := _OLD_USER_HEADER.match(text):
+        # Old profiles repeated this line in each block. Do not let it
+        # override a profile-wide declaration, or leak it as dialogue.
+        if not roles and (user := old[1].strip()):
+            roles = {**DIALOGUE_ROLES, "用户": user}
+        text = text[old.end():]
 
-    parts = _ROLE_SPLIT_RE.split(text)
+    roles = roles or DIALOGUE_ROLES
+    labels = "|".join(map(re.escape, roles))
+    parts = re.split(rf"\|({labels})\|", text)
     if len(parts) <= 1:
         cleaned = text.strip()
         return ((DialogueSegment(role=None, text=cleaned),) if cleaned else ()), False
@@ -273,12 +299,7 @@ def parse_dialogue(text: str) -> tuple[tuple[DialogueSegment, ...], bool]:
         body = parts[i + 1].strip() if i + 1 < len(parts) else ""
         if not body:
             continue
-        role = (
-            detected_user
-            if raw_role == "用户"
-            else DIALOGUE_ROLES.get(raw_role, raw_role)
-        )
-        segments.append(DialogueSegment(role=role, text=body))
+        segments.append(DialogueSegment(role=roles[raw_role], text=body))
 
     return tuple(segments), True
 
@@ -358,15 +379,16 @@ def build_guide_plan(
     skipped: dict[str, str] = {}
     summon_raw = _join_enabled_parts("summon", edits, skipped)
     bridge_raw = _join_enabled_parts("bridge", edits, skipped)
-    summon_segs, _ = parse_dialogue(summon_raw)
-    bridge_segs, _ = parse_dialogue(bridge_raw)
+    roles, summon_body = _summon_header(summon_raw)
+    summon_segs, _ = parse_dialogue(summon_body, roles=roles)
+    bridge_segs, _ = parse_dialogue(bridge_raw, roles=roles)
 
     sections: list[GuideSection] = []
     for slot_id, name in labels.items():
         if slot_id in SINGLE:
             continue
         raw_text = _join_enabled_parts(slot_id, edits, skipped)
-        segs, has_dlg = parse_dialogue(raw_text)
+        segs, has_dlg = parse_dialogue(raw_text, roles=roles)
         rendered = render_dialogue(segs)
         sections.append(
             GuideSection(

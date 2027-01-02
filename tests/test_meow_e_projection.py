@@ -163,6 +163,34 @@ class MeowProjectionTests(unittest.TestCase):
         self.assertEqual(dumped.count("首轮唯一输入"), 1)
         self.assertEqual(ta.chapter_key, "")
 
+    def test_summon_mappings_reach_init_world_only_in_guide_bodies(self):
+        config = json.loads(rich_guide_json())
+        entries = config["profiles"][0]["entries"]
+        entries["custom_summon"]["text"] = (
+            "|用户：user|\n|小猫之神：soliumbra|\n|夏目安安：anan|\n\n"
+            "|夏目安安|准备好了。\n|小猫之神|收到。"
+        )
+        entries["custom_bridge"]["text"] = "|用户|换个话题。"
+        entries["_bases"]["role"]["text"] = "|夏目安安|"
+        entries["custom_sup"]["text"] = "跨词条对白。"
+        entries["_fixed"]["startup"]["text"] = "|用户|启动原文"
+        turn = make_turn(guide_entries=dumps(config))
+        wire = Preset().project(
+            turn, [{"role": "system", "content": "|夏目安安|人设原文"}, user("|用户|聊天原文")], True
+        )
+        init = find_context(wire, "init_world")
+        self.assertEqual([json.loads(v) for v in init["summon"].splitlines()], [
+            {"role": "anan", "content": "准备好了。"},
+            {"role": "soliumbra", "content": "收到。"},
+        ])
+        self.assertEqual(json.loads(init["bridge"]), {"role": "user", "content": "换个话题。"})
+        self.assertEqual(json.loads(init["guide_sections"][0]), {"role": "anan", "content": "跨词条对白。"})
+        self.assertEqual(wire[1]["content"], "|用户|启动原文")
+        self.assertIn("|夏目安安|人设原文", init["instructions"])
+        self.assertEqual(find_context(wire, "sync")["user_input"], "|用户|聊天原文")
+        self.assertNotIn("|用户：user|", dumps(wire))
+        self.assertFalse(any(m["role"] in {"anan", "soliumbra"} for m in wire))
+
     def test_guide_rebuild_immediately_removes_disabled_content(self):
         """T03: Changing guide_entries rebuilds completely with no stale freeze or patch."""
         p = Preset()
