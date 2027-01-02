@@ -213,33 +213,101 @@ def _field(value, limit):
     return value
 
 
-def _entries(items, media, current, impressions):
-    """Resolve explicit IDs, never list positions. Ambiguous slots fail independently."""
+def validate_media_notes(items, allowed_ids=None, *, impressions=True, last_wins=True):
+    """Validate structured media note items with zero side effects.
+
+    Returns ``(entries, issues)`` where each issue is ``(code, detail)``.
+    When ``last_wins`` is True, duplicate valid entries for the same ID keep the
+    last valid record and emit a ``media_duplicate_id`` issue. When False,
+    duplicate IDs are rejected (legacy ``summarize()`` behavior).
+    """
     if not isinstance(items, list):
-        return {}
-    slots = {f"媒体{r['number']}" for r in media}
-    slots.update(f"图像{r['image']}" for r in current if "image" in r)
-    candidates = [
-        item
-        for item in items
-        if isinstance(item, dict)
-        and isinstance(item.get("id"), str)
-        and item["id"] in slots
-    ]
-    counts = Counter(item["id"] for item in candidates)
+        return [], [("media_invalid_entry", "items")]
+    allowed = set(allowed_ids) if allowed_ids is not None else None
+    issues = []
+    if not last_wins:
+        candidates = []
+        for item in items:
+            if not isinstance(item, dict):
+                issues.append(("media_invalid_entry", ""))
+                continue
+            key = item.get("id")
+            if not isinstance(key, str) or not key:
+                issues.append(("media_invalid_entry", ""))
+                continue
+            if allowed is not None and key not in allowed:
+                issues.append(("media_unknown_id", key))
+                continue
+            candidates.append(item)
+        counts = Counter(item["id"] for item in candidates)
+        accepted = {}
+        seen_dup = set()
+        for item in candidates:
+            key = item["id"]
+            if counts[key] != 1:
+                if key not in seen_dup:
+                    issues.append(("media_duplicate_id", key))
+                    seen_dup.add(key)
+                continue
+            raw_desc = item.get("description")
+            if not isinstance(raw_desc, str) or not raw_desc.strip():
+                issues.append(("media_missing_description", key))
+                continue
+            desc = _field(raw_desc, 200)
+            if not desc:
+                issues.append(("media_invalid_entry", key))
+                continue
+            entry = {"id": key, "description": desc}
+            if name := _field(item.get("recognition"), 100):
+                entry["recognition"] = name
+            if impressions and (feeling := _field(item.get("impression"), 60)):
+                entry["impression"] = feeling
+            accepted[key] = entry
+        return list(accepted.values()), issues
+
     accepted = {}
-    for item in candidates:
-        key = item["id"]
-        desc = _field(item.get("description"), 200)
-        if counts[key] != 1 or not desc:
+    for item in items:
+        if not isinstance(item, dict):
+            issues.append(("media_invalid_entry", ""))
+            continue
+        raw_id = item.get("id")
+        key = _field(raw_id, 64) if isinstance(raw_id, str) else ""
+        if not key:
+            issues.append(("media_invalid_entry", ""))
+            continue
+        if allowed is not None and key not in allowed:
+            issues.append(("media_unknown_id", key))
+            continue
+        raw_desc = item.get("description")
+        if not isinstance(raw_desc, str) or not raw_desc.strip():
+            issues.append(("media_missing_description", key))
+            continue
+        desc = _field(raw_desc, 200)
+        if not desc:
+            issues.append(("media_invalid_entry", key))
             continue
         entry = {"id": key, "description": desc}
         if name := _field(item.get("recognition"), 100):
             entry["recognition"] = name
         if impressions and (feeling := _field(item.get("impression"), 60)):
             entry["impression"] = feeling
+        if key in accepted:
+            issues.append(("media_duplicate_id", key))
+            del accepted[key]
         accepted[key] = entry
-    return accepted
+    return list(accepted.values()), issues
+
+
+def _entries(items, media, current, impressions, *, last_wins=False):
+    """Resolve explicit IDs, never list positions. Ambiguous slots fail independently."""
+    if not isinstance(items, list):
+        return {}
+    slots = {f"媒体{r['number']}" for r in media}
+    slots.update(f"图像{r['image']}" for r in current if "image" in r)
+    entries, _ = validate_media_notes(
+        items, slots, impressions=impressions, last_wins=last_wins
+    )
+    return {entry["id"]: entry for entry in entries}
 
 
 def caption(entry):

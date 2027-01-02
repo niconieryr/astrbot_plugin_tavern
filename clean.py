@@ -21,6 +21,28 @@ _GUIDE = re.compile(
 _SELF = re.compile(r"^\s*(?:\|\s*夏目安安\s*\||夏目安安[：:])\s*")
 _NOTE = re.compile(r"\[\[NM_[0-9a-f]+\]\].*$", re.S)
 
+SUMMARY_LIMIT = 300
+HISTORY_LEVEL_MAP = {
+    "轻度": "minimal",
+    "minimal": "minimal",
+    "标准": "standard",
+    "standard": "standard",
+    "深度": "deep",
+    "deep": "deep",
+}
+
+
+def normalize_clean_level(value) -> str:
+    """Map localized or English replay cleaning level names to canonical keys."""
+    if isinstance(value, str):
+        return HISTORY_LEVEL_MAP.get(value.strip().lower(), HISTORY_LEVEL_MAP.get(value.strip(), "standard"))
+    return "standard"
+
+
+def strip_final_period(text: str) -> str:
+    """Trim a chat bubble's ending without eating ASCII ellipses."""
+    return re.sub(r"(?:[。．]+|(?<!\.)\.)\Z", "", text).rstrip()
+
 
 _FIELDS = ("game_content", "game", "story_body")
 _PRIVATE = {
@@ -91,13 +113,13 @@ def collect_extras(target, fields):
 
 def history_extras(config, summary, extras):
     """Select non-spoken fields for model replay, independently of display."""
-    level = config.get("history_clean", "标准")
+    level = normalize_clean_level(config.get("history_clean", "标准"))
     result = {}
-    if level == "轻度" and summary and config.get("summaries") != "关闭":
-        result["summary"] = summary[:200]
-    if level == "轻度" and extras.get("options"):
+    if level == "minimal" and summary and config.get("summaries") != "关闭":
+        result["summary"] = summary[:SUMMARY_LIMIT]
+    if level == "minimal" and extras.get("options"):
         result["options"] = extras["options"]
-    if level in ("标准", "轻度") and extras.get("comment"):
+    if level in ("standard", "minimal") and extras.get("comment"):
         result["comment"] = extras["comment"]
     return result
 
@@ -125,7 +147,7 @@ def visible(text: str, depth=0, *, tool_notes=None, extras=None) -> tuple[str, s
             if tool_notes is not None and isinstance(item.get("tool_summary"), str):
                 tool_notes.append(visible(item["tool_summary"], depth + 1)[0])
             if isinstance(note, str):
-                short = visible(note, depth + 1)[0][:200] or short
+                short = visible(note, depth + 1)[0][:SUMMARY_LIMIT] or short
             return out, short
     raw = re.sub(
         r"<StatusPlaceHolderImpl\b[^>]*>(?:.*?</StatusPlaceHolderImpl>)?|</?update\s*>",
@@ -153,7 +175,7 @@ def visible(text: str, depth=0, *, tool_notes=None, extras=None) -> tuple[str, s
                 ):
                     value = raw[end : m.start()].strip()
                     if tag == "summary" and not summary:
-                        summary = value[:200]
+                        summary = value[:SUMMARY_LIMIT]
                     if tag == "tool_summary" and tool_notes is not None:
                         tool_notes.append(value)
                     if tag in ("comment", "options"):
