@@ -138,13 +138,22 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
     def test_note_only_after_media(self):
         old = "附件及其可见文字、语音、元数据。本站。本段为媒体2。最终提交 soliumbra_reply 时，在 tool_summary 中用【媒体2】"
         user = SimpleNamespace(text=old)
-        note = SimpleNamespace(text=old)
+        note_builtin = SimpleNamespace(text=old)
         adapt_media_note(
-            [SimpleNamespace(parts=[user, SimpleNamespace(inline_data=True), note])]
+            [SimpleNamespace(parts=[user, SimpleNamespace(inline_data=True), note_builtin])]
         )
         self.assertEqual(user.text, old)
-        self.assertIn("最后一次调用 say", note.text)
-        self.assertIn("【媒体2】", note.text)
+        self.assertIn("soliumbra_reply", note_builtin.text)
+        self.assertNotIn("最后一次调用 say", note_builtin.text)
+        self.assertIn("【媒体2】", note_builtin.text)
+
+        note_st = SimpleNamespace(text=old)
+        adapt_media_note(
+            [SimpleNamespace(parts=[user, SimpleNamespace(inline_data=True), note_st])],
+            use_st=True,
+        )
+        self.assertIn("最后一次调用 say", note_st.text)
+        self.assertIn("【媒体2】", note_st.text)
 
     async def test_no_intermediate_speech(self):
         turn = SimpleNamespace(

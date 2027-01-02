@@ -373,5 +373,116 @@ class FlowAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(t_st.request.func_tool.get_tool(SAY), SayTool)
 
 
+class Fix2RegressionTests(unittest.IsolatedAsyncioTestCase):
+    def test_no_codec_stub(self):
+        self.assertFalse(USING_CODEC_STUB)
+
+    def test_single_annotations_preserved_without_stitching_close(self):
+        flow = ReplyFlow()
+        req = flow.begin_request()
+        flow.complete_call(
+            "c1", gc("<game>纸船</game><summary>仅总结</summary>"), request_id=req
+        )
+        for r in flow.bubbles:
+            r["status"] = "sent"
+        res1 = flow.result()
+        self.assertFalse(res1.has_closing_pair)
+        self.assertEqual(res1.summary, "仅总结")
+        self.assertEqual(res1.comment, "")
+
+        # Adding <comment> in a separate call must NOT stitch has_closing_pair=True.
+        flow.complete_call("c2", gc("<comment>仅留言</comment>"), request_id=req)
+        res2 = flow.result()
+        self.assertFalse(res2.has_closing_pair)
+        self.assertEqual(res2.summary, "仅总结")
+        self.assertEqual(res2.comment, "仅留言")
+
+    async def test_collect_dedups_same_real_id_but_keeps_distinct_ids(self):
+        t = Turn({}, "s", {"name": "tester"}, [], "c", None)
+        d = Delivery(Mock(send=Mock()), "dedup_test", lambda: None, 10)
+        t.delivery = d
+        batch = Batch(t)
+
+        def part(name, cid, args=None, thought=False):
+            return SimpleNamespace(
+                function_call=SimpleNamespace(
+                    name=name, id=cid, args=args or {}, partial_args=None, will_continue=False
+                ),
+                thought=thought,
+            )
+
+        def chunk(*parts):
+            return SimpleNamespace(
+                candidates=[SimpleNamespace(content=SimpleNamespace(parts=list(parts)))],
+                usage_metadata=None,
+            )
+
+        async def stream():
+            yield chunk(part("lookup_library", "tool_lookup_42", {}))
+            # Duplicate replay of the exact same non-empty ID must be dropped.
+            yield chunk(part("lookup_library", "tool_lookup_42", {}))
+            # Legitimate parallel call with DIFFERENT ID and identical {} args must stay.
+            yield chunk(part("lookup_library", "tool_lookup_99", {}))
+
+        collected = [item async for item in batch.collect(stream())]
+        self.assertEqual(len(collected), 1)
+        out_parts = collected[0].candidates[0].content.parts
+        self.assertEqual(
+            [p.function_call.id for p in out_parts],
+            ["tool_lookup_42", "tool_lookup_99"],
+        )
+
+    async def test_failed_second_delivery_invalidates_closing_and_mixed_args(self):
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed):
+                sent = []
+
+                async def send(chain):
+                    if len(sent) == 1:
+                        raise OSError("simulated_second_send_failure")
+                    sent.append(chain.chain[0].text)
+
+                b = Bridge()
+                self.addCleanup(b.close)
+                t = Turn(
+                    {"history_clean": "轻度"},
+                    "fix2_scope",
+                    {"id": "100001", "name": "甲"},
+                    [],
+                    "cid_fix2",
+                    None,
+                )
+                b.preset.project(t, [{"role": "user", "content": "问题1"}], True)
+                t.delivery = Delivery(SimpleNamespace(send=send), f"k_{mixed}", lambda: None)
+                t.delivery.interval = 0
+                t.say = ReplyAckTool()
+                t.batch = Batch(t)
+                payload = (
+                    "<game>第一句</game><game>未送达XYZ</game>"
+                    "<summary>已告知未送达XYZ</summary><comment>已说完XYZ</comment>"
+                )
+                reply = LLMResponse(
+                    "tool",
+                    tools_call_name=[REPLY_TOOL] + (["lookup"] if mixed else []),
+                    tools_call_ids=["r1"] + (["t1"] if mixed else []),
+                    tools_call_args=[{"game_content": payload}] + ([{}] if mixed else []),
+                )
+
+                async def resp():
+                    yield reply
+
+                await t.batch.consume(resp())
+                b.complete(t, reply, can_retry=True)
+                self.assertEqual(sent, ["第一句"])
+                self.assertEqual(reply.completion_text, "第一句")
+                self.assertFalse(t.reply_flow.result().has_closing_pair)
+                if mixed:
+                    self.assertIn("lookup", reply.tools_call_name)
+                    self.assertNotIn("XYZ", repr((reply.completion_text, reply.tools_call_args)))
+                else:
+                    notes = t.pending[1] if t.pending else {}
+                    self.assertNotIn("XYZ", repr((notes.get("summary"), notes.get("extras"))))
+
+
 if __name__ == "__main__":
     unittest.main()

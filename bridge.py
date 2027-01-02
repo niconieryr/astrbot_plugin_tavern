@@ -577,29 +577,38 @@ class Bridge:
             ids = reply.tools_call_ids or []
             keep = [i for i, n in enumerate(names) if n != REPLY_TOOL]
             seen_in_turn = set()
+            sent_texts = {
+                r["text"] for r in deliveries if r.get("status") == "sent"
+            }
+            batch_handled = batch is not None and getattr(batch, "flow", None) is flow
+            done_ids = batch._done_ids if batch_handled else set()
+            done_pos = batch._done_pos if batch_handled else set()
             for i, name in enumerate(names):
-                cid = ids[i] if i < len(ids) and ids[i] else f"pos_{i}"
-                if name != REPLY_TOOL:
-                    flow.record_real_tool(cid, name, request_id=req_id)
-                    continue
-                accepted, new_rows, _ = flow.complete_call(
-                    cid,
-                    reply.tools_call_args[i],
-                    tool_name=name,
-                    allowed_media_ids=allowed_ids,
-                    has_tool_results=has_results,
-                    impressions=impressions_on,
-                    strip_period=True,
-                    request_id=req_id,
-                    step=len(turn.steps) + 1,
-                    has_emotion=turn.expressions is not None,
-                    mood_fn=mood,
+                raw_id = ids[i] if i < len(ids) and ids[i] else None
+                cid = raw_id or f"pos_{i}"
+                already_done = batch_handled and (
+                    i in done_pos or (raw_id is not None and str(raw_id) in done_ids)
                 )
-                if accepted and new_rows and not batch:
-                    # Non-streaming path: mark parsed bubbles for this request.
-                    pass
+                if name != REPLY_TOOL:
+                    if not already_done:
+                        flow.record_real_tool(cid, name, request_id=req_id)
+                    continue
+                if not already_done:
+                    flow.complete_call(
+                        cid,
+                        reply.tools_call_args[i],
+                        tool_name=name,
+                        allowed_media_ids=allowed_ids,
+                        has_tool_results=has_results,
+                        impressions=impressions_on,
+                        strip_period=True,
+                        request_id=req_id,
+                        step=len(turn.steps) + 1,
+                        has_emotion=turn.expressions is not None,
+                        mood_fn=mood,
+                    )
                 if keep:
-                    # Keep safe acknowledgement args only; never leak think_nya.
+                    # Keep safe acknowledgement args only; never leak think_nya or unsent text.
                     safe_parsed = parse_reply_call(
                         reply.tools_call_args[i],
                         tool_name=name,
@@ -610,6 +619,8 @@ class Bridge:
                     safe_texts = []
                     for b in safe_parsed.bubbles:
                         if not b.text or b.text in seen_in_turn:
+                            continue
+                        if deliveries and b.text not in sent_texts:
                             continue
                         if not turn.say or (not batch and b.text == turn.say.last):
                             continue
@@ -637,12 +648,13 @@ class Bridge:
                         (r["text"], mood(r.get("emotion")))
                         for r in flow_result.deliveries
                     )
-                if flow_result.has_closing_pair:
-                    summary = flow_result.summary[:SUMMARY_MAX_LEN]
+                if not (flow_result.delivery_failed or flow_result.interrupted):
+                    if flow_result.summary:
+                        summary = flow_result.summary[:SUMMARY_MAX_LEN]
                     if flow_result.comment:
                         extras["comment"] = flow_result.comment
-                if flow_result.options:
-                    extras["options"] = flow_result.options
+                    if flow_result.options:
+                        extras["options"] = flow_result.options
                 if has_results and flow_result.tool_summary:
                     tool_summary = clean(flow_result.tool_summary)
                 if (media or images) and flow_result.media_notes:

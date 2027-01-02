@@ -223,9 +223,11 @@ class Batch:
     async def collect(self, stream):
         # AstrBot 4.30.5 ends tool parsing at the first call-containing frame.
         # Preserve order, IDs and per-part signatures, including non-reply tools.
+        # Deduplicate repeated frames carrying the exact same non-empty real tool ID.
         chunk = None
         parts = []
         fc_pos = 0
+        seen_real_ids = set()
         async with aclosing(stream):
             async for item in stream:
                 candidate = item.candidates[0] if item.candidates else None
@@ -248,6 +250,12 @@ class Batch:
                             self.receive(fc)
                             continue
                         if fc:
+                            raw_id = getattr(fc, "id", None)
+                            if fc.name != self.reply_name and raw_id:
+                                rid = str(raw_id)
+                                if rid in seen_real_ids:
+                                    continue
+                                seen_real_ids.add(rid)
                             self.receive(fc, call_pos=fc_pos)
                             fc_pos += 1
                         parts.append(p)
@@ -347,8 +355,8 @@ class Batch:
             _CURRENT.reset(token)
 
 
-def adapt_media_note(contents):
-    """Translate only the Native Media instruction immediately after its attachment."""
+def adapt_media_note(contents, *, use_st=False):
+    """Align only the Native Media instruction immediately after its attachment with the active backend."""
     for node in contents or ():
         parts = getattr(node, "parts", None) or ()
         for prev, part in zip(parts, parts[1:]):
@@ -359,10 +367,16 @@ def adapt_media_note(contents):
                 and text.startswith("附件及其可见文字、语音、元数据")
                 and "本段为媒体" in text
             ):
-                part.text = text.replace(
-                    "最终提交 soliumbra_reply 时，在 tool_summary",
-                    "最后一次调用 say 时，在 tool_summary",
-                )
+                if use_st:
+                    part.text = text.replace(
+                        "最终提交 soliumbra_reply 时，在 tool_summary",
+                        "最后一次调用 say 时，在 tool_summary",
+                    )
+                else:
+                    part.text = text.replace(
+                        "最后一次调用 say 时，在 tool_summary",
+                        "最终提交 soliumbra_reply 时，在 tool_summary",
+                    )
 
 
 async def sse_payload(chunks, batch):
@@ -459,7 +473,10 @@ class StreamTap:
                 and batch.turn.provider is provider
             )
             if owned and batch.turn.media_notes:
-                adapt_media_note(kwargs.get("contents"))
+                adapt_media_note(
+                    kwargs.get("contents"),
+                    use_st=bool(getattr(batch.turn, "use_st", False)),
+                )
             stream = await original(*args, **kwargs)
             if self.watch:
                 stream = self.watch(provider, stream)
