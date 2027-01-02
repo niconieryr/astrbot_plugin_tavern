@@ -129,9 +129,9 @@ class ProtocolTests(unittest.TestCase):
         # v1.0 built-in Cat-God daily reply removes chapter and 80-char summary conflict.
         self.assertNotIn("chapter", schema["properties"])
         self.assertNotIn("chapter", schema["required"])
-        self.assertEqual(schema["required"], ["game_content"])
+        self.assertEqual(schema["required"], ["think_nya", "game_content"])
         self.assertIn("think_nya", schema["properties"])
-        self.assertTrue(schema["properties"]["think_nya"].get("nullable"))
+        self.assertFalse(schema["properties"]["think_nya"].get("nullable"))
         self.assertEqual(
             reply_tool(turn(archive="高", chapters=True)).parameters, schema
         )

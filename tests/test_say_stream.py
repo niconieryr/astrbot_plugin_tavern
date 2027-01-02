@@ -58,7 +58,7 @@ def chat(value, **fields):
     return {
         "functionCall": {
             "name": "soliumbra_reply",
-            "args": {"game_content": gc},
+            "args": {"think_nya": "private-draft", "game_content": gc},
         }
     }
 
@@ -218,8 +218,9 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             calls = []
             for i, args in enumerate(
                 [
-                    dict(game_content="<game>开门啦。</game>"),
+                    dict(think_nya="private-draft", game_content="<game>开门啦。</game>"),
                     dict(
+                        think_nya="private-draft",
                         game_content=(
                             "<game>去北门。</game>"
                             "<summary>问了时间</summary>"
@@ -506,18 +507,23 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("【猫神 ·", text)
             for index in range(4):
                 self.assertNotIn(f"条目{index}", text)
-            if structured_media:
+            if "contents" in wire:
                 declaration = next(
                     d
                     for t in wire["tools"]
                     for d in t.get("functionDeclarations", [])
                     if d["name"] == "soliumbra_reply"
                 )
-                self.assertIn("game_content", declaration["parameters"]["required"])
-                self.assertIn("think_nya", declaration["parameters"]["properties"])
-                self.assertNotIn("chapter", declaration["parameters"]["properties"])
             else:
-                self.assertIn("soliumbra_reply", tools_text)
+                declaration = next(
+                    t["function"] for t in wire["tools"]
+                    if t["function"]["name"] == "soliumbra_reply"
+                )
+            schema = declaration["parameters"]
+            self.assertEqual(schema["required"], ["think_nya", "game_content"])
+            self.assertFalse(schema["properties"]["think_nya"].get("nullable"))
+            self.assertNotIn("chapter", schema["properties"])
+            self.assertNotIn("private-draft", text)
             self.assertIn("soliumbra_reply", tools_text)
             self.assertNotIn("chapter", str(wire.get("tools")))
             self.assertNotIn("shy", text)

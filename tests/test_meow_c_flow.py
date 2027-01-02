@@ -37,16 +37,20 @@ class ReplyFlowStateTests(unittest.TestCase):
         self.assertEqual(LEGACY_SAY_TOOL, "say")
         self.assertEqual(TOOL_COMPAT["say"], "soliumbra_reply")
         self.assertEqual(TOOL_COMPAT["soliumbra_say"], "soliumbra_reply")
-        # Schema for built-in Cat-God mode: think_nya nullable + game_content required, NO chapter, NO 80-char conflict.
+        # Both declarations must agree on the two required strings and their order.
         t = Turn({}, "s", {"name": "tester"}, [], "c", None)
         tool = reply_tool(t)
         self.assertEqual(tool.name, "soliumbra_reply")
         props = tool.parameters["properties"]
-        self.assertIn("think_nya", props)
-        self.assertTrue(props["think_nya"].get("nullable"))
-        self.assertIn("game_content", props)
+        fields = ["think_nya", "game_content"]
+        self.assertEqual(list(props), fields)
+        self.assertEqual(tool.parameters["required"], fields)
+        self.assertEqual(tool.parameters["propertyOrdering"], fields)
+        for prop in props.values():
+            self.assertEqual(prop["type"], "string")
+            self.assertFalse(prop.get("nullable"))
+        self.assertEqual(ReplyAckTool().parameters, tool.parameters)
         self.assertNotIn("chapter", props)
-        self.assertEqual(tool.parameters["required"], ["game_content"])
         self.assertNotIn("八十字", str(tool.parameters))
         self.assertNotIn("80字", str(tool.parameters))
 
@@ -56,6 +60,7 @@ class ReplyFlowStateTests(unittest.TestCase):
         )
         st_tool = reply_tool(st_turn)
         self.assertEqual(st_tool.name, SAY)
+        self.assertNotIn("think_nya", st_tool.parameters["properties"])
         self.assertIn("chapter", st_tool.parameters["required"])
 
     def test_legacy_say_compat_read_only(self):

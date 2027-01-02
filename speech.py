@@ -2,6 +2,7 @@
 
 import json
 import re
+from copy import deepcopy
 
 from astrbot.api import FunctionTool, ToolSet
 
@@ -46,20 +47,29 @@ SAY_SCHEMA = {
     "properties": {"text": {"type": "string", "description": "本条要发的聊天原话。"}},
     "required": ["text"],
 }
-REPLY_ACK_SCHEMA = {
+# Keep the provider declaration and the request-local acknowledgement in sync.
+REPLY_SCHEMA = {
     "type": "object",
     "properties": {
         "think_nya": {
             "type": "string",
-            "nullable": True,
-            "description": "可选。内部思考与草稿，严格隔离，不会发到 QQ、历史或日志。",
+            "description": (
+                "必填。召唤术中的 <think_nya> 对应这个独立字符串字段，无需包裹标签，"
+                "不要写进 game_content。此字段与公开回复隔离，不发到 QQ。"
+            ),
         },
         "game_content": {
             "type": "string",
-            "description": "承载公开正文与后台附注。",
+            "description": (
+                "承载公开正文与后台附注。使用顶层 <game>（可选 emotion 属性）输出 QQ 气泡；"
+                "说完时在同一次调用内同时提供非空闭合顶层 <summary> 与 <comment>；"
+                "可附带 <options>、<tool_summary>（仅本轮有真实工具结果时收录）、"
+                "<media_notes>（内含 <media id=\"...\"><recognition/description/impression>）。"
+            ),
         },
     },
-    "required": ["game_content"],
+    "required": ["think_nya", "game_content"],
+    "propertyOrdering": ["think_nya", "game_content"],
 }
 SAY_RULE = (
     "只用 say(text) 发言。每次调用发送一条独立 QQ 消息，需要几条就在同一次响应按顺序调用几次，不用等发送确认。"
@@ -105,7 +115,7 @@ class ReplyAckTool(FunctionTool):
         super().__init__(
             name=REPLY_TOOL,
             description="发送公开回复与后台附注",
-            parameters=REPLY_ACK_SCHEMA,
+            parameters=deepcopy(REPLY_SCHEMA),
         )
         self.last: tuple[str, tuple[str, ...]] | None = None
 

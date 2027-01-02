@@ -29,6 +29,7 @@ from .reply_flow import (
 )
 from .sillytavern import SillyTavern, AssemblyError
 from .speech import (
+    REPLY_SCHEMA,
     SAY,
     SayTool,
     install,
@@ -133,27 +134,7 @@ REPLY = FunctionTool(
         "需要等待真实工具时可先调用一次 soliumbra_reply 接一句，再并行调用真实工具。"
         "禁止在工具外写普通文本、分析或隐私。"
     ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "think_nya": {
-                "type": "string",
-                "nullable": True,
-                "description": "可选。内部思考与草稿，与公开回复严格隔离，不会发到 QQ、历史、日志或透视。",
-            },
-            "game_content": {
-                "type": "string",
-                "description": (
-                    "承载公开正文与后台附注。使用顶层 <game>（可选 emotion 属性）输出 QQ 气泡；"
-                    "说完时在同一次调用内同时提供非空闭合顶层 <summary> 与 <comment>；"
-                    "可附带 <options>、<tool_summary>（仅本轮有真实工具结果时收录）、"
-                    "<media_notes>（内含 <media id=\"...\"><recognition/description/impression>）。"
-                ),
-            },
-        },
-        "required": ["game_content"],
-        "propertyOrdering": ["think_nya", "game_content"],
-    },
+    parameters=REPLY_SCHEMA,
 )
 
 LEGACY_REPLY = FunctionTool(
