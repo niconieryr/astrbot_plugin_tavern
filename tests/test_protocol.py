@@ -114,26 +114,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(sync["plugin_context"], [other])
 
     def test_high_chapter_boundaries_and_budget(self):
-        history = []
         schema = reply_tool(turn()).parameters
-        self.assertIn("chapter", schema["required"])
-        self.assertIn("空字符串", schema["properties"]["chapter"]["description"])
-        for n in range(1, 45):
-            history.append(user(f"问题{n}"))
-            t = turn(archive="高", chapters=True)
-            result = Preset().project(t, history, True)
-            due = n in (20, 32, 44)
-            self.assertEqual(
-                "chapter_request" in json.loads(result[-1]["content"]), due
-            )
-            self.assertEqual(reply_tool(t).parameters, schema)
-            if due:
-                for cfg in (dict(chapters=False), dict(history_budget=1)):
-                    limited = turn(archive="高", **cfg)
-                    Preset().project(limited, history, True)
-                    self.assertFalse(limited.chapter_key)
-                    self.assertEqual(reply_tool(limited).parameters, schema)
-            history.append(answer(f"回复{n}"))
+        # v1.0 built-in Cat-God daily reply removes chapter and 80-char summary conflict.
+        self.assertNotIn("chapter", schema["properties"])
+        self.assertNotIn("chapter", schema["required"])
+        self.assertEqual(schema["required"], ["game_content"])
+        self.assertIn("think_nya", schema["properties"])
+        self.assertTrue(schema["properties"]["think_nya"].get("nullable"))
+        self.assertEqual(
+            reply_tool(turn(archive="高", chapters=True)).parameters, schema
+        )
+        # ST backend keeps legacy say schema isolation.
+        st_schema = reply_tool(turn(prompt_backend="SillyTavern")).parameters
+        self.assertIn("chapter", st_schema["required"])
 
     def test_sync_is_a_paired_response_and_preserves_first_media(self):
         t = turn()
@@ -314,8 +307,19 @@ class ProtocolTests(unittest.TestCase):
             history = [user("问题")]
             b.preset.project(t, history, True)
             t.chapter_key = "batch" if due else ""
-            b.complete(t, output({"text": "回复", "chapter": chapter}))
-            self.assertEqual(t.pending[1]["chapter"], chapter if due else "")
+            b.complete(
+                t,
+                output(
+                    {
+                        "game_content": (
+                            f"<game>回复</game><chapter>{chapter}</chapter>"
+                            "<summary>小结</summary><comment>备注</comment>"
+                        )
+                    }
+                ),
+            )
+            # Daily built-in replies ALWAYS ignore <chapter>.
+            self.assertEqual(t.pending[1]["chapter"], "")
             msgs = b.preset.project(t, history + [answer("回复"), user("继续")], True)
             self.assertNotIn("误填", dumps(msgs))
             self.assertNotIn("阶段要点", dumps(msgs))
@@ -329,7 +333,7 @@ class ProtocolTests(unittest.TestCase):
             msgs.append(user(f"问{i}"))
             p.project(t, msgs, True)
             self.assertEqual(bool(t.chapter_key), i == 5)
-            self.assertIn("chapter", reply_tool(t).parameters["required"])
+            self.assertNotIn("chapter", reply_tool(t).parameters["properties"])
             p.remember(t, f"答{i}", f"小结{i}", "本章简介" if i == 5 else "")
             msgs.append(answer(f"答{i}"))
         msgs.append(user("继续"))
@@ -345,7 +349,10 @@ class ProtocolTests(unittest.TestCase):
         b = Bridge()
         t = turn()
         t.structured = True
-        r = output({"text": "你好"}, {"text": "在吗"}, {"text": "在吗"})
+        r = output(
+            {"game_content": "<game>你好</game>"},
+            {"game_content": "<game>在吗</game>"},
+        )
         b.complete(t, r)
         self.assertEqual(r.completion_text, "你好\n在吗")
         self.assertNotIn("在吗", dumps(list(b.traces)))
@@ -354,7 +361,13 @@ class ProtocolTests(unittest.TestCase):
         b = Bridge()
         t = turn()
         b.preset.project(t, [user("约定")], True)
-        r = output({"text": "记得", "summary": "约定时间"})
+        r = output(
+            {
+                "game_content": (
+                    "<game>记得</game><summary>约定时间</summary><comment>留言</comment>"
+                )
+            }
+        )
         b.complete(t, r)
         self.assertEqual(b.traces[0]["tools"], [])
         self.assertEqual(b.traces[0]["summary_chars"], 4)

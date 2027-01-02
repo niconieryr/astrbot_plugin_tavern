@@ -18,11 +18,25 @@ from .inspection import Inspector, clean
 from .pictures import TOOLS, bind_replayed
 from .visuals import MEDIA_SCHEMA, observations, summarize
 from .preset import Preset
+from .reply_flow import (
+    REPLY_TOOL,
+    SUMMARY_MAX_LEN,
+    ReplyFlow,
+    parse_reply_call,
+)
 from .sillytavern import SillyTavern, AssemblyError
-from .speech import SAY, SayTool, install, arguments, spoken_text
+from .speech import (
+    SAY,
+    ReplyAckTool,
+    SayTool,
+    install,
+    arguments,
+    is_plugin_reply_tool,
+    spoken_text,
+)
 from .streaming import StreamTap, Batch
 
-NAME = SAY
+NAME = REPLY_TOOL
 SEARCH_LIMIT = 5
 HIDDEN_TOOLS = frozenset({"send_message_to_user", "future_task"})
 TOOL_COPY = {
@@ -69,6 +83,10 @@ def compact_tool(tool):
 
 
 REPAIR = (
+    "上次未提交有效正文。不要重复已执行的操作。现在只调用 soliumbra_reply，"
+    "在 game_content 中用 <game>...</game> 写给对方的公开回复。禁止附带普通文本或分析。"
+)
+LEGACY_REPAIR = (
     "上次未提交有效正文。不要重复已执行的操作。现在只调用 say，"
     "在 text 中写给对方的公开回复。禁止附带普通文本或分析。"
 )
@@ -116,7 +134,39 @@ def keep_calls(reply, keep):
 
 
 REPLY = FunctionTool(
-    name=NAME,
+    name=REPLY_TOOL,
+    description=(
+        "发送猫神结构化回复。所有公开内容放在 game_content 的顶层 <game>...</game> 块内，"
+        "每个 <game> 对应一条独立 QQ 气泡（普通换行保留在气泡内）。可带 emotion 属性表示神情。"
+        "整轮结束时可在同一次调用内同时提交闭合顶层 <summary>...</summary> 与 <comment>...</comment>。"
+        "需要等待真实工具时可先调用一次 soliumbra_reply 接一句，再并行调用真实工具。"
+        "禁止在工具外写普通文本、分析或隐私。"
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "think_nya": {
+                "type": "string",
+                "nullable": True,
+                "description": "可选。内部思考与草稿，与公开回复严格隔离，不会发到 QQ、历史、日志或透视。",
+            },
+            "game_content": {
+                "type": "string",
+                "description": (
+                    "承载公开正文与后台附注。使用顶层 <game>（可选 emotion 属性）输出 QQ 气泡；"
+                    "说完时在同一次调用内同时提供非空闭合顶层 <summary> 与 <comment>；"
+                    "可附带 <options>、<tool_summary>（仅本轮有真实工具结果时收录）、"
+                    "<media_notes>（内含 <media id=\"...\"><recognition/description/impression>）。"
+                ),
+            },
+        },
+        "required": ["game_content"],
+        "propertyOrdering": ["think_nya", "game_content"],
+    },
+)
+
+LEGACY_REPLY = FunctionTool(
+    name=SAY,
     description=(
         "发送一条独立 QQ 消息。优先一句一个气泡：有自然停顿、话锋一转或想补一句吐槽时，"
         "在同一次响应里按顺序再调一次 say，别把两三句全塞进一条。"
@@ -132,7 +182,7 @@ REPLY = FunctionTool(
             },
             "summary": {
                 "type": "string",
-                "description": "只在整轮最后一次 say 概括公开的聊天事实，至多八十字，不推测心理",
+                "description": "只在整轮最后一次 say 概括公开的聊天事实，不推测心理",
             },
             "comment": {
                 "type": "string",
@@ -145,7 +195,9 @@ REPLY = FunctionTool(
 
 
 def reply_tool(turn):
-    tool = deepcopy(REPLY)
+    if not turn.use_st:
+        return deepcopy(REPLY)
+    tool = deepcopy(LEGACY_REPLY)
     props = tool.parameters["properties"]
     required = tool.parameters["required"]
     if turn.expressions is not None:
@@ -191,19 +243,18 @@ def reply_tool(turn):
 
     props["chapter"] = {
         "type": "string",
-        "description": "仅当本轮末尾的 context(sync) 含 chapter_request 时，按指定范围概括公开对话，最多四百字。其余情况必须填空字符串。",
+        "description": "仅当本轮末尾的 context(sync) 含 chapter_request 时，按指定范围概括公开对话。其余情况必须填空字符串。",
     }
 
     required.extend(["tool_summary", "chapter"])
     tool.parameters["propertyOrdering"] = list(props)
-    if turn.use_st:
-        for prop in props.values():
-            if "description" in prop:
-                prop["description"] = (
-                    prop["description"]
-                    .replace("夏目安安", "角色")
-                    .replace("安安", "角色")
-                )
+    for prop in props.values():
+        if "description" in prop:
+            prop["description"] = (
+                prop["description"]
+                .replace("夏目安安", "角色")
+                .replace("安安", "角色")
+            )
     return tool
 
 
@@ -335,9 +386,25 @@ class Bridge:
                 + str(id(provider))
             )
             tools = kwargs.get("func_tool")
-            say = tools.get_tool(SAY) if tools else None
-            turn.say = say if isinstance(say, SayTool) else None
-            allowed = say is None or turn.say is not None
+            ext_reply = (
+                tools.get_tool(REPLY_TOOL) if (tools and not turn.use_st) else None
+            )
+            reply_conflict = ext_reply is not None and not is_plugin_reply_tool(
+                ext_reply
+            )
+            if reply_conflict:
+                turn.stats["reply_tool_conflict"] = True
+                logger.warning(
+                    "外部工具与 %s 同名，保留真实工具并暂停猫神结构化回复", REPLY_TOOL
+                )
+            if turn.use_st:
+                ack = tools.get_tool(SAY) if tools else None
+                turn.say = ack if isinstance(ack, SayTool) else None
+                allowed = ack is None or turn.say is not None
+            else:
+                ack = tools.get_tool(REPLY_TOOL) if tools else None
+                turn.say = ack if is_plugin_reply_tool(ack) else None
+                allowed = not reply_conflict and (ack is None or turn.say is not None)
             modalities = provider.provider_config.get("modalities")
             projected = self.preset.project(
                 turn,
@@ -347,10 +414,18 @@ class Bridge:
                 != "openai_chat_completion"
                 and (not tools or not tools.get_tool("context")),
             )
+            if reply_conflict:
+                turn.stats["reply_tool_conflict"] = True
             if projected is None:
                 raise ValueError("missing chat input")
             if turn.strict and not turn.structured:
                 raise ValueError("reply tool unavailable")
+            if (
+                turn.structured
+                and not turn.use_st
+                and getattr(turn, "reply_flow", None) is None
+            ):
+                turn.reply_flow = ReplyFlow()
             request = {**kwargs, "contexts": projected}
             if tools and any(web_search(t.name) for t in tools.tools):
                 # Advisory only. Never remove declarations or edit real calls.
@@ -454,6 +529,7 @@ class Bridge:
         deliveries = batch.rows if batch else []
         bodies = []
         output = None
+        reply_name = SAY if turn.use_st else REPLY_TOOL
         if turn.capture is not None:
             self.inspector.observe_reply(turn.capture, reply)
             output = {
@@ -465,7 +541,7 @@ class Bridge:
                         "id": reply.tools_call_ids[i]
                         if i < len(reply.tools_call_ids)
                         else None,
-                        "reply": turn.structured and name == NAME,
+                        "reply": turn.structured and name == reply_name,
                     }
                     for i, (name, args) in enumerate(zip(names, reply.tools_call_args))
                 ],
@@ -473,8 +549,114 @@ class Bridge:
         transport = "纯文本"
         turn.searches += sum(web_search(name) for name in names)
         turn.pending = None
-        if turn.structured and NAME in names:
-            keep = [i for i, n in enumerate(names) if n != NAME]
+        flow = getattr(turn, "reply_flow", None) if not turn.use_st else None
+        flow_result = None
+        if turn.structured and not turn.use_st and REPLY_TOOL in names:
+            if flow is None:
+                flow = ReplyFlow()
+                try:
+                    turn.reply_flow = flow
+                except AttributeError:
+                    pass
+            allowed_media_ids = set()
+            if media:
+                for r in media:
+                    if isinstance(r, dict) and "number" in r:
+                        allowed_media_ids.add(f"媒体{r['number']}")
+            if images:
+                for r in images:
+                    if isinstance(r, dict) and "image" in r:
+                        allowed_media_ids.add(f"图像{r['image']}")
+            allowed_ids = allowed_media_ids or None
+            impressions_on = bool(turn.config.get("media_impressions", True))
+            req_id = (
+                batch.request_id
+                if batch and getattr(batch, "request_id", "")
+                else flow.begin_request()
+            )
+            ids = reply.tools_call_ids or []
+            keep = [i for i, n in enumerate(names) if n != REPLY_TOOL]
+            seen_in_turn = set()
+            for i, name in enumerate(names):
+                cid = ids[i] if i < len(ids) and ids[i] else f"pos_{i}"
+                if name != REPLY_TOOL:
+                    flow.record_real_tool(cid, name, request_id=req_id)
+                    continue
+                accepted, new_rows, _ = flow.complete_call(
+                    cid,
+                    reply.tools_call_args[i],
+                    tool_name=name,
+                    allowed_media_ids=allowed_ids,
+                    has_tool_results=has_results,
+                    impressions=impressions_on,
+                    strip_period=True,
+                    request_id=req_id,
+                    step=len(turn.steps) + 1,
+                    has_emotion=turn.expressions is not None,
+                    mood_fn=mood,
+                )
+                if accepted and new_rows and not batch:
+                    # Non-streaming path: mark parsed bubbles for this request.
+                    pass
+                if keep:
+                    # Keep safe acknowledgement args only; never leak think_nya.
+                    safe_parsed = parse_reply_call(
+                        reply.tools_call_args[i],
+                        tool_name=name,
+                        allowed_media_ids=allowed_ids,
+                        has_tool_results=has_results,
+                        impressions=impressions_on,
+                    )
+                    safe_texts = []
+                    for b in safe_parsed.bubbles:
+                        if not b.text or b.text in seen_in_turn:
+                            continue
+                        if not turn.say or (not batch and b.text == turn.say.last):
+                            continue
+                        seen_in_turn.add(b.text)
+                        safe_texts.append(b.text)
+                    safe_gc = "".join(f"<game>{t}</game>" for t in safe_texts)
+                    reply.tools_call_args[i] = {"game_content": safe_gc}
+                    if turn.say and safe_texts:
+                        turn.say.last = safe_texts[-1]
+                    bodies.extend(safe_texts)
+            flow_result = flow.result()
+            if not keep:
+                reply.role = "assistant"
+                if deliveries:
+                    bodies = [r["text"] for r in deliveries if r.get("status") == "sent"]
+                else:
+                    bodies = [
+                        r["text"]
+                        for r in flow_result.deliveries
+                        if r.get("request_id") == req_id
+                    ]
+                if turn.expressions is not None and not batch:
+                    turn.expressions.clear()
+                    turn.expressions.update(
+                        (r["text"], mood(r.get("emotion")))
+                        for r in flow_result.deliveries
+                    )
+                if flow_result.has_closing_pair:
+                    summary = flow_result.summary[:SUMMARY_MAX_LEN]
+                    if flow_result.comment:
+                        extras["comment"] = flow_result.comment
+                if flow_result.options:
+                    extras["options"] = flow_result.options
+                if has_results and flow_result.tool_summary:
+                    tool_summary = clean(flow_result.tool_summary)
+                if (media or images) and flow_result.media_notes:
+                    media_entries = clean(flow_result.media_notes)
+                chapter = ""
+                keep_calls(reply, [])
+                transport = "结构化回复"
+            else:
+                speaking = bool(bodies)
+                if not turn.say:
+                    keep_calls(reply, keep)
+            raw = "\n".join(bodies)
+        elif turn.structured and turn.use_st and SAY in names:
+            keep = [i for i, n in enumerate(names) if n != SAY]
             answers = []
             sent = {r["text"] for r in deliveries if r["status"] == "sent"}
             for i, name in enumerate(names):
@@ -561,7 +743,7 @@ class Bridge:
             )
         else:
             transport = "工具调用"
-        record(turn, reply, transport, [n for n in names if n != SAY])
+        record(turn, reply, transport, [n for n in names if n != reply_name])
         if batch:
             step = turn.steps[-1]
             step["streamed"] = True
@@ -574,10 +756,16 @@ class Bridge:
                 output["deliveries"] = deliveries
             if batch.interrupted:
                 step["interrupted"] = True
+        if flow_result is not None:
+            step = turn.steps[-1]
+            step["has_closing_pair"] = flow_result.has_closing_pair
+            step["delivery_status"] = dict(flow_result.status_counts)
+            if flow_result.interrupted:
+                step["interrupted"] = True
         if not reply.tools_call_name and bodies and turn.pending:
             turn.pending[1]["say_lengths"] = [len(b) for b in bodies]
         if transport == "工具调用" and body and speaking:
-            turn.steps[-1]["speech"] = SAY
+            turn.steps[-1]["speech"] = reply_name
         if blocked or invalid:
             turn.steps[-1]["blocked_chars"] = blocked
             if output is not None:
@@ -585,7 +773,7 @@ class Bridge:
         turn.steps[-1]["search_reminder"] = turn.stats.get("search_reminder", False)
         if not reply.tools_call_name:
             step = turn.steps[-1]
-            step["summary_chars"] = len((summary or short)[:200])
+            step["summary_chars"] = len((summary or short)[:SUMMARY_MAX_LEN])
             if has_results:
                 step["tool_summary_chars"] = len(tool_summary)
                 step["tool_results"] = len(turn.tool_names)
@@ -615,7 +803,8 @@ class Bridge:
         # One corrective model request, never resend a tool batch or an
         # untrusted answer. Preserve the function declarations and signatures.
         contexts = list(request["contexts"])
-        contexts[0] = {**contexts[0], "content": contexts[0]["content"] + "\n" + REPAIR}
+        hint = LEGACY_REPAIR if turn.use_st else REPAIR
+        contexts[0] = {**contexts[0], "content": contexts[0]["content"] + "\n" + hint}
         self.inspector.begin(turn)
         return {**request, "contexts": contexts, "tool_choice": "required"}
 

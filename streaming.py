@@ -6,6 +6,7 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from functools import wraps
 from time import monotonic, time
+from types import SimpleNamespace
 from weakref import WeakValueDictionary
 
 from astrbot.api import logger
@@ -13,6 +14,7 @@ from astrbot.api.event import MessageChain
 
 from .dialogue import SPEAKING
 from .dialogue_card import mood
+from .reply_flow import REPLY_TOOL, ReplyFlow
 from .speech import SAY, arguments, spoken_text
 
 _CURRENT = ContextVar("tavern_say", default=None)
@@ -47,29 +49,37 @@ class Delivery:
         job.add_done_callback(self.jobs.discard)
 
     async def _deliver(self, row):
-        async with self.room.lock:
-            while (delay := self.room.last + self.interval - monotonic()) > 0:
-                await asyncio.sleep(delay)
-            if self.stopped:
+        try:
+            async with self.room.lock:
+                while (delay := self.room.last + self.interval - monotonic()) > 0:
+                    await asyncio.sleep(delay)
+                if self.stopped:
+                    row["status"] = "cancelled"
+                    return
+                row["start_ms"] = round(time() * 1000)
+                row["status"] = "sending"
+                token = SPEAKING.set((self.event, row["text"], row.get("emotion")))
+                try:
+                    await self.event.send(MessageChain().message(row["text"]))
+                    row.update(status="sent", sent_ms=round(time() * 1000))
+                except Exception as exc:
+                    self.stopped = True
+                    row.update(status="failed")
+                    logger.warning("酒馆发言未确认，停止本轮队列 (%s)", type(exc).__name__)
+                finally:
+                    SPEAKING.reset(token)
+                    self.room.last = monotonic()
+                    # Keep the room alive until the next independent turn can send.
+                    asyncio.get_running_loop().call_later(
+                        self.interval, lambda room=self.room: None
+                    )
+                    self.notify()
+        except asyncio.CancelledError:
+            if row.get("status") == "sending":
+                row["status"] = "unconfirmed"
+            elif row.get("status") == "queued":
                 row["status"] = "cancelled"
-                return
-            row["start_ms"] = round(time() * 1000)
-            token = SPEAKING.set((self.event, row["text"], row.get("emotion")))
-            try:
-                await self.event.send(MessageChain().message(row["text"]))
-                row.update(status="sent", sent_ms=round(time() * 1000))
-            except Exception as exc:
-                self.stopped = True
-                row.update(status="failed")
-                logger.warning("酒馆发言未确认，停止本轮队列 (%s)", type(exc).__name__)
-            finally:
-                SPEAKING.reset(token)
-                self.room.last = monotonic()
-                # Keep the room alive until the next independent turn can send.
-                asyncio.get_running_loop().call_later(
-                    self.interval, lambda room=self.room: None
-                )
-                self.notify()
+            raise
 
     async def drain(self):
         if self.jobs:
@@ -87,20 +97,97 @@ class Batch:
     def __init__(self, turn):
         self.turn = turn
         self.delivery = turn.delivery
+        self.use_new = not getattr(turn, "use_st", False)
+        self.reply_name = REPLY_TOOL if self.use_new else SAY
+        if self.use_new:
+            flow = getattr(turn, "reply_flow", None)
+            if flow is None:
+                flow = ReplyFlow()
+                try:
+                    turn.reply_flow = flow
+                except AttributeError:
+                    pass
+            self.flow = flow
+            self.request_id = self.flow.begin_request()
+        else:
+            self.flow = None
+            self.request_id = ""
         self.rows = []
         self.started = monotonic()
         self.received_ms = None
         self.comments = 0
         self.interrupted = False
         self.seen = set()
+        self._pos = 0
         self.owner = asyncio.current_task()
 
-    def receive(self, fc):
-        if (
-            fc.name != SAY
-            or getattr(fc, "partial_args", None)
-            or getattr(fc, "will_continue", False)
-        ):
+    def _allowed_media_ids(self):
+        ids = set()
+        media_notes = getattr(self.turn, "media_notes", None)
+        if media_notes and getattr(media_notes, "rows", None):
+            for r in media_notes.rows:
+                if isinstance(r, dict) and "number" in r:
+                    ids.add(f"媒体{r['number']}")
+        playback = getattr(self.turn, "playback", None)
+        if playback and getattr(playback, "current", None):
+            for r in playback.current:
+                if isinstance(r, dict) and "image" in r:
+                    ids.add(f"图像{r['image']}")
+        return ids or None
+
+    def _has_tool_results(self):
+        artroom = getattr(self.turn, "artroom", None)
+        artwork = artroom.delivered if artroom else {}
+        media_notes = getattr(self.turn, "media_notes", None)
+        media = media_notes and getattr(media_notes, "rows", None)
+        playback = getattr(self.turn, "playback", None)
+        images = playback and getattr(playback, "current", None)
+        return bool(
+            getattr(self.turn, "tool_names", None) or artwork or media or images
+        )
+
+    def _impressions_enabled(self):
+        return bool(self.turn.config.get("media_impressions", True))
+
+    def receive(self, fc, *, call_id=None):
+        key = call_id or getattr(fc, "id", None)
+        if not key:
+            key = f"pos_{self._pos}"
+            self._pos += 1
+        partial = getattr(fc, "partial_args", None)
+        will_continue = getattr(fc, "will_continue", False)
+        if partial or will_continue:
+            if self.flow and fc.name == self.reply_name and isinstance(partial, str):
+                self.flow.feed_fragment(key, partial, request_id=self.request_id)
+            return
+        if fc.name != self.reply_name:
+            if self.flow:
+                self.flow.record_real_tool(key, fc.name, request_id=self.request_id)
+            return
+        if self.use_new and self.flow is not None:
+            now = round(time() * 1000)
+            offset = round((monotonic() - self.started) * 1000)
+            accepted, new_rows, _ = self.flow.complete_call(
+                key,
+                fc.args,
+                tool_name=fc.name,
+                allowed_media_ids=self._allowed_media_ids(),
+                has_tool_results=self._has_tool_results(),
+                impressions=self._impressions_enabled(),
+                strip_period=True,
+                request_id=self.request_id,
+                step=len(self.turn.steps) + 1,
+                received_ms=now,
+                offset_ms=offset,
+                has_emotion=getattr(self.turn, "expressions", None) is not None,
+                mood_fn=mood,
+            )
+            if accepted and new_rows:
+                self.rows.extend(new_rows)
+                if self.turn.config.get("intermediate_reply", True):
+                    for row in new_rows:
+                        self.delivery.enqueue(row)
+                self.delivery.notify()
             return
         self.accept(fc.args)
 
@@ -128,7 +215,7 @@ class Batch:
 
     async def collect(self, stream):
         # AstrBot 4.30.5 ends tool parsing at the first call-containing frame.
-        # Preserve order, IDs and per-part signatures, including non-say tools.
+        # Preserve order, IDs and per-part signatures, including non-reply tools.
         chunk = None
         parts = []
         async with aclosing(stream):
@@ -144,11 +231,13 @@ class Batch:
                         chunk.usage_metadata = item.usage_metadata
                     for p in group:
                         fc = p.function_call
+                        if fc and p.thought:
+                            continue
                         if fc and (
-                            p.thought
-                            or getattr(fc, "partial_args", None)
+                            getattr(fc, "partial_args", None)
                             or getattr(fc, "will_continue", False)
                         ):
+                            self.receive(fc)
                             continue
                         if fc:
                             self.receive(fc)
@@ -170,35 +259,68 @@ class Batch:
                     if not item.is_chunk:
                         # A provider can switch clients after opening the request.
                         # Still queue any completed calls we did not observe live.
-                        for name, args in zip(
-                            item.tools_call_name, item.tools_call_args
+                        ids = getattr(item, "tools_call_ids", None) or ()
+                        for idx, (name, args) in enumerate(
+                            zip(item.tools_call_name, item.tools_call_args)
                         ):
-                            if name == SAY:
+                            cid = ids[idx] if idx < len(ids) and ids[idx] else f"pos_{idx}"
+                            if self.use_new and self.flow is not None:
+                                self.receive(
+                                    SimpleNamespace(name=name, args=args, id=cid),
+                                    call_id=cid,
+                                )
+                            elif name == SAY:
                                 self.accept(args)
                         if not self.turn.config.get("intermediate_reply", True):
-                            if all(n == SAY for n in item.tools_call_name):
+                            if all(n == self.reply_name for n in item.tools_call_name):
                                 for row in self.rows:
                                     self.delivery.enqueue(row)
                             else:
                                 self.rows.clear()
+                                if self.flow:
+                                    self.flow.bubbles = [
+                                        r
+                                        for r in self.flow.bubbles
+                                        if r.get("request_id") != self.request_id
+                                    ]
                         await self.delivery.drain()
                         return item
             raise RuntimeError("Gemini 流未返回完整结果")
         except asyncio.CancelledError:
             # The runner can cancel one request on a follow-up, then reuse the turn.
             self.delivery.cancel(stop=False)
-            for row in self.rows:
-                if row["status"] == "queued":
-                    row["status"] = "cancelled"
+            if self.flow:
+                self.flow.mark_interrupted(cancelled=True)
+            else:
+                for row in self.rows:
+                    if row["status"] == "queued":
+                        row["status"] = "cancelled"
+                    elif row["status"] == "sending":
+                        row["status"] = "unconfirmed"
             raise
         except Exception:
             if not self.rows or not self.turn.config.get("intermediate_reply", True):
+                if self.flow:
+                    self.flow.mark_interrupted()
                 raise
             # Never reissue a request or run tools after a partial send.
             await self.delivery.drain()
             self.interrupted = True
+            if self.flow:
+                self.flow.mark_interrupted()
             from astrbot.api.provider import LLMResponse
 
+            if self.use_new:
+                sent_rows = [r for r in self.rows if r.get("status") == "sent"]
+                return LLMResponse(
+                    "tool",
+                    tools_call_name=[self.reply_name] * len(sent_rows),
+                    tools_call_args=[
+                        {"game_content": f"<game>{r['text']}</game>"}
+                        for r in sent_rows
+                    ],
+                    tools_call_ids=[f"partial_{i}" for i in range(len(sent_rows))],
+                )
             return LLMResponse(
                 "tool",
                 tools_call_name=[SAY] * len(self.rows),
