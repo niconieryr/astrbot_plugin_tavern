@@ -213,6 +213,29 @@ class ArchivePlanTests(unittest.TestCase):
         p24_32 = plan_archive("s", keys[:32], "高", {}, threshold=24)
         self.assertEqual([(b.start, b.end) for b in p24_32.batches], [(0, 24)])
 
+    def test_threshold_switching_with_cleared_legacy_12(self):
+        # T16/T17: switching between 12/16/24 keeps cleared 1..12 permanently skipped.
+        keys = make_keys(44)
+        cleared_legacy = {batch_digest(keys, 0, 12)}
+
+        # threshold=12: 32 turns (archive 24) -> 13..24; 44 turns (archive 36) -> 13..24, 25..36
+        p12_32 = plan_archive("s", keys[:32], "高", {}, cleared_legacy, threshold=12)
+        self.assertEqual([(b.start, b.end) for b in p12_32.batches], [(12, 24)])
+        p12_44 = plan_archive("s", keys[:44], "高", {}, cleared_legacy, threshold=12)
+        self.assertEqual([(b.start, b.end) for b in p12_44.batches], [(12, 24), (24, 36)])
+
+        # threshold=16: 32 turns (archive 24) -> empty; 44 turns (archive 36) -> 13..28
+        p16_32 = plan_archive("s", keys[:32], "高", {}, cleared_legacy, threshold=16)
+        self.assertEqual(p16_32.batches, ())
+        p16_44 = plan_archive("s", keys[:44], "高", {}, cleared_legacy, threshold=16)
+        self.assertEqual([(b.start, b.end) for b in p16_44.batches], [(12, 28)])
+
+        # threshold=24: 32 turns (archive 24) -> empty; 44 turns (archive 36) -> 13..36
+        p24_32 = plan_archive("s", keys[:32], "高", {}, cleared_legacy, threshold=24)
+        self.assertEqual(p24_32.batches, ())
+        p24_44 = plan_archive("s", keys[:44], "高", {}, cleared_legacy, threshold=24)
+        self.assertEqual([(b.start, b.end) for b in p24_44.batches], [(12, 36)])
+
     def test_build_gaps_keeps_mapping_contract(self):
         keys = make_keys(32)
         plan = plan_archive("s", keys, "高", {}, threshold=16)
@@ -346,6 +369,68 @@ class PersistenceAndBackgroundTests(unittest.IsolatedAsyncioTestCase):
         await self.manager.jobs[scope]
         self.ai.assert_not_awaited()
         self.assertEqual(self.db.chapters(scope), {})
+
+    def test_outstanding_sets_turn_skipped_before_project(self):
+        seen = {}
+
+        def fake_project(_self, turn, _messages, _allow_tool):
+            seen["skipped"] = set(getattr(turn, "skipped", set()))
+            turn.gaps.clear()
+
+        history = [
+            {"role": "user", "content": "q1"},
+            {"role": "assistant", "content": "a1"},
+        ]
+        with patch("astrbot_plugin_tavern.chapters.Preset.project", fake_project):
+            outstanding(self.cfg, "scope-pass", json.dumps(history), {}, {}, {"legacy12"})
+
+        self.assertEqual(seen.get("skipped"), {"legacy12"})
+
+    async def test_restart_scan_passes_ledger_skips_to_outstanding(self):
+        self.cfg["inspect_body"] = True
+        origin = "demo:FriendMessage:12345"
+        bot = "8888"
+        scope = digest("mode_" + digest(bot, origin), "cid")
+        self.db.clear(scope, pending=("legacy_skip_key",))
+        conv = SimpleNamespace(
+            user_id=origin,
+            cid="cid",
+            history=dumps(
+                [
+                    {"role": "user", "content": f"u{i}"}
+                    if j == 0
+                    else {"role": "assistant", "content": f"a{i}"}
+                    for i in range(32)
+                    for j in range(2)
+                ]
+            ),
+        )
+        self.plugin.context.conversation_manager = SimpleNamespace(
+            get_filtered_conversations=AsyncMock(return_value=([conv], 1)),
+            get_conversation=AsyncMock(return_value=conv),
+        )
+        captured = {}
+
+        def fake_outstanding(cfg, s, hist, records, chaps, skipped=()):
+            captured["scope"] = s
+            captured["skipped"] = set(skipped)
+            return {}
+
+        with (
+            patch(
+                "astrbot_plugin_tavern.chapters.chapter_import.scopes",
+                return_value={scope: f"private:{bot}:12345"},
+            ),
+            patch(
+                "astrbot_plugin_tavern.chapters.outstanding",
+                side_effect=fake_outstanding,
+            ),
+        ):
+            await self.manager.scan()
+
+        self.assertEqual(captured.get("scope"), scope)
+        self.assertIn("legacy_skip_key", captured.get("skipped", set()))
+        self.assertFalse(self.manager.jobs)
 
 
 if __name__ == "__main__":

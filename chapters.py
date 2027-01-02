@@ -41,16 +41,26 @@ def prompt(rows):
 
 def outstanding(config, scope, history, records, chapters, skipped=()):
     """Use the normal projection with an unsent sentinel after the last reply."""
+    skip_set = set(skipped) if skipped else set()
     turn = Turn(
-        dict(config), scope, {}, [], "history", None, records=records, chapters=chapters
+        dict(config),
+        scope,
+        {},
+        [],
+        "history",
+        None,
+        records=records,
+        chapters=chapters,
     )
+    # Pass skipped before projection so Turn/Preset and archive_plan exclude
+    # cleared ranges (including legacy 1..12 spans) prior to batching.
+    turn.skipped = skip_set
     messages = json.loads(history)
     if not messages:
         return {}
     Preset().project(turn, [*messages, {"role": "user", "content": ""}], True)
     if turn.chapter_key:
         turn.gaps.pop(turn.chapter_key, None)
-    skip_set = set(skipped) if skipped else set()
     if skip_set:
         for key in tuple(turn.gaps):
             if key in skip_set:
