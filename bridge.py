@@ -22,6 +22,8 @@ from .reply_flow import (
     REPLY_TOOL,
     SUMMARY_MAX_LEN,
     ReplyFlow,
+    effective_call_id,
+    is_explicit_call_id,
     parse_reply_call,
 )
 from .sillytavern import SillyTavern, AssemblyError
@@ -551,6 +553,27 @@ class Bridge:
         turn.pending = None
         flow = getattr(turn, "reply_flow", None) if not turn.use_st else None
         flow_result = None
+        # R1 & R4: deduplicate repeated explicit real tool call IDs on ALL batches
+        # (both pure real-tool batches and mixed batches). Never deduplicate missing
+        # IDs or AstrBot Gemini's backfilled tool-name IDs.
+        if names and not turn.use_st:
+            ids = reply.tools_call_ids or []
+            seen_real_ids = set()
+            keep_indices = []
+            dropped_dup = False
+            for idx, n in enumerate(names):
+                if n != REPLY_TOOL:
+                    rid = ids[idx] if idx < len(ids) and ids[idx] else None
+                    if is_explicit_call_id(rid, n):
+                        rid_str = str(rid)
+                        if rid_str in seen_real_ids:
+                            dropped_dup = True
+                            continue
+                        seen_real_ids.add(rid_str)
+                keep_indices.append(idx)
+            if dropped_dup:
+                keep_calls(reply, keep_indices)
+                names = reply.tools_call_name
         if turn.structured and not turn.use_st and REPLY_TOOL in names:
             if flow is None:
                 flow = ReplyFlow()
@@ -575,38 +598,21 @@ class Bridge:
                 else flow.begin_request()
             )
             ids = reply.tools_call_ids or []
-            seen_real_ids = set()
-            drop_real = set()
-            keep = []
-            for idx, n in enumerate(names):
-                if n == REPLY_TOOL:
-                    continue
-                rid = ids[idx] if idx < len(ids) and ids[idx] else None
-                if rid is not None:
-                    rid_str = str(rid)
-                    if rid_str in seen_real_ids:
-                        drop_real.add(idx)
-                        continue
-                    seen_real_ids.add(rid_str)
-                keep.append(idx)
+            keep = [idx for idx, n in enumerate(names) if n != REPLY_TOOL]
             batch_handled = batch is not None and getattr(batch, "flow", None) is flow
             done_ids = batch._done_ids if batch_handled else set()
             done_pos = batch._done_pos if batch_handled else set()
-            reply_ord = 0
             for i, name in enumerate(names):
-                if i in drop_real:
-                    continue
                 raw_id = ids[i] if i < len(ids) and ids[i] else None
-                cid = raw_id or f"pos_{i}"
+                explicit = is_explicit_call_id(raw_id, name)
+                cid = effective_call_id(raw_id, name, i)
                 already_done = batch_handled and (
-                    i in done_pos or (raw_id is not None and str(raw_id) in done_ids)
+                    i in done_pos or (explicit and str(raw_id) in done_ids)
                 )
                 if name != REPLY_TOOL:
                     if not already_done:
                         flow.record_real_tool(cid, name, request_id=req_id)
                     continue
-                cur_reply_ord = reply_ord
-                reply_ord += 1
                 if not already_done:
                     flow.complete_call(
                         cid,
@@ -620,17 +626,21 @@ class Bridge:
                         step=len(turn.steps) + 1,
                         has_emotion=turn.expressions is not None,
                         mood_fn=mood,
+                        call_pos=i,
                     )
                 if keep:
                     # Keep safe acknowledgement args only; never leak think_nya or unsent text.
-                    # Preserve duplicate legitimate bubble texts in order; never filter via text sets.
+                    # R2: match strictly by unique (request_id, call_pos, status=="sent").
                     if batch_handled:
-                        match_keys = {cid, f"pos_{i}", f"pos_{cur_reply_ord}"}
                         safe_texts = [
                             r["text"]
                             for r in deliveries
                             if r.get("request_id") == req_id
-                            and r.get("call_id") in match_keys
+                            and (
+                                r.get("call_pos") == i
+                                if r.get("call_pos") is not None
+                                else (explicit and r.get("call_id") == cid)
+                            )
                             and r.get("status") == "sent"
                             and r.get("text")
                         ]
@@ -654,12 +664,6 @@ class Bridge:
                     if turn.say and safe_texts:
                         turn.say.last = safe_texts[-1]
                     bodies.extend(safe_texts)
-            if drop_real:
-                keep_calls(
-                    reply, [i for i in range(len(names)) if i not in drop_real]
-                )
-                names = reply.tools_call_name
-                keep = [i for i, n in enumerate(names) if n != REPLY_TOOL]
             flow_result = flow.result()
             if not keep:
                 reply.role = "assistant"
