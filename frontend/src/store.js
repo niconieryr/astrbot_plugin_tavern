@@ -6,6 +6,9 @@ import {
   slotsOf,
   labelsOf,
   sectionsOf,
+  fixedSlots,
+  fixedLabels,
+  defaultOrderSteps,
   available,
   single,
   parseProfiles,
@@ -15,6 +18,7 @@ import {
   profileDiff,
   catalogue,
   withBase,
+  withFixed,
   withLayout,
   place,
 } from './guide'
@@ -83,7 +87,7 @@ export const fields = {
   replay: '复用历史快照',
   ledger: '持久化账本',
   split_memory: '分离临时记忆',
-  delta: '增量同步',
+  delta: '增量同步话题背景与规则',
   director: '当轮指令',
   inspect_body: '记录详情',
   url_context_proxy_port: 'Google 跳转解析代理端口',
@@ -150,6 +154,9 @@ export const edits = computed(() => editingProfile.value?.entries)
 export const guideSlots = computed(() => slotsOf(edits.value))
 export const guideLabels = computed(() => labelsOf(edits.value, snapshot.value?.slots || {}))
 export const sections = computed(() => sectionsOf(edits.value, snapshot.value?.slots || {}))
+export const orderSteps = computed(() => snapshot.value?.order_steps || defaultOrderSteps)
+export const fixedSlotLabels = computed(() => snapshot.value?.fixed_slots || fixedLabels)
+export const fixedSlotKeys = fixedSlots
 export const mods = computed(() => catalogue(edits.value))
 export const guideParts = computed(() => catalogue(edits.value, true))
 export const compareId = ref('')
@@ -190,6 +197,11 @@ export function patchBase(slot, patch) {
   const value = { ...edits.value._bases?.[slot], ...patch }
   if (value.enabled === true) delete value.enabled
   applyEdits(withBase(edits.value, slot, value))
+}
+export function patchFixed(slot, patch) {
+  const value = { ...edits.value._fixed?.[slot], ...patch }
+  if (value.enabled === true) delete value.enabled
+  applyEdits(withFixed(edits.value, slot, value))
 }
 export function addEntry(slot, after, text = '') {
   if (!available(mods.value, slot, undefined, guideSlots.value)) return

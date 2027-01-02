@@ -566,6 +566,16 @@ export function attachInspector(go, guides, selectProfile) {
     const sections = stats?.guide_sections ?? []
     const rows = []
     const labels = {
+      system_extra: '系统补充',
+      startup: '启动消息',
+      opening: '开场引导',
+      summon: '召唤术',
+      bridge: '衔接',
+      first_input: '初始行动',
+      continuation: '继续对话引导',
+      init_end: '初始收尾',
+      before_sync: '末尾引导',
+      sync_end: '当轮补充',
       guide_history: '聊天记录之前',
       guide_role: '角色控制',
       guide_intimacy: '涩涩要求',
@@ -593,7 +603,7 @@ export function attachInspector(go, guides, selectProfile) {
       live_rules: '当前规则',
       live_world_state: '当前背景',
       tool_summary_request: '本轮工具摘要要求',
-      chapter_request: '阶段总结要求',
+      chapter_request: '阶段总结要求（旧）',
     }
     Object.assign(labels, {
       group_background: '群聊背景',

@@ -55,17 +55,17 @@ async function previewCard() {
   }
 }
 const info = {
-  structured: '启用后由 say 逐条发言，只有正文会发到 QQ。关闭后允许纯文本回复。',
+  structured: '启用后由 soliumbra_reply 逐条发送 game_content 中顶层完整的 <game> 气泡，think_nya 及隐藏块严格隔离。关闭后允许纯文本回复。',
   force_reply: '强制模式要求 Gemini 每步选择工具，允许先执行搜索等操作。',
   intermediate_reply: '等待耗时工具时可以先发一句，最终回复仍按顺序发送。',
   say_interval_ms: '每个会话独立排队，取值 500–60000 毫秒。',
   url_context_proxy_port: '仅供回放页向 Google 查询跳转地址。0 为直连，也可填本机 HTTP 代理端口。',
-  summaries: '最终回复可附留言。小总结参与归档，工具调用单独记摘要。',
-  chapters: '优先随回复生成。开启持久化账本后，缺失的批次由当前会话模型在后台补生成，会增加模型用量。',
+  summaries: '支持完整 150～250 字（上限 300 字符），用于归档，不发到 QQ。',
+  chapters: '日常回复已移除 chapter、日常同步已移除 chapter_request。开启持久化账本后由独立后台任务按连续未覆盖归档合章（默认门槛 16 对，参考 450～900 字，上限 1200 字符），不阻塞 QQ。',
   replay: '保留消息首次入账时的时间和群名。',
-  ledger: '普通快照每会话最多 128 条，保留 30 天。阶段总结独立保存至手动清除。关闭后暂停读写和后台补生成。',
-  split_memory: '将临时记忆和规则分开，重复内容只保留一份。',
-  delta: '仅同步背景与规则变化。关闭后在末尾再次附上全部生效内容。',
+  ledger: '普通快照每会话最多 128 条，保留 30 天。阶段总结独立保存至手动清除。关闭后暂停读写和后台合章。',
+  split_memory: '将可可靠分离的临时记忆与规则分开，重复内容只保留一份。',
+  delta: '仅针对话题背景与规则条目增量同步变化。猫神引导词条保存后下一轮完整重建，不做增量同步或冻结。',
   director: '放在同步区，不进入历史快照。',
 }
 const quotas = ['history_budget', 'tool_budget', 'memory_budget']
@@ -215,10 +215,10 @@ function budget() {
         </div>
         <p>
           {{
-            { 轻度: '保留小总结、选项与留言。', 标准: '附注只保留留言。', 深度: '移除全部附注。' }[
+            { 轻度: '保留已发正文、留言、小总结（遵守开关）与选项。', 标准: '保留已发正文与留言。', 深度: '仅保留已发正文。' }[
               draft.history_clean
             ]
-          }}各档均保留近期发言人、引用、图片归属和预算内的工具摘要。
+          }}三档均移除 think_nya 及隐藏块；工具摘要与媒体记录走独立预算。
         </p>
         <div class="row">
           <h3>分段额度 · tokens</h3>
@@ -331,7 +331,7 @@ function budget() {
           <button class="jump-link" @click="ui.policy = 'sessions'">查看会话开关<Ico name="next" /></button>
         </template>
         <template v-else-if="ui.policy === 'dialogue'">
-          <p>预览时手选表情，不调用模型，也不会发送消息。实际聊天时由模型为每条 say 选择表情，未指定时用平静立绘。</p>
+          <p>预览时手选表情，不调用模型，也不会发送消息。实际聊天时由模型为每条 &lt;game&gt; 选择表情，未指定时用平静立绘。</p>
           <textarea v-model="sample" aria-label="示例对白" maxlength="800" rows="4" />
           <div class="row wrap">
             <select v-model="emotion" aria-label="预览表情">

@@ -34,7 +34,7 @@ BLOB = re.compile(
 
 
 PRIVATE_TEXT = re.compile(
-    r"<(think|thinking|think_nya|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
+    r"<(think|thinking|think_nya|thought|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
     re.I | re.S,
 )
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import re
 
 from astrbot.api import logger
@@ -23,6 +24,440 @@ from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
 from .proactive import ORIGIN, PLATFORMS, chat_list, settings as proactive_settings
+
+FIXED_SLOTS = {
+    "system_extra": "系统补充",
+    "startup": "启动消息",
+    "opening": "开场引导",
+    "continuation": "继续对话引导",
+    "init_end": "初始收尾",
+    "before_sync": "末尾引导",
+    "sync_end": "当轮补充",
+}
+ORDER_STEPS = [
+    {
+        "step": "01",
+        "slot": "system_extra",
+        "role": "system",
+        "label": "系统协议与补充",
+        "source": "插件协议 + 可编辑 system_extra",
+    },
+    {
+        "step": "02",
+        "slot": "startup",
+        "role": "user",
+        "label": "启动消息",
+        "source": "可编辑 startup",
+    },
+    {
+        "step": "03",
+        "slot": "opening",
+        "role": "assistant",
+        "label": "开场引导",
+        "source": "可编辑 opening",
+    },
+    {
+        "step": "04",
+        "slot": "summon",
+        "role": "init_world",
+        "label": "召唤术",
+        "source": "固定位置 summon（最多一条）",
+    },
+    {
+        "step": "05",
+        "slot": "persona",
+        "role": "init_world",
+        "label": "人设与常驻背景",
+        "source": "自动注入（人设、示例、常驻背景）",
+    },
+    {
+        "step": "06",
+        "slot": "bridge",
+        "role": "init_world",
+        "label": "衔接",
+        "source": "固定位置 bridge（最多一条）",
+    },
+    {
+        "step": "07",
+        "slot": "archive",
+        "role": "init_world",
+        "label": "群资料、初始行动与归档",
+        "source": "自动注入（群背景、群友、阶段总结/归档摘录）",
+    },
+    {
+        "step": "08",
+        "slot": "continuation",
+        "role": "init_world",
+        "label": "继续对话引导",
+        "source": "可编辑 continuation",
+    },
+    {
+        "step": "09",
+        "slot": "sections",
+        "role": "init_world",
+        "label": "自定义大类",
+        "source": "按自定义顺序输出启用正文与补充词条（位于历史前）",
+    },
+    {
+        "step": "10",
+        "slot": "init_end",
+        "role": "init_world",
+        "label": "初始收尾",
+        "source": "可编辑 init_end",
+    },
+    {
+        "step": "11",
+        "slot": "history",
+        "role": "history",
+        "label": "近期历史与下一条输入",
+        "source": "自动注入（清洗后历史 + 说话人/引用/提及/媒体/工具摘要）",
+    },
+    {
+        "step": "12",
+        "slot": "before_sync",
+        "role": "assistant",
+        "label": "末尾引导",
+        "source": "可编辑 before_sync",
+    },
+    {
+        "step": "13",
+        "slot": "sync",
+        "role": "sync",
+        "label": "同步区",
+        "source": "自动注入（时间、动态群状态、自动记忆与线索、临时提醒）",
+    },
+    {
+        "step": "14",
+        "slot": "sync_end",
+        "role": "sync",
+        "label": "当轮补充",
+        "source": "可编辑 sync_end",
+    },
+    {
+        "step": "15",
+        "slot": "current",
+        "role": "current",
+        "label": "当前交互",
+        "source": "真实工具调用、结果、追加消息与回复",
+    },
+]
+SUMMARY_LIMIT = 300
+_CLEAN_LEVEL = {
+    "轻度": "minimal",
+    "minimal": "minimal",
+    "标准": "standard",
+    "standard": "standard",
+    "深度": "deep",
+    "deep": "deep",
+}
+_HIDDEN_BLOCK = re.compile(
+    r"<(think|thinking|think_nya|thought|reasoning|analysis|details|status|state)\b[^>]*>.*?(?:</\1\s*>|$)",
+    re.I | re.S,
+)
+_TOP_TAG = re.compile(
+    r"<(/?)(game|summary|comment|options|tool_summary|media_notes|chapter)\b([^>]*)>",
+    re.I | re.S,
+)
+_EMOTION_ATTR = re.compile(r'\bemotion\s*=\s*"([^"]*)"', re.I)
+_MEDIA_BLOCK = re.compile(r'<media\b[^>]*\bid\s*=\s*"([^"]+)"[^>]*>(.*?)</media\s*>', re.I | re.S)
+_MEDIA_FIELD = lambda name: re.compile(rf"<{name}\s*>(.*?)</{name}\s*>", re.I | re.S)
+
+
+def _validate_fixed(fixed):
+    if not isinstance(fixed, dict):
+        raise ValueError("固定槽位记录无效。")
+    for slot, item in fixed.items():
+        if slot not in FIXED_SLOTS:
+            raise ValueError(f"未知的固定槽位：{slot}")
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"text", "enabled"}
+            or not isinstance(item.get("text"), str)
+            or type(item.get("enabled", True)) is not bool
+        ):
+            raise ValueError(f"请检查「{FIXED_SLOTS[slot]}」的正文和开关。")
+        if "{{" in item["text"] or "}}" in item["text"]:
+            raise ValueError(f"「{FIXED_SLOTS[slot]}」不接受模板变量。")
+
+
+def _validate_guide_entries(raw):
+    """Validate guide_entries including optional _fixed slots (Stage 1 compatible)."""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError("猫神引导记录无法解析，请检查插件配置。") from None
+    has_fixed = False
+    if isinstance(data, dict) and "profiles" in data and isinstance(data["profiles"], list):
+        for profile in data["profiles"]:
+            if isinstance(profile, dict) and isinstance(profile.get("entries"), dict) and "_fixed" in profile["entries"]:
+                _validate_fixed(profile["entries"]["_fixed"])
+                has_fixed = True
+    elif isinstance(data, dict) and "_fixed" in data:
+        _validate_fixed(data["_fixed"])
+        has_fixed = True
+    if not has_fixed:
+        active_guide(raw, validate_all=True)
+        return
+    try:
+        active_guide(raw, validate_all=True)
+    except ValueError as exc:
+        # Stage 1 fallback: strip _fixed only on a temporary copy for legacy guides.py
+        if "_fixed" not in str(exc) and "请检查猫神引导的词条和开关" not in str(exc):
+            raise
+        stripped = json.loads(raw)
+        if "profiles" in stripped and isinstance(stripped["profiles"], list):
+            for profile in stripped["profiles"]:
+                if isinstance(profile, dict) and isinstance(profile.get("entries"), dict):
+                    profile["entries"].pop("_fixed", None)
+        else:
+            stripped.pop("_fixed", None)
+        active_guide(json.dumps(stripped, ensure_ascii=False), validate_all=True)
+
+
+def _shim_parse_game_content(text, *, has_tool_results=True, allowed_media_ids=None, impressions=True, strip_period=True):
+    """Stage 1 I2-aligned parser shim (used only when reply_codec is absent)."""
+    issues = []
+    bubbles = []
+    summary = ""
+    comment = ""
+    options = ""
+    tool_summary = ""
+    media_notes = []
+    if not isinstance(text, str):
+        return {
+            "bubbles": [],
+            "summary": "",
+            "comment": "",
+            "options": "",
+            "tool_summary": "",
+            "media_notes": [],
+            "has_closing_pair": False,
+            "issues": [{"code": "invalid_args", "detail": "game_content must be str", "tag": ""}],
+        }
+    scrubbed = _HIDDEN_BLOCK.sub("", text)
+    pos = 0
+    seen_tags = set()
+    while pos < len(scrubbed):
+        match = _TOP_TAG.search(scrubbed, pos)
+        if not match:
+            break
+        closing, tag, attrs = match.group(1), match.group(2).lower(), match.group(3)
+        if closing:
+            issues.append({"code": "malformed_tag", "detail": f"unexpected </{tag}>", "tag": tag})
+            pos = match.end()
+            continue
+        close_re = re.compile(rf"</{tag}\s*>", re.I)
+        end_match = close_re.search(scrubbed, match.end())
+        if not end_match:
+            issues.append({"code": "unclosed_tag", "detail": f"unclosed <{tag}>", "tag": tag})
+            break
+        inner = scrubbed[match.end() : end_match.start()]
+        pos = end_match.end()
+        if tag == "game":
+            body = inner.strip()
+            if not body:
+                issues.append({"code": "empty_game_ignored", "detail": "", "tag": "game"})
+                continue
+            if strip_period:
+                body = strip_final_period(body)
+            emo_m = _EMOTION_ATTR.search(attrs or "")
+            bubbles.append(
+                {
+                    "text": body,
+                    "emotion": emo_m.group(1).strip() if emo_m else "",
+                    "index": len(bubbles),
+                }
+            )
+        elif tag == "summary":
+            val = inner.strip()
+            if "summary" in seen_tags:
+                issues.append({"code": "duplicate_summary", "detail": "", "tag": "summary"})
+            seen_tags.add("summary")
+            if len(val) > SUMMARY_LIMIT:
+                issues.append({"code": "summary_truncated", "detail": str(len(val)), "tag": "summary"})
+                val = val[:SUMMARY_LIMIT]
+            summary = val
+        elif tag == "comment":
+            val = inner.strip()
+            if "comment" in seen_tags:
+                issues.append({"code": "duplicate_comment", "detail": "", "tag": "comment"})
+            seen_tags.add("comment")
+            comment = val
+        elif tag == "options":
+            if "options" in seen_tags:
+                issues.append({"code": "duplicate_options", "detail": "", "tag": "options"})
+            seen_tags.add("options")
+            options = inner.strip()
+        elif tag == "tool_summary":
+            if not has_tool_results:
+                issues.append({"code": "tool_summary_without_result", "detail": "", "tag": "tool_summary"})
+                continue
+            if "tool_summary" in seen_tags:
+                issues.append({"code": "duplicate_tool_summary", "detail": "", "tag": "tool_summary"})
+            seen_tags.add("tool_summary")
+            tool_summary = inner.strip()
+        elif tag == "chapter":
+            issues.append({"code": "chapter_ignored", "detail": "", "tag": "chapter"})
+        elif tag == "media_notes":
+            allowed = set(allowed_media_ids) if allowed_media_ids is not None else None
+            seen_ids = {}
+            for m_item in _MEDIA_BLOCK.finditer(inner):
+                mid = m_item.group(1).strip()
+                mbody = m_item.group(2)
+                if allowed is not None and mid not in allowed:
+                    issues.append({"code": "media_unknown_id", "detail": mid, "tag": "media"})
+                    continue
+                desc_m = _MEDIA_FIELD("description").search(mbody)
+                desc = desc_m.group(1).strip() if desc_m else ""
+                if not desc:
+                    issues.append({"code": "media_missing_description", "detail": mid, "tag": "media"})
+                    continue
+                rec_m = _MEDIA_FIELD("recognition").search(mbody)
+                imp_m = _MEDIA_FIELD("impression").search(mbody)
+                note = {"id": mid, "description": desc[:200]}
+                if rec_m and rec_m.group(1).strip():
+                    note["recognition"] = rec_m.group(1).strip()[:100]
+                if impressions and imp_m and imp_m.group(1).strip():
+                    note["impression"] = imp_m.group(1).strip()[:60]
+                if mid in seen_ids:
+                    issues.append({"code": "media_duplicate_id", "detail": mid, "tag": "media"})
+                seen_ids[mid] = note
+            media_notes = list(seen_ids.values())
+    has_closing = bool(summary and comment)
+    if (summary or comment) and not has_closing:
+        issues.append({"code": "incomplete_closing_pair", "detail": "", "tag": "summary/comment"})
+    return {
+        "bubbles": bubbles,
+        "summary": summary,
+        "comment": comment,
+        "options": options,
+        "tool_summary": tool_summary,
+        "media_notes": media_notes,
+        "has_closing_pair": has_closing,
+        "issues": issues,
+    }
+
+
+def _parse_preview_output(output, structured, *, has_tool_results=False, allowed_media_ids=None, impressions=True):
+    """Parse preview output with I2 reply_codec when merged, else Stage 1 shim."""
+    stubbed = []
+    if not structured:
+        extras = {}
+        tools = []
+        text, summary = visible(output, extras=extras, tool_notes=tools)
+        summary = summary[:SUMMARY_LIMIT] if isinstance(summary, str) else ""
+        return (
+            {
+                "bubbles": [{"text": text, "emotion": "", "index": 0}] if text else [],
+                "summary": summary,
+                "comment": str(extras.get("comment") or ""),
+                "options": str(extras.get("options") or ""),
+                "tool_summary": "\n".join(dict.fromkeys(tools)),
+                "media_notes": [],
+                "has_closing_pair": bool(summary and extras.get("comment")),
+                "issues": [],
+            },
+            stubbed,
+        )
+    try:
+        from .reply_codec import parse_game_content
+
+        parsed = parse_game_content(
+            output,
+            allowed_media_ids=allowed_media_ids,
+            has_tool_results=has_tool_results,
+            impressions=impressions,
+            strip_period=True,
+        ).to_dict()
+        return parsed, stubbed
+    except ImportError:
+        stubbed.append("reply_codec")
+        return (
+            _shim_parse_game_content(
+                output,
+                has_tool_results=has_tool_results,
+                allowed_media_ids=allowed_media_ids,
+                impressions=impressions,
+                strip_period=True,
+            ),
+            stubbed,
+        )
+
+
+def _format_cleaned_history(parsed, config):
+    level = _CLEAN_LEVEL.get(config.get("history_clean", "标准"), "standard")
+    summaries_on = config.get("summaries", "可选") != "关闭"
+    parts = [f"<game>{b['text']}</game>" for b in parsed["bubbles"]]
+    if level == "minimal":
+        if summaries_on and parsed["summary"]:
+            parts.append(f"<summary>{parsed['summary']}</summary>")
+        if parsed["options"]:
+            parts.append(f"<options>{parsed['options']}</options>")
+        if parsed["comment"]:
+            parts.append(f"<comment>{parsed['comment']}</comment>")
+    elif level == "standard":
+        if parsed["comment"]:
+            parts.append(f"<comment>{parsed['comment']}</comment>")
+    return "\n".join(parts)
+
+
+def _preview_positions(messages):
+    """Map projected messages to their I1 01-15 step labels and sources."""
+    rows = []
+    for index, msg in enumerate(messages):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role", "")
+        step = "11"
+        label = "近期历史"
+        source = role
+        next_calls = (
+            messages[index + 1].get("tool_calls") or []
+            if index + 1 < len(messages) and isinstance(messages[index + 1], dict)
+            else []
+        )
+        next_id = next_calls[0].get("id") if next_calls and isinstance(next_calls[0], dict) else ""
+        if role == "system":
+            step, label, source = "01", "系统协议与补充", "system"
+        elif role == "assistant" and next_id == "call_init_context_00":
+            step, label, source = "03", "开场引导", "_fixed.opening"
+        elif role == "assistant" and next_id == "call_sync_final":
+            step, label, source = "12", "末尾引导", "_fixed.before_sync"
+        elif role == "tool" and msg.get("name") == "context":
+            if msg.get("tool_call_id") == "call_sync_final":
+                step, label, source = "13～14", "同步区", "context(sync)"
+            else:
+                step, label, source = "04～10", "初始设定与自定义大类", "context(init_world)"
+        elif msg.get("tool_calls"):
+            fn = msg["tool_calls"][0].get("function", {}) if isinstance(msg["tool_calls"][0], dict) else {}
+            if fn.get("name") == "context":
+                try:
+                    q = json.loads(fn.get("arguments", "{}")).get("query")
+                except (TypeError, ValueError):
+                    q = ""
+                if q == "sync":
+                    step, label, source = "13", "同步调用", "context(sync)"
+                else:
+                    step, label, source = "04", "初始调用", "context(init_world)"
+            else:
+                step, label, source = "11", f"历史回复 · {fn.get('name', '')}", "history"
+        elif role == "tool" and msg.get("name") in ("say", "soliumbra_reply"):
+            step, label, source = "11", "下一条用户输入", msg.get("name")
+        elif role == "user" and index == 1 and next_id == "call_init_context_00":
+            step, label, source = "02", "启动消息", "_fixed.startup"
+        elif role == "user" and index == len(messages) - 1:
+            step, label, source = "15", "当前交互", "user"
+        rows.append(
+            {
+                "index": index,
+                "step": step,
+                "role": role,
+                "label": label,
+                "source": source,
+                "text": clean(msg.get("content") if "content" in msg else msg.get("tool_calls")),
+            }
+        )
+    return rows
 
 
 async def session_choices(context, groups=False):
@@ -121,7 +556,7 @@ def validate(values):
             raise ValueError(
                 f"「{SCHEMA[key]['description']}」应为 0 到 131072 的整数。"
             )
-    active_guide(values["guide_entries"], validate_all=True)
+    _validate_guide_entries(values["guide_entries"])
     for key in GROUP_FIELDS:
         list(group_rows(key, values[key]))
     values = {**values, **normalize_switches(values)}
@@ -208,16 +643,29 @@ def preview_result(body, turn, messages):
     config = turn.config
     output = body.get("output", "")
     tool = reply_tool(turn) if turn.structured else None
+    has_tools = body.get("demo") is True or bool(body.get("has_tool_results"))
+    allowed_media = body.get("media_ids") if isinstance(body.get("media_ids"), list) else None
+    parsed, stubbed = _parse_preview_output(
+        output,
+        turn.structured,
+        has_tool_results=has_tools,
+        allowed_media_ids=allowed_media,
+        impressions=body.get("impressions", True) is not False,
+    )
+    text = "\n".join(b["text"] for b in parsed["bubbles"])
+    summary = parsed["summary"]
     extras = {}
-    tools = []
-    text, summary = visible(output, extras=extras, tool_notes=tools)
-    if turn.structured:
-        text = strip_final_period(text)
+    if parsed["comment"]:
+        extras["comment"] = parsed["comment"]
+    if parsed["options"]:
+        extras["options"] = parsed["options"]
     replay = {"text": text, **history_extras(config, summary, extras)}
-    if tools and body.get("demo") is True:
-        replay["tool_summary"] = "\n".join(dict.fromkeys(tools))
+    if parsed["tool_summary"] and has_tools:
+        replay["tool_summary"] = parsed["tool_summary"]
+    cleaned_messages = clean(messages)
+    cleaned_history = _format_cleaned_history(parsed, config) if turn.structured else clean(text)
     return {
-        "messages": clean(messages),
+        "messages": cleaned_messages,
         "context_schema": CONTEXT.parameters if turn.stats["context_tools"] else None,
         "schema": tool.parameters if tool else None,
         "sizes": metrics(turn),
@@ -232,6 +680,18 @@ def preview_result(body, turn, messages):
         "text": text,
         "summary": summary,
         "structured": turn.structured,
+        # I6 Preview additions (additive; preserves all existing keys)
+        "bubbles": parsed["bubbles"],
+        "has_closing_pair": parsed["has_closing_pair"],
+        "issues": parsed["issues"],
+        "media_notes": parsed["media_notes"],
+        "comment": clean(parsed["comment"]),
+        "options": clean(parsed["options"]),
+        "tool_summary": clean(parsed["tool_summary"]),
+        "skipped": dict(turn.stats.get("b_skipped") or {}),
+        "positions": _preview_positions(cleaned_messages),
+        "cleaned_history": clean(cleaned_history),
+        "stubbed": stubbed,
     }
 
 
@@ -319,9 +779,11 @@ class Panel:
         return {
             "values": values,
             "defaults": DEFAULTS,
-            "revision": digest(values, SLOTS, INJECTIONS, "guide-sections-v1"),
+            "revision": digest(values, SLOTS, FIXED_SLOTS, INJECTIONS, "guide-sections-v2"),
             "injections": INJECTIONS,
             "slots": SLOTS,
+            "fixed_slots": FIXED_SLOTS,
+            "order_steps": ORDER_STEPS,
         }
 
     async def traces(self):

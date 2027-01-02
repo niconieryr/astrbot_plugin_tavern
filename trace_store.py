@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import threading
 import zlib
@@ -15,6 +16,30 @@ from .qq_context import valid_id
 
 WAKE_INPUT = "【系统触发：安安主动联系，本轮无用户来信】"
 WAKE_SENDER = "酒馆系统触发"
+SUMMARY_STORE_LIMIT = 300
+_HIDDEN_TAG = re.compile(
+    r"<(think|thinking|think_nya|thought|reasoning|analysis)\b[^>]*>.*?(?:</\1\s*>|$)",
+    re.I | re.S,
+)
+_PRIVATE_KEY = re.compile(r"^think_?nya$|^reasoning(?:_?content)?$|^analysis$", re.I)
+
+
+def _strip_private(value, depth=0):
+    """Defense-in-depth backend stripping before persisting trace payloads."""
+    if depth > 36:
+        return "〔层级过深〕"
+    if isinstance(value, dict):
+        if value.get("thought") is True or value.get("type") == "think":
+            return "〔已隐藏〕"
+        return {
+            key: "〔已隐藏〕" if _PRIVATE_KEY.fullmatch(str(key)) else _strip_private(v, depth + 1)
+            for key, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_private(v, depth + 1) for v in value]
+    if isinstance(value, str) and "<" in value:
+        return _HIDDEN_TAG.sub("〔已隐藏〕", value)
+    return value
 
 
 def room_id(bot, group, sender, scope):
@@ -155,7 +180,7 @@ class TraceStore:
                 (
                     uid,
                     at,
-                    summary[:200] if isinstance(summary, str) else "",
+                    summary[:SUMMARY_STORE_LIMIT] if isinstance(summary, str) else "",
                     encode(actions),
                 ),
             )
@@ -316,6 +341,7 @@ class TraceStore:
             ]
 
     def save(self, step, data, *, initial=False, room=None, name="", pictures=()):
+        data = _strip_private(data)
         raw = zlib.compress(encode(data), 1)
         key, uid, idx = step["detail_id"], step["turn_id"], step["step"]
         meta = encode(step)
@@ -349,7 +375,7 @@ class TraceStore:
                     self.db.execute(
                         "UPDATE contacts SET summary=?,actions=? WHERE turn_id=?",
                         (
-                            summary.strip()[:200] if isinstance(summary, str) else "",
+                            summary.strip()[:SUMMARY_STORE_LIMIT] if isinstance(summary, str) else "",
                             encode(contact_actions(self.steps(key))),
                             uid,
                         ),
@@ -482,7 +508,7 @@ class TraceStore:
                             r,
                             at=r.get("sent_ms", r["received_ms"]) / 1000,
                             detail_id=step["detail_id"],
-                            source="say",
+                            source=step.get("reply_tool") or "say",
                             intermediate=step["transport"] == "工具调用",
                         )
                         for r in snap["output"].get("deliveries", [])
