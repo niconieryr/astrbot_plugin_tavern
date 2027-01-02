@@ -3,6 +3,20 @@
 import json
 import re
 
+from .guide_plan import (
+    DIALOGUE_ROLES,
+    FIXED_SLOT_IDS,
+    FIXED_SLOTS,
+    GUIDE_STEPS,
+    DialogueSegment,
+    GuidePlan,
+    GuideSection,
+    build_guide_plan,
+    dialogue_records,
+    parse_dialogue,
+    render_dialogue,
+)
+
 SLOTS = {
     "summon": "召唤术",
     "bridge": "衔接",
@@ -14,30 +28,36 @@ SLOTS = {
 }
 SINGLE = ("summon", "bridge")
 AFTER_CHAT = tuple(slot for slot in SLOTS if slot not in SINGLE)
+SECTION_SLOTS = AFTER_CHAT
 INJECTIONS = {
     "persona": {
         "after": "summon",
+        "step": "05",
+        "position": "init_world",
         "title": "安安人设注入",
         "items": ["AstrBot 当前人设", "人设示例", "常驻背景"],
     },
     "memory": {
         "after": "bridge",
+        "step": "07",
+        "position": "init_world",
         "title": "记忆注入",
         "items": [
             "群背景与群友资料",
-            "LivingMemory 自动召回",
-            "记忆归属线索",
+            "初始行动",
             "阶段总结或归档摘录",
         ],
     },
     "history": {
         "after": "bridge",
+        "step": "11",
+        "position": "history",
         "title": "聊天记录注入",
         "items": [
             "近期对话与引用",
             "工具摘要与媒体回放",
             "当前用户消息",
-            "本轮状态与提醒",
+            "本轮状态与提醒（sync）",
         ],
     },
 }
@@ -113,7 +133,7 @@ def _section_labels(edits):
         return SLOTS
     sections = edits["_sections"]
     if not isinstance(sections, list):
-        raise ValueError("聊天记录后的大类必须是有序列表。")
+        raise ValueError("自定义大类必须是有序列表。")
     labels = {key: SLOTS[key] for key in SINGLE}
     names = set(labels.values())
     for item in sections:
@@ -152,7 +172,7 @@ def _validate_entries(edits):
     if not isinstance(bases, dict) or any(
         slot in SINGLE or slot not in labels for slot in bases
     ):
-        raise ValueError("只有聊天记录之后的大类可以填写基础正文。")
+        raise ValueError("只有自定义大类可以填写基础正文。")
     for slot, base in bases.items():
         if (
             not isinstance(base, dict)
@@ -163,8 +183,21 @@ def _validate_entries(edits):
             raise ValueError(f"请检查「{labels[slot]}」的基础正文和开关。")
         if "{{" in base["text"] or "}}" in base["text"]:
             raise ValueError(f"「{labels[slot]}」的基础正文不接受模板变量。")
+    fixed = edits.get("_fixed", {})
+    if not isinstance(fixed, dict) or any(slot not in FIXED_SLOTS for slot in fixed):
+        raise ValueError("固定槽位标识无效。")
+    for slot, item in fixed.items():
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"text", "enabled"}
+            or not isinstance(item.get("text"), str)
+            or type(item.get("enabled", True)) is not bool
+        ):
+            raise ValueError(f"请检查「{FIXED_SLOTS[slot]}」的正文和开关。")
+        if "{{" in item["text"] or "}}" in item["text"]:
+            raise ValueError(f"「{FIXED_SLOTS[slot]}」不接受模板变量。")
     titles = set()
-    pending = set(edits) - {"_layout", "_bases", "_sections"}
+    pending = set(edits) - {"_layout", "_bases", "_sections", "_fixed"}
     for key in pending:
         entry = edits[key]
         if (
@@ -206,38 +239,12 @@ def _validate_entries(edits):
 
 
 def assemble(config, stats=None):
-    profile = active_guide(config.get("guide_entries", "{}"))
-    if stats is not None:
-        stats["guide_profile"] = profile["name"]
-        stats["guide_profile_id"] = profile["id"]
-        stats.pop("guide_sections", None)
-    edits = profile["entries"]
-    slots = {}
-    skipped = {}
-    labels = _section_labels(edits)
-    for slot in labels:
-        parts = []
-        # A section's optional base is independent of its ordered supplements.
-        base = edits.get("_bases", {}).get(slot)
-        if base and base["text"].strip():
-            if base.get("enabled", True):
-                parts.append(base["text"].strip())
-            else:
-                skipped[slot] = "基础正文已关闭"
-        for key in edits.get("_layout", {}).get(slot, []):
-            entry = edits[key]
-            if not entry.get("enabled", True):
-                skipped[key] = "手动关闭"
-                continue
-            # Entry names belong to the editor, never the model request.
-            parts.append(entry["text"].strip())
-        slots[slot] = "\n\n".join(parts)
-    if stats is not None and "_sections" in edits:
-        # Keep the labels in the local trace so renames cannot relabel past calls.
-        stats["guide_sections"] = [
-            labels[key] for key, text in slots.items() if key not in SINGLE and text
-        ]
-    return slots, skipped
+    """Return legacy ``(slots, skipped)`` view backed by ``build_guide_plan``."""
+    plan = build_guide_plan(config, stats=stats)
+    slots = {"summon": plan.summon, "bridge": plan.bridge}
+    for section in plan.sections:
+        slots[section.id] = section.raw_text
+    return slots, dict(plan.skipped)
 
 
 def media_reactions(config):
