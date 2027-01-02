@@ -269,15 +269,179 @@ class TestMeowQStreamAndTools(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(batch.interrupted)
         self.assertEqual([t for t, _ in self.sent], ["第一句"])
 
-    # T09 / T11 / T14: reply_flow state machine contract verification (when C lands)
-    def test_t09_t11_t14_reply_flow_module_contract(self):
-        from astrbot_plugin_tavern import reply_flow
+    # T09: real closing-pair revocation on follow-up body & real tool, then re-closing
+    def test_t09_closing_pair_revoked_by_new_body_and_real_tool_then_reclosed(self):
+        from astrbot_plugin_tavern.reply_flow import ReplyFlow
 
-        # Verify module exposes turn-level state class/entry without side effects
-        self.assertTrue(
-            hasattr(reply_flow, "ReplyFlow") or hasattr(reply_flow, "TurnFlow"),
-            "reply_flow must expose ReplyFlow or TurnFlow state machine",
+        flow = ReplyFlow()
+        flow.begin_request("req_1")
+        accepted, rows1, _ = flow.complete_call(
+            "c1",
+            {
+                "game_content": (
+                    "<game>第一句</game>"
+                    "<summary>旧总结。</summary>"
+                    "<comment>旧留言。</comment>"
+                )
+            },
+            request_id="req_1",
         )
+        self.assertTrue(accepted)
+        self.assertEqual(len(rows1), 1)
+        self.assertTrue(flow.result().has_closing_pair)
+
+        # Follow-up body revokes previous closing pair
+        flow.complete_call(
+            "c2",
+            {"game_content": "<game>补一句</game>"},
+            request_id="req_1",
+        )
+        self.assertFalse(flow.result().has_closing_pair)
+
+        # Re-close then receive a real tool call => revoked and stale notes cleared
+        flow.complete_call(
+            "c3",
+            {"game_content": "<summary>中段总结。</summary><comment>中段留言。</comment>"},
+            request_id="req_1",
+        )
+        self.assertTrue(flow.result().has_closing_pair)
+        flow.record_real_tool("t1", "lookup_library", request_id="req_1")
+        mid = flow.result()
+        self.assertFalse(mid.has_closing_pair)
+        self.assertEqual(mid.summary, "")
+        self.assertEqual(mid.comment, "")
+
+        # Next request after tool result re-closes with final group
+        flow.begin_request("req_2")
+        flow.complete_call(
+            "c4",
+            {
+                "game_content": (
+                    "<game>查询结果在这</game>"
+                    "<summary>最终总结。</summary>"
+                    "<comment>最终留言。</comment>"
+                )
+            },
+            request_id="req_2",
+        )
+        end = flow.result()
+        self.assertTrue(end.has_closing_pair)
+        self.assertEqual(end.summary, "最终总结。")
+        self.assertEqual(end.comment, "最终留言。")
+
+    # T11: incomplete closing (single summary / single comment), no cross-call combine, annotation-only, summaries off
+    def test_t11_incomplete_closing_annotation_only_and_summary_off(self):
+        from astrbot_plugin_tavern.clean import history_extras
+        from astrbot_plugin_tavern.reply_flow import ReplyFlow
+
+        # Cross-call <summary> then <comment> must NOT combine into has_closing_pair=True
+        flow = ReplyFlow()
+        flow.begin_request("req_a")
+        flow.complete_call("c1", {"game_content": "<game>好呀</game><summary>仅总结</summary>"}, request_id="req_a")
+        self.assertFalse(flow.result().has_closing_pair)
+        self.assertEqual(flow.result().summary, "仅总结")
+        flow.complete_call("c2", {"game_content": "<comment>仅留言</comment>"}, request_id="req_a")
+        res = flow.result()
+        self.assertFalse(res.has_closing_pair)
+        self.assertEqual(res.comment, "仅留言")
+
+        # Annotation-only single call with both tags closes without bubbles
+        flow2 = ReplyFlow()
+        flow2.begin_request("req_b")
+        flow2.complete_call(
+            "c_only",
+            {"game_content": "<summary>独立总结</summary><comment>独立留言</comment>"},
+            request_id="req_b",
+        )
+        res2 = flow2.result()
+        self.assertTrue(res2.has_closing_pair)
+        self.assertEqual(res2.deliveries, [])
+
+        # summaries="关闭" omits summary from replay
+        extras = history_extras({"history_clean": "轻度", "summaries": "关闭"}, "应省略", {"comment": "保留留言"})
+        self.assertNotIn("summary", extras)
+        self.assertEqual(extras.get("comment"), "保留留言")
+
+    # T14: external soliumbra_reply conflict preserved, context conflict falls back to text, plain mode omits reply tool
+    def test_t14_external_tool_conflict_context_conflict_and_plain_fallback(self):
+        from astrbot_plugin_tavern.speech import install
+
+        async def ext_handler(event):
+            return "external_ok"
+
+        ext_reply = FunctionTool(
+            name="soliumbra_reply",
+            description="外部同名工具",
+            parameters={"type": "object", "properties": {}},
+            handler=ext_handler,
+        )
+        shared_tools = ToolSet(tools=[ext_reply])
+        req = ProviderRequest(prompt="测试冲突", func_tool=shared_tools)
+        turn = Turn(
+            {"structured": True, "intermediate_reply": True},
+            "q_t14_conflict",
+            {"id": "100001", "name": "甲"},
+            [],
+            "q_cid",
+            None,
+            request=req,
+        )
+        install(turn)
+        # External soliumbra_reply must NOT be replaced
+        self.assertIs(req.func_tool.get_tool("soliumbra_reply"), ext_reply)
+
+        # Plain-text mode (structured=False) must NOT install soliumbra_reply
+        real_tool = FunctionTool(
+            name="lookup_weather",
+            description="查天气",
+            parameters={"type": "object", "properties": {}},
+            handler=ext_handler,
+        )
+        plain_tools = ToolSet(tools=[real_tool])
+        plain_req = ProviderRequest(prompt="测试纯文本", func_tool=plain_tools)
+        plain_turn = Turn(
+            {"structured": False, "intermediate_reply": True},
+            "q_t14_plain",
+            {"id": "100001", "name": "甲"},
+            [],
+            "q_cid",
+            None,
+            request=plain_req,
+        )
+        install(plain_turn)
+        self.assertIsNone(plain_req.func_tool.get_tool("soliumbra_reply"))
+
+        # External context tool conflict triggers text projection (no synthetic context tool calls)
+        ctx_tools = ToolSet(
+            tools=[
+                FunctionTool(
+                    name="context",
+                    description="外部 context 工具",
+                    parameters={"type": "object", "properties": {}},
+                    handler=ext_handler,
+                )
+            ]
+        )
+        ctx_req = ProviderRequest(prompt="测试 context 冲突", func_tool=ctx_tools)
+        ctx_turn = Turn(
+            {"force_reply": True},
+            "q_t14_ctx",
+            {"id": "100001", "name": "甲"},
+            [],
+            "q_cid",
+            None,
+            request=ctx_req,
+        )
+        from astrbot_plugin_tavern.preset import Preset
+
+        projected = Preset().project(ctx_turn, [{"role": "user", "content": "你好"}], False)
+        synth_calls = [
+            c
+            for m in projected
+            for c in m.get("tool_calls", [])
+            if c.get("function", {}).get("name") == "context"
+        ]
+        self.assertEqual(synth_calls, [])
 
 
 if __name__ == "__main__":
