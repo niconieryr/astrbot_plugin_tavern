@@ -48,7 +48,8 @@ def outstanding(config, scope, history, records, chapters, skipped=()):
     if not messages:
         return {}
     Preset().project(turn, [*messages, {"role": "user", "content": ""}], True)
-    turn.gaps.pop(turn.chapter_key, None)
+    if turn.chapter_key:
+        turn.gaps.pop(turn.chapter_key, None)
     skip_set = set(skipped) if skipped else set()
     if skip_set:
         for key in tuple(turn.gaps):

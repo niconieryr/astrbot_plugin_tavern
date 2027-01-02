@@ -55,7 +55,7 @@ def trace(path, scope, rows, text):
                 "name": "context",
                 "response": {
                     "content": dumps(
-                        {"context": "sync", "chapter_request": "最早的 4 轮"}
+                        {"context": "sync", "chapter_request": f"最早的 {len(rows) // 2} 轮"}
                     )
                 },
             }
@@ -63,7 +63,7 @@ def trace(path, scope, rows, text):
     )
     first = {"request": {"contents": [{"parts": parts}]}}
     last = {"output": {"chapter": text}}
-    meta = {"scope_ref": scope, "stats": {"archived": 0, "recent": 5}}
+    meta = {"scope_ref": scope, "stats": {"archived": 0, "recent": len(rows) // 2 + 1}}
     with closing(sqlite3.connect(path)) as db, db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS conversations(seq INTEGER PRIMARY KEY,turn_id TEXT, room TEXT)"
@@ -125,10 +125,14 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
         return t
 
     def test_survives_snapshot_expiry_reload_and_rebuild(self):
-        t = self.project(5)
-        self.assertTrue(t.chapter_key)
-        Preset().remember(t, "assistant-5", "小结", "第一章")
+        # v1.0: 16-pair chapter threshold; archive="短" archives 16 pairs at >= 18 completed.
+        t = self.project(18)
+        self.assertEqual(len(t.gaps), 1)
+        batch_key = next(iter(t.gaps))
+        self.assertFalse(t.chapter_key)
+        Preset().remember(t, "assistant-18", "小结", "")
         self.db.save(SCOPE, *t.pending)
+        self.assertTrue(self.db.fill(SCOPE, batch_key, "第一章"))
         self.assertNotIn("第一章", dumps(self.db.read(SCOPE)))
         with patch("time.time", return_value=9999999999):
             self.db.save(SCOPE, "new", {"state": {}})
@@ -136,18 +140,20 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
             self.db = Ledger(self.db.path)
             self.assertEqual(len(self.db.read(SCOPE)), 1)
             self.assertEqual(self.project(140).stats["chapters"], 1)
-            self.assertEqual(self.project(6).stats["archive_excerpts"], 0)
-            self.assertFalse(self.project(5).chapter_key)
+            self.assertEqual(self.project(18).stats["archive_excerpts"], 0)
+            self.assertFalse(self.project(18).chapter_key)
             self.assertEqual(self.db.chapters("other"), {})
-            self.assertFalse(self.project(6, chapters=False).gaps)
-            self.assertFalse(self.project(6, ledger=False).gaps)
+            self.assertFalse(self.project(18, chapters=False).gaps)
+            self.assertFalse(self.project(18, ledger=False).gaps)
             self.db.clear(SCOPE)
             self.assertFalse(self.db.chapters(SCOPE))
-            self.assertFalse(self.db.missing(SCOPE, t.chapter_key))
-            self.assertEqual(self.db.restore(SCOPE, {t.chapter_key: "旧章"}), 0)
+            self.assertFalse(self.db.missing(SCOPE, batch_key))
+            self.assertEqual(self.db.restore(SCOPE, {batch_key: "旧章"}), 0)
 
     def test_legacy_migration_is_idempotent(self):
-        key = self.project(5).chapter_key
+        # Legacy 4-pair batch saved in notes table must still migrate and be reused.
+        keys = [digest(SCOPE, f"user-{i}", f"assistant-{i}") for i in range(4)]
+        key = digest(keys)
         note = dumps({"state": {}, "batch": key, "chapter": "旧版"})
         with closing(self.db.connect()) as db, db:
             db.execute("INSERT INTO notes VALUES(?,?,?,?)", (SCOPE, "before", 1, note))
@@ -159,9 +165,10 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_startup_restores_then_generates_only_missing_batches(self):
         self.cfg["inspect_body"] = True
-        trace(self.manager.path, SCOPE, history(4), "找回第一章")
-        trace(self.manager.path, digest("other"), history(4), "别人的")
-        conv = SimpleNamespace(user_id=ORIGIN, cid="cid", history=dumps(history(10)))
+        trace(self.manager.path, SCOPE, history(16), "找回第一章")
+        trace(self.manager.path, digest("other"), history(16), "别人的")
+        # 16 pairs restored from trace + 16 new pairs (16..32) => 1 background batch
+        conv = SimpleNamespace(user_id=ORIGIN, cid="cid", history=dumps(history(34)))
         self.plugin.context.conversation_manager = SimpleNamespace(
             get_filtered_conversations=AsyncMock(return_value=([conv], 1)),
             get_conversation=AsyncMock(return_value=conv),
@@ -177,26 +184,30 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(args), {"prompt", "system_prompt", "chat_provider_id"})
         self.assertEqual(
             [r["inputs"] for r in json.loads(args["prompt"])],
-            [[f"user-{i}"] for i in range(4, 8)],
+            [[f"user-{i}"] for i in range(16, 32)],
         )
-        self.assertEqual(self.project(10).stats["archive_excerpts"], 0)
+        self.assertEqual(self.project(34).stats["archive_excerpts"], 0)
         await self.manager.scan()
         self.assertFalse(self.manager.jobs)
 
     def test_transcript_edits_do_not_reuse_stale_chapters(self):
-        trace(self.manager.path, SCOPE, history(4), "只适用于原文")
-        edited = history(6)
+        # Record a 16-pair chapter trace; editing reply still matches
+        # user-key batch; editing user invalidates it.
+        trace(self.manager.path, SCOPE, history(16), "只适用于原文")
+        edited = history(22)
         edited[1]["content"] = "新回答"
         gaps = outstanding(self.cfg, SCOPE, dumps(edited), {}, {})
         restored = chapter_import.recover(self.manager.path, SCOPE, gaps)
-        self.assertEqual(list(restored), [self.project(5).chapter_key])
+        expected_key = digest([digest(SCOPE, f"user-{i}", f"assistant-{i}") for i in range(16)])
+        self.assertIn(expected_key, restored)
         self.assertTrue(restored.keys().isdisjoint(gaps))
         edited[0]["content"] = "新输入"
         gaps = outstanding(self.cfg, SCOPE, dumps(edited), {}, {})
         self.assertFalse(chapter_import.recover(self.manager.path, SCOPE, gaps))
 
     async def test_empty_retries_and_concurrent_submissions_coalesce(self):
-        t = self.project(5)
+        t = self.project(18)
+        batch_key = next(iter(t.gaps))
         self.ai.side_effect = [
             SimpleNamespace(role="assistant", completion_text=" "),
             SimpleNamespace(role="assistant", completion_text="有效"),
@@ -206,7 +217,7 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
                 self.manager.submit(SCOPE, ORIGIN, BOT, t.gaps)
             await self.manager.jobs[SCOPE]
         self.assertEqual(self.ai.await_count, 2)
-        self.assertEqual(self.db.chapters(SCOPE), {t.chapter_key: "有效"})
+        self.assertEqual(self.db.chapters(SCOPE), {batch_key: "有效"})
         self.manager.submit(SCOPE, ORIGIN, BOT, t.gaps)
         await self.manager.jobs[SCOPE]
         self.assertEqual(self.ai.await_count, 2)
@@ -219,7 +230,7 @@ class ChapterTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.ai.side_effect = wait
-        self.manager.submit(SCOPE, ORIGIN, BOT, self.project(6).gaps)
+        self.manager.submit(SCOPE, ORIGIN, BOT, self.project(18).gaps)
         task = self.manager.jobs[SCOPE]
         await asyncio.wait_for(entered.wait(), 3)
         self.manager.cancel(SCOPE)

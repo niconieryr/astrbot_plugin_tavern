@@ -446,11 +446,18 @@ class HistoryPictures(unittest.TestCase):
         return dumps(out)
 
     def finish(self, t, body, summary=None):
+        gc = f"<game>{body}</game>"
+        if summary:
+            if "【图像1】" in summary:
+                desc = summary.replace("【图像1】", "").replace("【/图像1】", "")
+                gc += f'<media_notes><media id="图像1"><description>{desc}</description></media></media_notes>'
+            else:
+                gc += f"<tool_summary>{summary}</tool_summary>"
         reply = LLMResponse(
             "tool",
             tools_call_name=[NAME],
             tools_call_ids=["f"],
-            tools_call_args=[{"text": body, "tool_summary": summary}],
+            tools_call_args=[{"game_content": gc}],
         )
         self.bridge.complete(t, reply)
         self.assertEqual(reply.completion_text, body)

@@ -95,13 +95,13 @@ class GuideChecks(unittest.TestCase):
                 [
                     "开场甲",
                     "回忆乙",
-                    "本轮输入",
                     "文风戊",
                     "新段正文",
                     "前段",
                     "后段",
                     "格式丁",
                     "对话丙",
+                    "本轮输入",
                 ],
             )
             self.assertEqual(
@@ -134,13 +134,13 @@ class GuideChecks(unittest.TestCase):
             return p.project(t, [{"role": "user", "content": "当轮输入"}], True)
 
         before = project()
-        self.ordered(before, ["当轮输入", "正文甲", "正文乙"])
+        self.ordered(before, ["正文甲", "正文乙", "当轮输入"])
         obj["_sections"][0]["name"] = "新的分类名"
         self.assertEqual(project(), before)
         self.assertEqual(t.stats["baseline"], "reused")
         self.assertEqual(t.stats["guide_sections"][0], "新的分类名")
         obj["_sections"].reverse()
-        self.ordered(project(), ["当轮输入", "正文乙", "正文甲"])
+        self.ordered(project(), ["正文乙", "正文甲", "当轮输入"])
         self.assertEqual(t.stats["baseline"], "changed")
 
     def test_all_sections_can_be_deleted_in_just_one_profile(self):
@@ -231,7 +231,6 @@ class GuideChecks(unittest.TestCase):
                 [
                     "开场甲",
                     "回忆乙",
-                    "本轮消息甲",
                     "角色基础",
                     "其他补充",
                     "对话丙",
@@ -244,6 +243,7 @@ class GuideChecks(unittest.TestCase):
                     "设定己",
                     "格式基础",
                     "格式丁",
+                    "本轮消息甲",
                 ],
             )
             for marker in [
@@ -276,7 +276,7 @@ class GuideChecks(unittest.TestCase):
         for cfg in (original, disabled):
             messages = preview({"values": cfg, "messages": ["当前消息"]})["messages"]
             self.assertNotIn("guide_intimacy", dumps(messages))
-            self.ordered(messages, ["当前消息", "对话丙", "文风戊"])
+            self.ordered(messages, ["对话丙", "文风戊", "当前消息"])
 
     def test_base_and_options_can_each_stand_alone(self):
         obj = {
@@ -297,7 +297,7 @@ class GuideChecks(unittest.TestCase):
         for slot in AFTER_CHAT:
             cfg = config(guide_entries=dumps({"_bases": {slot: {"text": "只有基础"}}}))
             data = preview({"values": cfg, "messages": ["先输入"]})
-            self.ordered(data["messages"], ["先输入", "只有基础"])
+            self.ordered(data["messages"], ["只有基础", "先输入"])
 
     def test_base_only_edits_and_profile_switch_refresh_cached_text(self):
         data = profiles()
@@ -369,12 +369,12 @@ class GuideChecks(unittest.TestCase):
                 [
                     "开场甲",
                     "回忆乙",
-                    "当前正文",
                     "对话丙",
                     "文风戊",
                     "第二段正文",
                     "设定己",
                     "格式丁",
+                    "当前正文",
                 ],
             )
             t.config["guide_entries"] = cfg["guide_entries"].replace(
@@ -412,7 +412,7 @@ class GuideChecks(unittest.TestCase):
             if key == "profile_b":
                 self.ordered(
                     result,
-                    ["问题甲", "对话丙", "另一个开场", "格式丁", "文风戊", "设定己"],
+                    ["对话丙", "另一个开场", "格式丁", "文风戊", "设定己", "问题甲"],
                 )
                 self.assertNotIn("开场甲", dumps(result))
                 self.assertNotIn("回忆乙", dumps(result))
@@ -434,11 +434,11 @@ class GuideChecks(unittest.TestCase):
                     [
                         "开场甲",
                         "回忆乙",
-                        "问题甲",
                         "对话丙",
                         "文风戊",
                         "设定己",
                         "格式丁",
+                        "问题甲",
                     ],
                 )
                 self.assertNotIn("另一个开场", dumps(result))
@@ -593,21 +593,34 @@ class GuideChecks(unittest.TestCase):
                             "固定背景",
                             "回忆乙",
                             "成员资料",
-                            "召回数据",
-                            *(["archived_chapters", "旧输入0"] if count == 7 else []),
+                            *(["archived_chapters"] if count == 7 else []),
                             *(
-                                [f"旧输入{count - 1}", f"旧回答{count - 1}"]
-                                if count
+                                ["旧输入0"]
+                                if count == 7 or (count == 1 and native)
                                 else []
                             ),
-                            "当轮消息",
                             "对话丙",
                             "文风戊",
                             "设定己",
                             "格式丁",
+                            *(
+                                ["旧输入0", "旧回答0"]
+                                if count == 1 and not native
+                                else (
+                                    ["旧回答0"]
+                                    if count == 1
+                                    else (
+                                        [f"旧输入{count - 1}", f"旧回答{count - 1}"]
+                                        if count
+                                        else []
+                                    )
+                                )
+                            ),
+                            "当轮消息",
+                            "召回数据",
                         ],
                     )
-                    self.assertLess(
+                    self.assertGreater(
                         dumps(result).index("尾部提醒"), dumps(result).index("对话丙")
                     )
                     self.assertNotIn("召回数据", dumps(t.snapshot))
@@ -633,13 +646,13 @@ class GuideChecks(unittest.TestCase):
             self.ordered(
                 result,
                 [
-                    "附件问题",
-                    "photo.jpg",
-                    "补充说明",
                     "对话丙",
                     "文风戊",
                     "设定己",
                     "格式丁",
+                    "附件问题",
+                    "photo.jpg",
+                    "补充说明",
                 ],
             )
             self.assertIn("附件问题", describe({"contexts": result})["question"])
@@ -662,13 +675,13 @@ class GuideChecks(unittest.TestCase):
                 "晚安啦",
                 "背景甲",
                 "回忆乙",
-                "模拟记忆",
                 "周五在哪排练",
-                "本轮测试",
                 "对话丙",
                 "文风戊",
                 "设定己",
                 "格式丁",
+                "本轮测试",
+                "模拟记忆",
             ],
         )
         self.assertEqual(demo["stats"]["duplicates"], 1)
@@ -715,7 +728,7 @@ class GuideChecks(unittest.TestCase):
         a = preview({"values": cfg, "messages": ["问题甲"]})
         b = preview({"values": DEFAULTS, "messages": ["问题甲"]})
         self.ordered(
-            a["messages"], ["问题甲", "对话丙", "开场甲", "回忆乙", "设定己", "文风戊"]
+            a["messages"], ["对话丙", "开场甲", "回忆乙", "设定己", "文风戊", "问题甲"]
         )
         self.assertNotIn("格式丁", dumps(a["messages"]))
         self.assertEqual(a["stats"]["b_skipped"], {"custom_d": "手动关闭"})
@@ -748,7 +761,7 @@ class GuideChecks(unittest.TestCase):
             out = preview({"values": cfg, "messages": ["问题甲"]})
             self.ordered(
                 out["messages"],
-                ["开场甲", "回忆乙", "问题甲", "设定己", "对话丙", "格式丁"],
+                ["开场甲", "回忆乙", "设定己", "对话丙", "格式丁", "问题甲"],
             )
             self.assertNotIn("文风戊", dumps(out["messages"]))
             self.assertEqual(out["stats"]["b_skipped"], {"custom_e": "手动关闭"})
@@ -772,8 +785,8 @@ class GuideChecks(unittest.TestCase):
             }
             cfg = config(guide_entries=dumps(obj))
             result = preview({"values": cfg, "messages": ["当前正文"]})
-            self.ordered(result["messages"], ["当前正文", "单段正文"])
-            self.assertIn("guide_" + slot, dumps(result["messages"]))
+            self.ordered(result["messages"], ["单段正文", "当前正文"])
+            self.assertIn("guide_sections", dumps(result["messages"]))
 
     def test_long_guide_entries_reach_preview_intact(self):
         obj = entries()

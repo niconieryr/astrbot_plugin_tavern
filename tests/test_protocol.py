@@ -64,11 +64,17 @@ class ProtocolTests(unittest.TestCase):
         original = deepcopy(h)
         result = p.project(t, h, True)
         self.assertEqual(original, h)
-        self.assertIn("开场白", json.loads(result[3]["content"])["instructions"])
-        self.assertIn("结束语", json.loads(result[-1]["content"])["guide_format"])
+        init = next(
+            json.loads(m["content"])
+            for m in result
+            if m.get("tool_call_id") == "call_init_context_00"
+        )
+        self.assertIn("开场白", dumps(init))
+        # v1.0 15-step order: custom sections sit in init_world before history
+        self.assertIn("结束语", dumps(init))
         self.assertEqual(dumps(result).count("开场白"), 1)
         self.assertEqual(dumps(result).count("结束语"), 1)
-        self.assertEqual(result[-3]["name"], "say")
+        self.assertEqual(result[-3]["name"], "soliumbra_reply")
         payload = json.loads(result[-3]["content"])
         self.assertEqual(
             [v["user_input"] for v in payload["messages"]], ["甲\n\n🐾", "乙", "丙"]
@@ -85,8 +91,13 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(dumps(again).count("甲"), 1)
         self.assertEqual(json.loads(again[-3]["content"])["user_input"], "下回")
         first = p.project(turn(), [prior, user("乙"), answer("好的"), user("丙")], True)
+        first_init = next(
+            json.loads(m["content"])
+            for m in first
+            if m.get("tool_call_id") == "call_init_context_00"
+        )
         self.assertEqual(
-            [r["user_input"] for r in json.loads(first[3]["content"])["messages"]],
+            [r["user_input"] for r in first_init["messages"]],
             ["甲\n\n🐾", "乙"],
         )
         only = p.project(turn(), [prior, user("乙")], True)
@@ -137,7 +148,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(dumps(msgs).count("看这里"), 1)
         self.assertEqual(describe({"contexts": msgs})["media"], 1)
         self.assertEqual(describe({"contexts": msgs})["question"], "看这里")
-        self.assertNotIn("user_input", json.loads(msgs[3]["content"]))
+        init = next(
+            json.loads(m["content"])
+            for m in msgs
+            if m.get("tool_call_id") == "call_init_context_00"
+        )
+        self.assertNotIn("user_input", init)
         self.assertEqual(json.loads(msgs[-2]["content"])["user_input"], "看这里")
         response = dict(
             name="context",
@@ -244,7 +260,12 @@ class ProtocolTests(unittest.TestCase):
         r = Preset().project(t, msgs, True)
         self.assertEqual(msgs, before)
         self.assertEqual(json.loads(r[-1]["content"])["user_input"], marker)
-        self.assertEqual(json.loads(r[3]["content"])["memory_briefing"], [marker])
+        sync_payload = next(
+            json.loads(m["content"])
+            for m in r
+            if m.get("tool_call_id") == "call_sync_final"
+        )
+        self.assertEqual(sync_payload["memory_briefing"], [marker])
         self.assertEqual(t.stats["duplicates"], 1)
         self.assertNotIn(marker, dumps(t.snapshot))
 
@@ -256,8 +277,11 @@ class ProtocolTests(unittest.TestCase):
         r = Preset().project(t, msgs, True)
         self.assertEqual(t.stats["aligned"], 1)
         self.assertEqual(t.stats["recent"], 1)
-        self.assertIn("memory_briefing", dumps(r[3]))
-        self.assertNotIn("试验", dumps(r[4:]))
+        sync_msg = next(
+            m for m in r if m.get("tool_call_id") == "call_sync_final"
+        )
+        self.assertIn("memory_briefing", dumps(sync_msg))
+        self.assertNotIn("试验", dumps([m for m in r if m is not sync_msg]))
         t.original.insert(1, marker)
         Preset().project(t, msgs, True)
         self.assertEqual(t.stats["aligned"], 0)
@@ -270,7 +294,7 @@ class ProtocolTests(unittest.TestCase):
         )
         r = Preset().project(t, [user("排练"), answer("嗯"), user("出门")], True)
         self.assertEqual(list(t.snapshot), ["加急", "普通"])
-        self.assertIn("depth_injections", dumps(r[4]))
+        self.assertIn("depth_injections", dumps(r))
         self.assertIn("director_note", dumps(r[-1]))
         Preset().project(
             t,
@@ -326,17 +350,25 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(t.stats["replayed"], 1)
 
     def test_chapter(self):
+        # v1.0: daily replies never pre-allocate chapter_key or expose chapter.
+        # Background chaptering uses 16-pair threshold (archive="短" at >= 18 pairs).
         p = Preset()
         t = turn(archive="短", summaries="必填")
         msgs = []
-        for i in range(6):
+        for i in range(18):
             msgs.append(user(f"问{i}"))
             p.project(t, msgs, True)
-            self.assertEqual(bool(t.chapter_key), i == 5)
+            self.assertFalse(t.chapter_key)
             self.assertNotIn("chapter", reply_tool(t).parameters["properties"])
-            p.remember(t, f"答{i}", f"小结{i}", "本章简介" if i == 5 else "")
+            p.remember(t, f"答{i}", f"小结{i}", "")
             msgs.append(answer(f"答{i}"))
+        # Next request has 18 completed pairs -> archive="短" archives 16 pairs -> 1 gap batch.
         msgs.append(user("继续"))
+        p.project(t, msgs, True)
+        self.assertEqual(len(t.gaps), 1)
+        # Stored chapter is injected when covering the archived range.
+        batch_key = next(iter(t.gaps))
+        t.chapters[batch_key] = "本章简介"
         r = p.project(t, msgs, True)
         self.assertIn("本章简介", dumps(r))
         self.assertNotIn("小结0", dumps(r))
@@ -376,15 +408,15 @@ class ProtocolTests(unittest.TestCase):
         question = "约定在蓝莓琴房几点集合"
         h = [user("约定"), answer("记得"), user(question)]
         msgs = b.preset.project(t, h, True)
-        self.assertEqual(
-            [m["role"] for m in msgs],
-            ["system", "user"] + ["assistant", "tool"] * 3,
-        )
-        for i in (2, 4, 6):
-            call, response = msgs[i : i + 2]
+        roles = [m["role"] for m in msgs]
+        self.assertEqual(roles[0], "system")
+        self.assertEqual(roles[-1], "tool")
+        paired = [(i, msgs[i : i + 2]) for i in range(len(msgs) - 1) if msgs[i].get("tool_calls")]
+        self.assertEqual(len(paired), 3)
+        for _, (call, response) in paired:
             self.assertEqual(call["tool_calls"][0]["id"], response["tool_call_id"])
         self.assertEqual(
-            msgs[4]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            paired[1][1][0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
             HISTORY_MARKER,
         )
         self.assertEqual(dumps(msgs).count(question), 1)

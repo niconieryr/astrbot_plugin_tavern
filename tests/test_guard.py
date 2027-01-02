@@ -263,13 +263,8 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
                 [v["sender"]["id"] for v in sync["messages"]], ["11", "22", "33"]
             )
             self.assertNotIn("资料块", dumps(sync["messages"]))
-            self.assertNotIn("memory_briefing", sync)
-            base = next(
-                json.loads(m["content"])
-                for m in projected
-                if m.get("tool_call_id") == "call_init_context_00"
-            )
-            self.assertIn("资料块", dumps(base["memory_briefing"]))
+            # v1.0 step 13: auto-recalled memory_briefing lives inside context(sync)
+            self.assertIn("资料块", dumps(sync["memory_briefing"]))
         self.assertEqual(t.tool_names, ["lookup"])
         self.assertEqual([a[0]["sender"]["id"] for a in t.inputs], ["11", "22", "33"])
         for v, _ in t.inputs:

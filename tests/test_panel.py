@@ -248,12 +248,15 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["text"], "桌上")
         self.assertEqual(result["replay"]["text"], "桌上")
         self.assertEqual(result["summary"], "找到吉他。")
-        init = json.loads(result["messages"][3]["content"])
-        self.assertEqual(init["context"], "init_world")
-        self.assertIn("自定义开场", init["instructions"])
-        self.assertIn(
-            "结束", json.loads(result["messages"][-1]["content"])["guide_format"]
+        init = next(
+            json.loads(m["content"])
+            for m in result["messages"]
+            if m.get("tool_call_id") == "call_init_context_00"
         )
+        self.assertEqual(init["context"], "init_world")
+        self.assertIn("自定义开场", json.dumps(init, ensure_ascii=False))
+        # v1.0 15-step order: custom guide sections live in init_world before history
+        self.assertIn("结束", json.dumps(init, ensure_ascii=False))
         self.assertEqual(self.config, DEFAULTS)
         for messages in [[], [""], ["a", "b"], ["a"] * 67]:
             with self.assertRaises(ValueError):

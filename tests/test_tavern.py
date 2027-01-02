@@ -189,7 +189,7 @@ class Fake:
             tools_call_name=[NAME],
             tools_call_args=[
                 {
-                    "text": "<game>"
+                    "game_content": "<game>"
                     + ("自订" if "自订对白" in text else "默认")
                     + "</game>"
                 }
@@ -233,7 +233,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sync", dumps(request["contexts"]))
         self.assertEqual(request["tool_choice"], "required")
         self.assertIn(
-            "summary", request["func_tool"].get_tool(NAME).parameters["required"]
+            "game_content", request["func_tool"].get_tool(NAME).parameters["required"]
         )
         self.assertIs(prepare(c.request.extra_user_content_parts)[0], c)
         previous = a.parts

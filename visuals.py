@@ -321,11 +321,14 @@ def summarize(turn, summary, items=None):
     """Prefer validated structured notes per slot, retaining old tags for missing slots."""
     turn.media_entries = []
     notes = turn.media_notes
-    if not notes or not getattr(notes, "enabled", True):
-        return observations(summary)
     view = turn.playback
     current = view.current if view else []
-    media = getattr(notes, "rows", [])
+    if not notes or not getattr(notes, "enabled", True):
+        if not (current and items):
+            return observations(summary)
+        media = []
+    else:
+        media = getattr(notes, "rows", [])
     if not current and not media:
         return observations(summary)
     found = captions(summary)

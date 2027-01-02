@@ -218,7 +218,12 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any("googleSearch" in t for t in data["tools"]))
             last = {"text": "花开了"}
             if structured:
-                last = {"functionCall": {"name": "say", "args": {"text": "花开了"}}}
+                last = {
+                    "functionCall": {
+                        "name": "soliumbra_reply",
+                        "args": {"game_content": "<game>花开了</game>"},
+                    }
+                }
             if mixed:
                 last = {
                     "functionCall": {

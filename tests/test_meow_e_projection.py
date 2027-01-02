@@ -139,9 +139,10 @@ class MeowProjectionTests(unittest.TestCase):
         self.assertEqual(init_payload["bridge"], "BRIDGE_TEXT")
         self.assertEqual(init_payload["continuation"], "FIXED_CONT")
         self.assertEqual(init_payload["init_end"], "FIXED_INIT_END")
-        # Vertical-bar speaker carries from base into supplement.
+        # Vertical-bar speaker carries from base into supplement (real guide_plan format).
         section_text = init_payload["guide_sections"][0]
-        self.assertIn("[用户]\n跨条用户发言", section_text)
+        self.assertIn('"role": "用户"', section_text)
+        self.assertIn('"content": "跨条用户发言"', section_text)
 
         # 12 Assistant before_sync
         sync_idx = find_context_index(wire_a, "sync")

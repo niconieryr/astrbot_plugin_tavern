@@ -588,6 +588,17 @@ class Tavern(Star):
                         else last,
                         assets=assets,
                     )
+            flow = getattr(turn, "reply_flow", None)
+            if flow is not None:
+                if llm_response is None or llm_response.role == "err":
+                    if not getattr(flow, "interrupted", False):
+                        flow.mark_interrupted()
+                elif hasattr(flow, "sync_delivery_flags"):
+                    flow.sync_delivery_flags()
+                if last:
+                    res = flow.result()
+                    last["has_closing_pair"] = res.has_closing_pair
+                    last["delivery_status"] = dict(res.status_counts)
             if last.get("storage") == "待写入":
                 last["storage"] = "未写入"
             if (
@@ -603,8 +614,6 @@ class Tavern(Star):
                                 self.ledger.save, turn.scope, *turn.pending
                             )
                             last["storage"] = "已写入"
-                            if turn.pending[1].get("chapter"):
-                                turn.gaps.pop(turn.chapter_key, None)
                             self.chapters.submit(
                                 turn.scope,
                                 event.unified_msg_origin,

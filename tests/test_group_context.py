@@ -177,10 +177,14 @@ class ReplayTests(unittest.TestCase):
             tools_call_ids=["fake"],
             tools_call_args=[
                 {
-                    "text": "<think>内部</think><game>八点见</game><comment>备注</comment>",
-                    "summary": "约好时间",
-                    "options": ["甲", "乙"],
-                    "tool_summary": "查到排练时间",
+                    "think_nya": "内部",
+                    "game_content": (
+                        "<game>八点见</game>"
+                        "<comment>备注</comment>"
+                        "<summary>约好时间</summary>"
+                        "<options>甲\n乙</options>"
+                        "<tool_summary>查到排练时间</tool_summary>"
+                    ),
                 }
             ],
         )

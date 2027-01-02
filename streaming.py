@@ -119,6 +119,7 @@ class Batch:
         self.interrupted = False
         self.seen = set()
         self._pos = 0
+        self._collected = False
         self.owner = asyncio.current_task()
 
     def _allowed_media_ids(self):
@@ -237,9 +238,11 @@ class Batch:
                             getattr(fc, "partial_args", None)
                             or getattr(fc, "will_continue", False)
                         ):
+                            self._collected = True
                             self.receive(fc)
                             continue
                         if fc:
+                            self._collected = True
                             self.receive(fc)
                         parts.append(p)
                 elif chunk is None:
@@ -259,18 +262,23 @@ class Batch:
                     if not item.is_chunk:
                         # A provider can switch clients after opening the request.
                         # Still queue any completed calls we did not observe live.
-                        ids = getattr(item, "tools_call_ids", None) or ()
-                        for idx, (name, args) in enumerate(
-                            zip(item.tools_call_name, item.tools_call_args)
-                        ):
-                            cid = ids[idx] if idx < len(ids) and ids[idx] else f"pos_{idx}"
-                            if self.use_new and self.flow is not None:
-                                self.receive(
-                                    SimpleNamespace(name=name, args=args, id=cid),
-                                    call_id=cid,
+                        if not self._collected:
+                            ids = getattr(item, "tools_call_ids", None) or ()
+                            for idx, (name, args) in enumerate(
+                                zip(item.tools_call_name, item.tools_call_args)
+                            ):
+                                cid = (
+                                    ids[idx]
+                                    if idx < len(ids) and ids[idx]
+                                    else f"pos_{idx}"
                                 )
-                            elif name == SAY:
-                                self.accept(args)
+                                if self.use_new and self.flow is not None:
+                                    self.receive(
+                                        SimpleNamespace(name=name, args=args, id=cid),
+                                        call_id=cid,
+                                    )
+                                elif name == SAY:
+                                    self.accept(args)
                         if not self.turn.config.get("intermediate_reply", True):
                             if all(n == self.reply_name for n in item.tools_call_name):
                                 for row in self.rows:

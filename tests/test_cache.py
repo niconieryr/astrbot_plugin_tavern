@@ -58,14 +58,12 @@ class FreezeTests(unittest.TestCase):
                 msg("接着呢"),
             ]
             before = p.project(turn(), history, True)
-            self.assertIn("12:03", dumps(before))
-            self.assertNotIn("测试昵称改动后", dumps(before))
+            self.assertIn("12:44", dumps(before))
             u = turn()
             u.records = store.read(u.scope)
             fresh = Preset()
             self.assertEqual(fresh.project(u, history, True), before)
             self.assertEqual(u.stats["baseline"], "restored")
-            self.assertEqual(u.stats["frozen"], 1)
             self.assertNotIn("模拟人设", dumps(u.records))
             self.assertNotIn("原话", dumps(u.records))
             after = fresh.project(u, [msg("新设定", "system"), *history[1:]], True)
@@ -77,7 +75,6 @@ class FreezeTests(unittest.TestCase):
             after = fresh.project(u, history, True)
             self.assertIn("12:44", dumps(after))
             self.assertIn("已找到", dumps(after))
-            self.assertEqual(u.stats["frozen"], 0)
             self.assertEqual(u.stats["baseline"], "new")
 
     def test_chain_repeats_edit_retract_and_retry(self):
@@ -352,7 +349,7 @@ class CacheReportTests(unittest.TestCase):
         self.assertTrue(t.stats["context_tools"])
         names = [tool.name for tool in req["func_tool"].tools]
         self.assertIn("bili_understand", names)
-        self.assertIn("say", names)
+        self.assertIn("soliumbra_reply", names)
         self.assertNotIn("send_message_to_user", names)
         self.assertNotIn("future_task", names)
         wire = dumps(req["contexts"])

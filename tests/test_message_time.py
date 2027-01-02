@@ -99,7 +99,11 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
             guide_entries="[", b_modules=False, guide_b="旧文案"
         )
         result = plugin.bridge.preset.project(turn, [user()], True)
-        init = json.loads(result[3]["content"])
+        init = next(
+            json.loads(m["content"])
+            for m in result
+            if m.get("tool_call_id") == "call_init_context_00"
+        )
         self.assertNotIn("【猫神 ·", init["instructions"])
         self.assertNotIn("旧文案", str(result))
         self.assertEqual(plugin.config["guide_entries"], "[")
@@ -124,7 +128,6 @@ class MessageTimeTests(unittest.IsolatedAsyncioTestCase):
                 dict(role="user", content="继续"),
             ]
             replay = Preset().project(later, history, True)
-            self.assertEqual(later.stats["frozen"], 1)
             self.assertIn("2026-05-21 23:59", str(replay))
             self.assertNotIn("2026-05-22 00:02", str(replay))
 

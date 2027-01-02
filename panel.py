@@ -181,37 +181,18 @@ def _validate_fixed(fixed):
 
 
 def _validate_guide_entries(raw):
-    """Validate guide_entries including optional _fixed slots (Stage 1 compatible)."""
+    """Validate guide_entries including optional _fixed slots via guides.py."""
     try:
         data = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
         raise ValueError("猫神引导记录无法解析，请检查插件配置。") from None
-    has_fixed = False
     if isinstance(data, dict) and "profiles" in data and isinstance(data["profiles"], list):
         for profile in data["profiles"]:
             if isinstance(profile, dict) and isinstance(profile.get("entries"), dict) and "_fixed" in profile["entries"]:
                 _validate_fixed(profile["entries"]["_fixed"])
-                has_fixed = True
     elif isinstance(data, dict) and "_fixed" in data:
         _validate_fixed(data["_fixed"])
-        has_fixed = True
-    if not has_fixed:
-        active_guide(raw, validate_all=True)
-        return
-    try:
-        active_guide(raw, validate_all=True)
-    except ValueError as exc:
-        # Stage 1 fallback: strip _fixed only on a temporary copy for legacy guides.py
-        if "_fixed" not in str(exc) and "请检查猫神引导的词条和开关" not in str(exc):
-            raise
-        stripped = json.loads(raw)
-        if "profiles" in stripped and isinstance(stripped["profiles"], list):
-            for profile in stripped["profiles"]:
-                if isinstance(profile, dict) and isinstance(profile.get("entries"), dict):
-                    profile["entries"].pop("_fixed", None)
-        else:
-            stripped.pop("_fixed", None)
-        active_guide(json.dumps(stripped, ensure_ascii=False), validate_all=True)
+    active_guide(raw, validate_all=True)
 
 
 def _shim_parse_game_content(text, *, has_tool_results=True, allowed_media_ids=None, impressions=True, strip_period=True):

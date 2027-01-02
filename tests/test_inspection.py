@@ -51,7 +51,11 @@ class Provider:
         return LLMResponse(
             "tool",
             tools_call_name=[NAME],
-            tools_call_args=[dict(text="好", summary="排练")],
+            tools_call_args=[
+                dict(
+                    game_content="<game>好</game><summary>排练</summary><comment>备注</comment>"
+                )
+            ],
             tools_call_ids=["demo"],
             reasoning_content="NEVER",
         )
@@ -121,7 +125,7 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(d["source"], "gemini")
                 self.assertNotIn("NEVER", str(d))
                 self.assertEqual(d["request"]["contents"][0]["parts"][0]["text"], text)
-                self.assertEqual(d["output"]["calls"][0]["args"]["summary"], "排练")
+                self.assertIn("排练", d["output"]["calls"][0]["args"]["game_content"])
                 self.assertEqual(d["output"]["visible"], "好")
         self.b.inspector.pause()
         self.assertTrue(self.b.inspector.get(a))
@@ -155,9 +159,9 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
         t.config.update(summaries="必填", history_clean="深度")
         t.structured = True
         schema = reply_tool(t).parameters
-        self.assertIn("summary", schema["required"])
-        self.assertIn("comment", schema["properties"])
-        self.assertNotIn("comment", schema["required"])
+        self.assertIn("game_content", schema["required"])
+        self.assertIn("think_nya", schema["properties"])
+        self.assertNotIn("chapter", schema["properties"])
         first = self.send_step(t, ["lookup"])
         store = self.b.inspector.store
         before = store.feed()
@@ -170,10 +174,12 @@ class InspectionTests(unittest.IsolatedAsyncioTestCase):
             tools_call_ids=["answer"],
             tools_call_args=[
                 dict(
-                    text="下午见",
-                    summary="约在下午排练",
-                    comment="期待合奏",
-                    tool_summary="查询时间",
+                    game_content=(
+                        "<game>下午见</game>"
+                        "<summary>约在下午排练</summary>"
+                        "<comment>期待合奏</comment>"
+                        "<tool_summary>查询时间</tool_summary>"
+                    )
                 )
             ],
         )

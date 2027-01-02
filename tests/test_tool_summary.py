@@ -38,10 +38,35 @@ def tools():
 
 
 def final(**fields):
+    body = fields.pop("text", "见面吧")
+    parts = [f"<game>{body}</game>"]
+    summary = fields.pop("summary", "")
+    comment = fields.pop("comment", "")
+    if summary:
+        parts.append(f"<summary>{summary}</summary>")
+    if comment or summary:
+        parts.append(f"<comment>{comment or '已收到'}</comment>")
+    ts = fields.pop("tool_summary", "")
+    if ts:
+        parts.append(f"<tool_summary>{ts}</tool_summary>")
+    mn = fields.pop("media_notes", None)
+    if mn:
+        items = []
+        for item in mn:
+            mid = item.get("id", "")
+            inner = []
+            if item.get("recognition"):
+                inner.append(f"<recognition>{item['recognition']}</recognition>")
+            if item.get("description"):
+                inner.append(f"<description>{item['description']}</description>")
+            if item.get("impression"):
+                inner.append(f"<impression>{item['impression']}</impression>")
+            items.append(f'<media id="{mid}">{"".join(inner)}</media>')
+        parts.append(f"<media_notes>{''.join(items)}</media_notes>")
     return LLMResponse(
         "tool",
         tools_call_name=[NAME],
-        tools_call_args=[dict(text="见面吧", **fields)],
+        tools_call_args=[{"game_content": "".join(parts), **fields}],
         tools_call_ids=["abc"],
         tools_call_extra_content={"abc": {"google": {"thought_signature": "c2ln"}}},
     )
@@ -64,8 +89,8 @@ class ToolSummaryTests(unittest.TestCase):
         t = self.capable()
         wire = self.p.project(t, [user("看一下")], True)
         schema = reply_tool(t).parameters
-        self.assertNotIn("media_notes", schema["required"])
-        self.assertIn("media_notes", schema["properties"])
+        self.assertEqual(schema["required"], ["game_content"])
+        self.assertIn("media_notes", schema["properties"]["game_content"]["description"])
         self.assertNotIn("最后写工具摘要时记得按号", dumps(wire))
         t.media_notes.rows.append({"number": 1})
         self.assertEqual(reply_tool(t).parameters, schema)
@@ -81,10 +106,18 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertNotIn("好美", t.media_notes.rows[0]["observation"])
         history = [user("看一下"), assistant("见面吧"), user("再看一次")]
         legacy = "【媒体1】旧版海面【/媒体1】"
-        old = make()
+        old = make(prompt_backend="SillyTavern")
         old.media_notes = SimpleNamespace(rows=[{"number": 1}])
         self.p.project(old, history, True)
-        self.b.complete(old, final(tool_summary=legacy))
+        self.b.complete(
+            old,
+            LLMResponse(
+                "tool",
+                tools_call_name=["say"],
+                tools_call_args=[{"text": "见面吧", "tool_summary": legacy}],
+                tools_call_ids=["old"],
+            ),
+        )
         history.extend([assistant("见面吧"), user("后来呢")])
         with tempfile.TemporaryDirectory() as tmp:
             db = Ledger(Path(tmp) / "db")
@@ -124,8 +157,10 @@ class ToolSummaryTests(unittest.TestCase):
         answer.tools_call_ids.append("last")
         answer.tools_call_args.append(
             {
-                "text": "再见",
-                "media_notes": [{"id": "媒体1", "description": "密码=private"}],
+                "game_content": (
+                    "<game>再见</game>"
+                    '<media_notes><media id="媒体1"><description>密码=private</description></media></media_notes>'
+                ),
             }
         )
         self.b.complete(t, answer)
@@ -146,7 +181,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(declaration, reply_tool(t).parameters)
         self.assertNotIn("tool_summary_request", dumps(out))
         self.assertEqual(t.tool_names, ["search", "recall"])
-        self.assertIn("tool_summary", reply_tool(t).parameters["required"])
+        self.assertEqual(reply_tool(t).parameters["required"], ["game_content"])
         brief = "查询活动场地，" + "首选室内。" * 60 + "记忆查询无匹配。"
         r = final(summary="约好见面", tool_summary=brief)
         self.b.complete(t, r)
@@ -161,7 +196,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(nxt.stats["replayed"], 1)
         self.assertEqual(dumps(replay).count(brief), 1)
         self.assertNotIn("原始返回", dumps(replay))
-        self.assertIn("tool_summary", reply_tool(nxt).parameters["required"])
+        self.assertEqual(reply_tool(nxt).parameters["required"], ["game_content"])
         self.assertEqual(nxt.tool_names, [])
         nxt.config["tool_budget"] = 1
         capped = self.p.project(nxt, history, True)
@@ -176,10 +211,14 @@ class ToolSummaryTests(unittest.TestCase):
             nxt = make(tool_budget=0)
             nxt.records = db.read(t.scope)
             restored = Preset().project(nxt, [history[0], *history[-2:]], True)
+            replayed_call = next(
+                m["tool_calls"][0]
+                for m in restored
+                if m.get("tool_calls")
+                and m["tool_calls"][0]["function"]["name"] == NAME
+            )
             self.assertEqual(
-                json.loads(restored[4]["tool_calls"][0]["function"]["arguments"])[
-                    "tool_summary"
-                ],
+                json.loads(replayed_call["function"]["arguments"])["tool_summary"],
                 brief,
             )
             self.assertEqual(nxt.stats["tool_summaries"], 1)
@@ -229,12 +268,17 @@ class ToolSummaryTests(unittest.TestCase):
                 )
                 replay = self.p.project(nxt, history, True)
                 if structured:
-                    reply = json.loads(
-                        replay[4]["tool_calls"][0]["function"]["arguments"]
+                    replayed_call = next(
+                        m["tool_calls"][0]
+                        for m in replay
+                        if m.get("tool_calls")
+                        and m["tool_calls"][0]["function"]["name"] == NAME
                     )
+                    reply = json.loads(replayed_call["function"]["arguments"])
+                    self.assertEqual(reply["game_content"], "<game>见面吧</game>")
                 else:
-                    reply = json.loads(replay[2]["content"])["say"]
-                self.assertEqual(reply["text"], "见面吧")
+                    reply = json.loads(replay[2]["content"])["soliumbra_reply"]
+                    self.assertEqual(reply["game_content"], "<game>见面吧</game>")
                 self.assertEqual("tool_summary" in reply, budget == 0)
                 self.assertEqual(nxt.stats["matched"], 1)
                 wire = dumps(replay)
@@ -270,8 +314,14 @@ class ToolSummaryTests(unittest.TestCase):
         batch[0]["content"] = [{"type": "think", "think": "保密"}]
         history = [user("问题"), *batch, assistant("结论"), user("继续")]
         out = self.p.project(make(), history, True)
-        reply = json.loads(out[4]["tool_calls"][0]["function"]["arguments"])
-        self.assertEqual(reply, {"text": "结论"})
+        replayed_call = next(
+            m["tool_calls"][0]
+            for m in out
+            if m.get("tool_calls")
+            and m["tool_calls"][0]["function"]["name"] == NAME
+        )
+        reply = json.loads(replayed_call["function"]["arguments"])
+        self.assertEqual(reply, {"game_content": "<game>结论</game>"})
         self.assertNotIn("保密", dumps(out))
 
     def test_steer_and_legacy(self):
@@ -291,7 +341,7 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(dumps(out).count("原始返回"), 180)
         self.assertEqual(
             reply_tool(t).parameters["required"],
-            ["text", "tool_summary", "chapter"],
+            ["game_content"],
         )
         self.b.complete(t, final())
         self.assertEqual(t.steps[-1]["tool_summary_chars"], 0)
@@ -300,17 +350,28 @@ class ToolSummaryTests(unittest.TestCase):
             make(), [*msgs, assistant("见面吧"), user("下一题")], True
         )
         self.assertNotIn("原始返回", dumps(later))
-        self.assertIn("mentions", json.loads(later[3]["content"])["messages"][0])
+        later_init = next(
+            json.loads(m["content"])
+            for m in later
+            if m.get("tool_call_id") == "call_init_context_00"
+        )
+        self.assertIn("mentions", later_init["messages"][0])
         self.assertNotIn("tool_history", dumps(later))
 
     def test_b_media_reaction_follows_budget_but_not_the_native_index(self):
-        t = make()
+        # Legacy say bracket-tag format compatibility
+        t = make(prompt_backend="SillyTavern")
         t.media_notes = SimpleNamespace(enabled=True, rows=[{"number": 1}])
         self.p.project(t, [user("听一下")], True)
+        t.stats["media_guide"] = True
         fact = "【媒体1】雨停了。【/媒体1】"
         reaction = "【媒体1感受】突然安静下来很舒服。【/媒体1感受】"
-        r = final(tool_summary=fact + reaction)
-        r.tools_call_args[0]["text"] += reaction
+        r = LLMResponse(
+            "tool",
+            tools_call_name=["say"],
+            tools_call_args=[{"text": "见面吧" + reaction, "tool_summary": fact + reaction}],
+            tools_call_ids=["m1"],
+        )
         self.b.complete(t, r)
         self.assertEqual(r.completion_text, "见面吧")
         self.assertEqual(t.media_summary, fact)
@@ -329,13 +390,18 @@ class ToolSummaryTests(unittest.TestCase):
         self.assertEqual(t.pending[1]["tool_summary"], fact + reaction)
 
     def test_direct_media_uses_same_summary_without_a_tool_call(self):
-        t = make()
+        # Legacy say bracket-tag format compatibility
+        t = make(prompt_backend="SillyTavern")
         t.media_notes = SimpleNamespace(rows=[{"number": 1}])
         self.p.project(t, [user("看一下")], True)
         self.assertFalse(t.tool_names)
         brief = "【媒体1】窗外在下雨。【/媒体1】"
-        r = final(tool_summary=brief)
-        r.tools_call_args[0]["text"] = "下雨了。" + brief
+        r = LLMResponse(
+            "tool",
+            tools_call_name=["say"],
+            tools_call_args=[{"text": "下雨了。" + brief, "tool_summary": brief}],
+            tools_call_ids=["m2"],
+        )
         self.b.complete(t, r)
         self.assertEqual(r.completion_text, "下雨了")
         self.assertEqual(t.pending[1]["tool_summary"], brief)

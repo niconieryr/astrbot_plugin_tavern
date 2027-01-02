@@ -86,16 +86,14 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
     def test_expression_schema_only_for_bound_chat(self):
         other = self.turn(self.event(peer="55555"))
         original = reply_tool(other).parameters
+        self.assertIn("game_content", original["required"])
         self.assertNotIn("emotion", original["properties"])
         turn = self.turn(self.event())
         schema = reply_tool(turn).parameters
-        self.assertIn("emotion", schema["required"])
-        self.assertIn("emotion", schema["propertyOrdering"])
-        field = schema["properties"]["emotion"]
-        self.assertEqual(
-            field["enum"], ["neutral", "happy", "sad", "shy", "surprise", "angry"]
-        )
-        self.assertIn("每条消息独立选择", field["description"])
+        # v1.0: soliumbra_reply carries per-bubble emotions via <game emotion="...">
+        self.assertIn("game_content", schema["required"])
+        self.assertIn("emotion", schema["properties"]["game_content"]["description"])
+        self.assertNotIn("emotion", schema["properties"])
         self.assertEqual(reply_tool(other).parameters, original)
 
     async def test_streamed_expressions_follow_say_not_keywords(self):
@@ -126,10 +124,10 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(bridge.close)
         reply = LLMResponse(
             "tool",
-            tools_call_name=["say", "say"],
+            tools_call_name=["soliumbra_reply", "soliumbra_reply"],
             tools_call_args=[
-                dict(text="诶？", emotion="surprise"),
-                dict(text="才没有。", emotion="shy"),
+                dict(game_content='<game emotion="surprise">诶？</game>'),
+                dict(game_content='<game emotion="shy">才没有。</game>'),
             ],
             tools_call_ids=["a", "b"],
         )

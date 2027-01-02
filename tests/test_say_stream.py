@@ -488,7 +488,8 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
             tools_text = str(wire.get("tools"))
-            markers = ["起点甲", "起点乙", "问一下", "起点丙", "末尾丁"]
+            # v1.0 15-step order: summon/bridge (04-06) -> custom sections/format (09) -> current input (11/13)
+            markers = ["起点甲", "起点乙", "起点丙", "末尾丁", "问一下"]
             for token in markers:
                 self.assertEqual(text.count(token), 1)
             offsets = [text.index(token) for token in markers]
