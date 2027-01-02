@@ -188,6 +188,42 @@ class ReplyCodecTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(bad_game.to_dict(), ensure_ascii=False))
         self.assertIn("malformed_tag", [i.code for i in bad_game.issues])
 
+    def test_r6_r7_r8_malformed_closing_tags_and_whitespace_control(self):
+        # R6: malformed </think_nya broken> must NOT pop <think_nya>; keep PRIVATE isolated.
+        r6 = parse_game_content(
+            "<think_nya>草稿</think_nya broken><game>PRIVATE</game></think_nya><game>公开</game>"
+        )
+        self.assertEqual([b.text for b in r6.bubbles], ["公开"])
+        self.assertNotIn("PRIVATE", json.dumps(r6.to_dict(), ensure_ascii=False))
+        self.assertIn("malformed_tag", [i.code for i in r6.issues])
+
+        # R7: malformed </game broken> must NOT close <game>.
+        r7 = parse_game_content("<game>不完整</game broken>")
+        self.assertEqual(r7.bubbles, [])
+        self.assertIn("malformed_tag", [i.code for i in r7.issues])
+        self.assertIn("unclosed_tag", [i.code for i in r7.issues])
+
+        # R8: malformed </summary broken> must NOT close <summary> or satisfy closing pair.
+        r8 = parse_game_content(
+            "<game>回复</game><summary>摘要</summary broken><comment>留言</comment>"
+        )
+        self.assertEqual([b.text for b in r8.bubbles], ["回复"])
+        self.assertEqual(r8.summary, "")
+        self.assertFalse(r8.has_closing_pair)
+        self.assertIn("malformed_tag", [i.code for i in r8.issues])
+        self.assertIn("unclosed_tag", [i.code for i in r8.issues])
+
+        # Positive control: closing tags with trailing whitespace remain valid.
+        ws = parse_game_content(
+            "<think_nya>草稿</think_nya  ><game>公开 </game >"
+            "<summary>摘要</summary ><comment>留言\t</comment\n>"
+        )
+        self.assertEqual([b.text for b in ws.bubbles], ["公开"])
+        self.assertTrue(ws.has_closing_pair)
+        self.assertEqual(ws.summary, "摘要")
+        self.assertEqual(ws.comment, "留言")
+        self.assertNotIn("malformed_tag", [i.code for i in ws.issues])
+
     def test_t07_media_duplicate_unknown_missing_desc_and_impressions(self):
         xml = (
             "<game>收到</game>"
