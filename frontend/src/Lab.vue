@@ -63,7 +63,7 @@ function parts(r) {
           ? m.tool_call_id === 'call_sync_final'
             ? '末尾同步'
             : '初始设定'
-          : m.name === 'say' && !m.tool_call_id?.startsWith('call_hist_')
+          : (m.name === 'say' || m.name === 'soliumbra_reply') && !m.tool_call_id?.startsWith('call_hist_')
             ? '消息记录'
             : '下一条用户消息'
       put(label + ' · ' + m.name, parse(m.content))
@@ -272,27 +272,52 @@ watch([run, () => ui.previewTab], () => {
               {{ m.base ? guideLabels[m.slot] : m.title }}<small>{{ run.stats.b_skipped[m.id] }} ↗</small>
             </button>
           </details>
-          <h3>QQ 显示</h3>
-          <pre>{{ run.text || '（空）' }}</pre>
+          <h3>QQ 公开气泡（{{ (run.bubbles || []).length }} 条）</h3>
+          <template v-if="run.bubbles?.length">
+            <pre v-for="b in run.bubbles" :key="b.index">#{{ b.index + 1 }}{{ b.emotion ? ' [' + b.emotion + ']' : '' }} {{ b.text }}</pre>
+          </template>
+          <pre v-else>{{ run.text || '（空）' }}</pre>
+          <p class="hint" v-if="run.structured">
+            收尾配对：{{ run.has_closing_pair ? '完整（summary + comment）' : '未闭合' }}
+            <template v-if="run.stubbed?.length"> · 预览解析替身：{{ run.stubbed.join('、') }}</template>
+          </p>
+          <details v-if="run.issues?.length">
+            <summary>解析提示（{{ run.issues.length }}）</summary>
+            <pre>{{ stringify(run.issues) }}</pre>
+          </details>
+          <h3>清洗后历史（{{ run.stats.history_clean }}）</h3>
+          <pre>{{ run.cleaned_history || '（空）' }}</pre>
           <h3>模型历史回放 · {{ run.stats.history_clean }}</h3>
           <pre>{{ run.replay }}</pre>
           <template v-if="run.summary"
-            ><h3>提取的小总结</h3>
+            ><h3>提取的小总结（{{ Array.from(run.summary).length }} 字 / 上限 300）</h3>
             <pre>{{ run.summary }}</pre>
+          </template>
+          <template v-if="run.media_notes?.length"
+            ><h3>媒体记录（{{ run.media_notes.length }} 条）</h3>
+            <pre>{{ stringify(run.media_notes) }}</pre>
           </template>
           <button class="link" @click="go('policy', 'budget')">调整清洗与预算 →</button>
         </template>
         <template v-else-if="ui.previewTab === 'parts'">
-          <h2>请求分段</h2>
-          <details v-for="(row, i) in parts(run)" :key="i">
-            <summary>{{ i + 1 }}　{{ row.name }}</summary>
-            <pre>{{ row.text }}</pre>
-          </details>
+          <h2>请求分段（01～15 位置与来源）</h2>
+          <template v-if="run.positions?.length">
+            <details v-for="pos in run.positions" :key="pos.index">
+              <summary>{{ pos.step }}　{{ pos.label }} <small class="hint">· {{ pos.source }}</small></summary>
+              <pre>{{ stringify(pos.text) }}</pre>
+            </details>
+          </template>
+          <template v-else>
+            <details v-for="(row, i) in parts(run)" :key="i">
+              <summary>{{ i + 1 }}　{{ row.name }}</summary>
+              <pre>{{ row.text }}</pre>
+            </details>
+          </template>
         </template>
         <template v-else-if="ui.previewTab === 'tools'">
           <h3>上下文工具 · context</h3>
           <pre>{{ run.context_schema || '本次未启用' }}</pre>
-          <h3>回复工具 · say · {{ run.choice }}</h3>
+          <h3>回复工具 · {{ run.schema ? 'soliumbra_reply' : '未启用' }} · {{ run.choice }}</h3>
           <pre>{{ run.schema || '本次未启用' }}</pre>
         </template>
         <Report v-else-if="ui.previewTab === 'budget'" :result="run" />

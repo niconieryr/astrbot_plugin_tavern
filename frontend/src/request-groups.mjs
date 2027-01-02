@@ -170,6 +170,7 @@ export function toolTitle(name, mode) {
     return '光绘画室'
   }
   const titles = {
+    soliumbra_reply: '发送消息',
     say: '发送消息',
     image_search: '搜狗搜图',
     image_extract: '网页取图',

@@ -23,6 +23,10 @@ import {
   simulate,
   patch,
   patchBase,
+  patchFixed,
+  orderSteps,
+  fixedSlotKeys,
+  fixedSlotLabels,
   ask,
   enter,
   addEntry,
@@ -571,7 +575,35 @@ function follow() {
       <button class="guide-create" @click="add(section)">
         <Ico name="plus" />添加补充词条
       </button>
-      <p class="hint">聊天记录之后依次注入{{ sections.map((s) => s.name).join(' → ') }}。只发送正文。</p>
+      <p class="hint">自定义大类位于近期历史之前（init_world 09～10），依次注入 {{ sections.map((s) => s.name).join(' → ') || '（空）' }}。只发送正文，保存后下一轮完整重建。</p>
+      <details class="fixed-slots">
+        <summary>固定槽位（01～14 · 留空省略）</summary>
+        <div class="stack" style="margin-top: 8px">
+          <div v-for="slot in fixedSlotKeys" :key="slot" class="setting">
+            <div class="row">
+              <label :for="'fixed-' + slot">{{ fixedSlotLabels[slot] }} <small class="muted">({{ slot }})</small></label>
+              <label class="inline">
+                启用
+                <input
+                  type="checkbox"
+                  role="switch"
+                  :disabled="!(edits._fixed?.[slot]?.text || '').trim()"
+                  :checked="edits._fixed?.[slot]?.enabled !== false"
+                  @change="patchFixed(slot, { enabled: $event.target.checked })"
+                />
+              </label>
+            </div>
+            <textarea
+              :id="'fixed-' + slot"
+              rows="2"
+              spellcheck="false"
+              :value="edits._fixed?.[slot]?.text || ''"
+              :placeholder="'填写「' + fixedSlotLabels[slot] + '」，留空不注入'"
+              @input="patchFixed(slot, { text: $event.target.value })"
+            />
+          </div>
+        </div>
+      </details>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
@@ -684,7 +716,14 @@ function follow() {
           <p v-if="!lines.length">填写正文后可预览。</p>
         </template>
         <template v-else>
-          <p class="hint">按发送顺序显示正文。分类和词条标题仅供定位，自动注入内容以当轮资料为准。</p>
+          <p class="hint">按 01～15 组装顺序显示。分类、词条标题和编号仅供本地管理，绝不注入模型可见文本。</p>
+          <details class="guide-inject" open>
+            <summary><strong>组装顺序（01～15）</strong></summary>
+            <div v-for="item in orderSteps" :key="item.step" class="row wrap" style="padding: 2px 0">
+              <span><span class="number">{{ item.step }}</span> {{ item.label }}</span>
+              <small class="hint">{{ item.source }}</small>
+            </div>
+          </details>
           <div class="guide-step" v-for="(slot, i) in slots" :key="slot">
             <button class="plain guide-step-name" @click="select(slot)">
               <span class="number">{{ String(i + 1).padStart(2, '0') }}</span

@@ -1,5 +1,40 @@
 // Defaults for profiles saved before editable sections. JSON object order may vary.
 export const slots = ['summon', 'bridge', 'role', 'intimacy', 'style', 'extra', 'format']
+export const fixedSlots = [
+  'system_extra',
+  'startup',
+  'opening',
+  'continuation',
+  'init_end',
+  'before_sync',
+  'sync_end',
+]
+export const fixedLabels = {
+  system_extra: '系统补充',
+  startup: '启动消息',
+  opening: '开场引导',
+  continuation: '继续对话引导',
+  init_end: '初始收尾',
+  before_sync: '末尾引导',
+  sync_end: '当轮补充',
+}
+export const defaultOrderSteps = [
+  { step: '01', slot: 'system_extra', role: 'system', label: '系统协议与补充', source: '插件协议 + 可编辑 system_extra' },
+  { step: '02', slot: 'startup', role: 'user', label: '启动消息', source: '可编辑 startup' },
+  { step: '03', slot: 'opening', role: 'assistant', label: '开场引导', source: '可编辑 opening' },
+  { step: '04', slot: 'summon', role: 'init_world', label: '召唤术', source: '固定位置 summon（最多一条）' },
+  { step: '05', slot: 'persona', role: 'init_world', label: '人设与常驻背景', source: '自动注入（人设、示例、常驻背景）' },
+  { step: '06', slot: 'bridge', role: 'init_world', label: '衔接', source: '固定位置 bridge（最多一条）' },
+  { step: '07', slot: 'archive', role: 'init_world', label: '群资料、初始行动与归档', source: '自动注入（群背景、群友、阶段总结/归档摘录）' },
+  { step: '08', slot: 'continuation', role: 'init_world', label: '继续对话引导', source: '可编辑 continuation' },
+  { step: '09', slot: 'sections', role: 'init_world', label: '自定义大类', source: '按自定义顺序输出启用正文与补充词条（位于历史前）' },
+  { step: '10', slot: 'init_end', role: 'init_world', label: '初始收尾', source: '可编辑 init_end' },
+  { step: '11', slot: 'history', role: 'history', label: '近期历史与下一条输入', source: '自动注入（清洗后历史 + 说话人/引用/提及/媒体/工具摘要）' },
+  { step: '12', slot: 'before_sync', role: 'assistant', label: '末尾引导', source: '可编辑 before_sync' },
+  { step: '13', slot: 'sync', role: 'sync', label: '同步区', source: '自动注入（时间、动态群状态、自动记忆与线索、临时提醒）' },
+  { step: '14', slot: 'sync_end', role: 'sync', label: '当轮补充', source: '可编辑 sync_end' },
+  { step: '15', slot: 'current', role: 'current', label: '当前交互', source: '真实工具调用、结果、追加消息与回复' },
+]
 export const single = (slot) => slot === 'summon' || slot === 'bridge'
 export const afterChat = slots.filter((slot) => !single(slot))
 export const sectionsOf = (edits, labels) =>
@@ -140,9 +175,21 @@ function readEntries(obj) {
       format,
     }
   }
+  if ('_fixed' in obj) {
+    if (!record(obj._fixed)) return null
+    for (const [slot, item] of Object.entries(obj._fixed)) {
+      if (
+        !fixedSlots.includes(slot) ||
+        !record(item) ||
+        typeof item.text !== 'string' ||
+        ('enabled' in item && typeof item.enabled !== 'boolean') ||
+        Object.keys(item).some((key) => !['text', 'enabled'].includes(key))
+      ) return null
+    }
+  }
   const pending = new Set()
   for (const [id, entry] of Object.entries(obj)) {
-    if (id === '_layout' || id === '_bases' || id === '_sections') continue
+    if (id === '_layout' || id === '_bases' || id === '_sections' || id === '_fixed') continue
     if (
       !/^custom_[a-z0-9_]{1,48}$/.test(id) ||
       !record(entry) ||
@@ -159,6 +206,21 @@ function readEntries(obj) {
     for (const id of ids) if (!pending.delete(id)) return null
   }
   return pending.size ? null : obj
+}
+
+export function withFixed(edits, slot, value) {
+  if (!fixedSlots.includes(slot)) return edits
+  const fixed = { ...edits._fixed }
+  if (value?.text) {
+    const item = { text: value.text }
+    if (value.enabled === false) item.enabled = false
+    fixed[slot] = item
+  } else {
+    delete fixed[slot]
+  }
+  const next = { ...edits, _fixed: fixed }
+  if (!Object.keys(fixed).length) delete next._fixed
+  return next
 }
 
 export function withBase(edits, slot, value) {
@@ -252,6 +314,19 @@ export function guideDiff(defaults, original, edits, apply) {
   const moved = all.filter((s) => slotIds(saved, s).join() !== slotIds(next, s).join())
   const changes = []
   const describeBase = (value) => value ? (value.enabled === false ? '（关闭）\n' : '') + value.text : ''
+  for (const slot of fixedSlots) {
+    const before = original._fixed?.[slot]
+    const after = edits._fixed?.[slot]
+    if (before?.text === after?.text && (before?.enabled ?? true) === (after?.enabled ?? true))
+      continue
+    changes.push({
+      key: 'fixed:' + slot,
+      name: fixedLabels[slot] + ' · 固定槽位',
+      before: describeBase(before),
+      after: describeBase(after),
+      undo: () => apply(withFixed(edits, slot, before)),
+    })
+  }
   for (const slot of order) {
     if (!(slot in oldLabels)) continue
     const before = original._bases?.[slot]

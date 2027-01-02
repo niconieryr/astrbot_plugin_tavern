@@ -5,9 +5,17 @@ import json
 from .guides import AFTER_CHAT, SLOTS
 
 FIELDS = {
+    "system_extra": "系统补充",
+    "startup": "启动消息",
+    "opening": "开场引导",
+    "summon": "召唤术",
     "instructions": "初始设定",
+    "bridge": "衔接",
+    "first_input": "初始行动",
+    "continuation": "继续对话引导",
     "guide_history": "聊天记录之前",
-    "guide_sections": "聊天记录后的引导",
+    "guide_sections": "自定义大类（历史前）",
+    "init_end": "初始收尾",
     **{f"guide_{slot}": SLOTS[slot] for slot in AFTER_CHAT},
     "guide_rules": "猫神引导对白",
     "archived_chapters": "历史归档",
@@ -22,16 +30,18 @@ FIELDS = {
     "tool_summary": "工具摘要",
     "summary": "小总结",
     "chapter": "阶段总结",
+    "before_sync": "末尾引导",
     "memory_briefing": "临时记忆",
     "current_time": "当前时间",
     "live_d0_directives": "当轮提醒",
-    "chapter_request": "归档指令",
+    "chapter_request": "归档指令（旧）",
     "director_note": "当轮指令",
     "live_rules": "实时规则",
     "live_world_state": "实时背景",
     "plugin_context": "插件资料",
     "memory_clues": "记忆线索",
     "bot_mentions": "提及",
+    "sync_end": "当轮补充",
 }
 
 
@@ -126,10 +136,28 @@ def compare(previous, current):
     bases = [extract(rows, "初始设定") for rows in (rows_a, rows_b)]
     if any(bases):
         checks["base"] = [
-            (p.get("instructions"), p.get("guide_rules"), p.get("guide_history"))
+            (
+                p.get("summon"),
+                p.get("instructions"),
+                p.get("bridge"),
+                p.get("continuation"),
+                p.get("guide_rules"),
+                p.get("guide_history"),
+                p.get("guide_sections"),
+                p.get("init_end"),
+            )
             for p in bases[0]
         ] == [
-            (p.get("instructions"), p.get("guide_rules"), p.get("guide_history"))
+            (
+                p.get("summon"),
+                p.get("instructions"),
+                p.get("bridge"),
+                p.get("continuation"),
+                p.get("guide_rules"),
+                p.get("guide_history"),
+                p.get("guide_sections"),
+                p.get("init_end"),
+            )
             for p in bases[1]
         ]
         checks["archive"] = [p.get("archived_chapters") for p in bases[0]] == [
