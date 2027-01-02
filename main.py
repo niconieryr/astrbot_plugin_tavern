@@ -487,6 +487,9 @@ class Tavern(Star):
                     turn.records, turn.chapters = await asyncio.to_thread(
                         self.ledger.load, turn.scope
                     )
+                    turn.skipped = await asyncio.to_thread(
+                        self.ledger.skips, turn.scope
+                    )
             except Exception as exc:
                 logger.warning(
                     "酒馆摘要读取失败，沿用可见历史 (%s)", type(exc).__name__
@@ -599,6 +602,24 @@ class Tavern(Star):
                     res = flow.result()
                     last["has_closing_pair"] = res.has_closing_pair
                     last["delivery_status"] = dict(res.status_counts)
+                else:
+                    res = flow.result()
+                if (
+                    (res.interrupted or res.delivery_failed)
+                    and turn.pending
+                    and len(turn.pending) > 1
+                    and isinstance(turn.pending[1], dict)
+                ):
+                    note = turn.pending[1]
+                    note["summary"] = ""
+                    extras = note.get("extras")
+                    if isinstance(extras, dict):
+                        extras.pop("comment", None)
+                        extras.pop("options", None)
+                        if not extras:
+                            note.pop("extras", None)
+                    if last:
+                        last["summary_chars"] = 0
             if last.get("storage") == "待写入":
                 last["storage"] = "未写入"
             if (

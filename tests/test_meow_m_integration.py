@@ -2,12 +2,17 @@
 
 import copy
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from astrbot.api.provider import LLMResponse
-from astrbot_plugin_tavern.preset import Preset, Turn, dumps
+from astrbot_plugin_tavern.ledger import Ledger
+from astrbot_plugin_tavern.main import TURN, Tavern
+from astrbot_plugin_tavern.preset import Preset, Turn, digest, dumps
+from astrbot_plugin_tavern.reply_flow import ReplyFlow
 from astrbot_plugin_tavern.streaming import Batch, Delivery
 
 
@@ -221,3 +226,122 @@ class MeowMIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("<summary>" in gc, expect_summary, (tool_name, level))
                 self.assertEqual("<comment>" in gc, expect_comment, (tool_name, level))
                 self.assertEqual("<options>" in gc, expect_options, (tool_name, level))
+
+    async def test_tavern_prepare_loads_ledger_skips_for_32_pair_history(self):
+        """(a) Tavern.prepare populates turn.skipped so cleared legacy 1-12 stays blocked."""
+        import asyncio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Ledger(Path(tmp) / "notes.sqlite3")
+            history = [
+                {"role": role, "content": f"{role}-{i}"}
+                for i in range(32)
+                for role in ("user", "assistant")
+            ] + [{"role": "user", "content": "第33句"}]
+            cid = "cid_skip"
+            bot = "901"
+            origin = "demo:GroupMessage:456"
+            scope = digest("mode_" + digest(bot, origin), cid)
+            keys = [digest(scope, f"user-{i}", f"assistant-{i}") for i in range(12)]
+            legacy_12 = digest(keys)
+            db.clear(scope, [legacy_12])
+
+            provider = SimpleNamespace(provider_config={})
+            context = Mock()
+            context.get_using_provider_async = AsyncMock(return_value=provider)
+            context.get_config.return_value = {"provider_settings": {}}
+            plugin = SimpleNamespace(
+                current=AsyncMock(return_value=("开启", "", "猫神引导")),
+                bridge=SimpleNamespace(start=Mock(return_value=True)),
+                context=context,
+                config={"ledger": True, "archive": "高", "chapters": True},
+                ledger=db,
+                lock=asyncio.Lock(),
+            )
+            event = Mock(
+                message_obj=SimpleNamespace(raw_message={}, timestamp=1000, group=None),
+                unified_msg_origin=origin,
+            )
+            event.get_extra.return_value = None
+            event.get_platform_name.return_value = "aiocqhttp"
+            event.get_self_id.return_value = bot
+            event.get_group_id.return_value = "456"
+            event.get_sender_id.return_value = "123"
+            event.get_sender_name.return_value = "小雨"
+            event.get_messages.return_value = []
+            req = SimpleNamespace(
+                conversation=SimpleNamespace(cid=cid),
+                extra_user_content_parts=[],
+                contexts=[],
+            )
+            await Tavern.prepare(plugin, event, req)
+            name, turn = event.set_extra.call_args.args
+            self.assertEqual(name, TURN)
+            self.assertIn(legacy_12, turn.skipped)
+
+            Preset().project(turn, history, True)
+            self.assertEqual(turn.gaps, {})
+
+    async def test_tavern_finish_voids_candidate_notes_on_delivery_failure(self):
+        """(b) Tavern.finish must not persist stale XYZ summary/comment/options after failure."""
+        import asyncio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Ledger(Path(tmp) / "notes.sqlite3")
+            flow = ReplyFlow()
+            req_id = flow.begin_request()
+            flow.complete_call(
+                "call_1",
+                {
+                    "game_content": (
+                        "<game>第一句</game>"
+                        "<game>第二句XYZ</game>"
+                        "<summary>候选总结XYZ</summary>"
+                        "<comment>候选留言XYZ</comment>"
+                        "<options>候选选项XYZ</options>"
+                    )
+                },
+                tool_name="soliumbra_reply",
+                request_id=req_id,
+            )
+            # Mark first sent, second failed
+            flow.bubbles[0]["status"] = "sent"
+            flow.bubbles[1]["status"] = "failed"
+
+            last = {"storage": "待写入", "summary_chars": 7}
+            turn = Turn({"ledger": True}, "scope_fail", {}, [], "cid_fail", None)
+            turn.reply_flow = flow
+            turn.steps = [last]
+            turn.pending = (
+                "row_fail",
+                {
+                    "state": {},
+                    "summary": "候选总结XYZ",
+                    "extras": {"comment": "候选留言XYZ", "options": "候选选项XYZ"},
+                },
+            )
+            save_mock = Mock(wraps=db.save)
+            plugin = SimpleNamespace(
+                lock=asyncio.Lock(),
+                ledger=SimpleNamespace(save=save_mock),
+                chapters=SimpleNamespace(submit=Mock()),
+                bridge=SimpleNamespace(finish=Mock()),
+                record=Mock(),
+            )
+            event = Mock(unified_msg_origin="demo:FriendMessage:1")
+            event.get_extra.return_value = turn
+            event.get_self_id.return_value = "901"
+
+            await Tavern.finish(
+                plugin,
+                event,
+                None,
+                SimpleNamespace(role="assistant", completion_text="第一句"),
+            )
+            save_mock.assert_called_once()
+            self.assertFalse(last["has_closing_pair"])
+            self.assertEqual(last["summary_chars"], 0)
+            saved = db.read("scope_fail")["row_fail"]
+            self.assertEqual(saved["summary"], "")
+            self.assertNotIn("extras", saved)
+            self.assertNotIn("XYZ", dumps(saved))
