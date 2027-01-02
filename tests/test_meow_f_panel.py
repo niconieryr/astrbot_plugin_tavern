@@ -241,3 +241,42 @@ class MeowFPanelTests(unittest.TestCase):
             )
             self.assertEqual(view["question"], "你好")
             self.assertEqual(view["sender"], "小雨")
+
+    def test_preview_single_annotations_v1_1_and_no_shim(self):
+        only_summary = "<game>收到啦</game><summary>仅总结内容</summary>"
+        only_comment = "<game>收到啦</game><comment>仅留言内容</comment>"
+
+        # Single summary: minimal keeps (if summaries enabled), standard/deep omit, closing_pair False
+        for level, summaries, expect_sum in (
+            ("轻度", "可选", True),
+            ("轻度", "关闭", False),
+            ("标准", "可选", False),
+            ("深度", "可选", False),
+        ):
+            res = preview(
+                {
+                    "values": {**DEFAULTS, "structured": True, "history_clean": level, "summaries": summaries},
+                    "messages": ["hi"],
+                    "output": only_summary,
+                }
+            )
+            self.assertEqual(res["stubbed"], [])
+            self.assertFalse(res["has_closing_pair"])
+            self.assertEqual("<summary>仅总结内容</summary>" in res["cleaned_history"], expect_sum)
+            self.assertEqual("summary" in res["replay"], expect_sum)
+            self.assertNotIn("<comment>", res["cleaned_history"])
+
+        # Single comment: minimal/standard keep, deep omits, closing_pair False
+        for level, expect_cmt in (("轻度", True), ("标准", True), ("深度", False)):
+            res = preview(
+                {
+                    "values": {**DEFAULTS, "structured": True, "history_clean": level},
+                    "messages": ["hi"],
+                    "output": only_comment,
+                }
+            )
+            self.assertEqual(res["stubbed"], [])
+            self.assertFalse(res["has_closing_pair"])
+            self.assertEqual("<comment>仅留言内容</comment>" in res["cleaned_history"], expect_cmt)
+            self.assertEqual("comment" in res["replay"], expect_cmt)
+            self.assertNotIn("<summary>", res["cleaned_history"])

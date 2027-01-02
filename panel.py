@@ -8,9 +8,15 @@ import re
 from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request, stream_response
 
+from .guide_plan import FIXED_SLOTS
 from .guides import INJECTIONS, SLOTS, active_guide
 from .dialogue_card import MOODS
 from .clean import visible, history_extras
+from .reply_codec import (
+    SUMMARY_MAX_LEN,
+    format_replay_content,
+    parse_game_content,
+)
 from .qq_context import GROUP_FIELDS, group_rows, valid_id
 from .inspection import chat_identity, clean
 from .url_targets import Targets
@@ -19,21 +25,12 @@ from .context_policy import LIMITS
 from .bridge import CONTEXT, reply_tool
 from .sillytavern import CHAT, AssemblyError, connection, keep_chats
 from .st_preset import read_preset
-from .speech import SayTool, strip_final_period
+from .speech import SayTool
 from .metrics import metrics
 from .message_time import user_time
 from .preset import DEFAULTS, SCHEMA, Preset, Turn, digest, entries, normalize_switches
 from .proactive import ORIGIN, PLATFORMS, chat_list, settings as proactive_settings
 
-FIXED_SLOTS = {
-    "system_extra": "系统补充",
-    "startup": "启动消息",
-    "opening": "开场引导",
-    "continuation": "继续对话引导",
-    "init_end": "初始收尾",
-    "before_sync": "末尾引导",
-    "sync_end": "当轮补充",
-}
 ORDER_STEPS = [
     {
         "step": "01",
@@ -141,187 +138,16 @@ ORDER_STEPS = [
         "source": "真实工具调用、结果、追加消息与回复",
     },
 ]
-SUMMARY_LIMIT = 300
-_CLEAN_LEVEL = {
-    "轻度": "minimal",
-    "minimal": "minimal",
-    "标准": "standard",
-    "standard": "standard",
-    "深度": "deep",
-    "deep": "deep",
-}
-_HIDDEN_BLOCK = re.compile(
-    r"<(think|thinking|think_nya|thought|reasoning|analysis|details|status|state)\b[^>]*>.*?(?:</\1\s*>|$)",
-    re.I | re.S,
-)
-_TOP_TAG = re.compile(
-    r"<(/?)(game|summary|comment|options|tool_summary|media_notes|chapter)\b([^>]*)>",
-    re.I | re.S,
-)
-_EMOTION_ATTR = re.compile(r'\bemotion\s*=\s*"([^"]*)"', re.I)
-_MEDIA_BLOCK = re.compile(r'<media\b[^>]*\bid\s*=\s*"([^"]+)"[^>]*>(.*?)</media\s*>', re.I | re.S)
-_MEDIA_FIELD = lambda name: re.compile(rf"<{name}\s*>(.*?)</{name}\s*>", re.I | re.S)
-
-
-def _validate_fixed(fixed):
-    if not isinstance(fixed, dict):
-        raise ValueError("固定槽位记录无效。")
-    for slot, item in fixed.items():
-        if slot not in FIXED_SLOTS:
-            raise ValueError(f"未知的固定槽位：{slot}")
-        if (
-            not isinstance(item, dict)
-            or set(item) - {"text", "enabled"}
-            or not isinstance(item.get("text"), str)
-            or type(item.get("enabled", True)) is not bool
-        ):
-            raise ValueError(f"请检查「{FIXED_SLOTS[slot]}」的正文和开关。")
-        if "{{" in item["text"] or "}}" in item["text"]:
-            raise ValueError(f"「{FIXED_SLOTS[slot]}」不接受模板变量。")
+SUMMARY_LIMIT = SUMMARY_MAX_LEN
 
 
 def _validate_guide_entries(raw):
     """Validate guide_entries including optional _fixed slots via guides.py."""
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError, RecursionError):
-        raise ValueError("猫神引导记录无法解析，请检查插件配置。") from None
-    if isinstance(data, dict) and "profiles" in data and isinstance(data["profiles"], list):
-        for profile in data["profiles"]:
-            if isinstance(profile, dict) and isinstance(profile.get("entries"), dict) and "_fixed" in profile["entries"]:
-                _validate_fixed(profile["entries"]["_fixed"])
-    elif isinstance(data, dict) and "_fixed" in data:
-        _validate_fixed(data["_fixed"])
     active_guide(raw, validate_all=True)
 
 
-def _shim_parse_game_content(text, *, has_tool_results=True, allowed_media_ids=None, impressions=True, strip_period=True):
-    """Stage 1 I2-aligned parser shim (used only when reply_codec is absent)."""
-    issues = []
-    bubbles = []
-    summary = ""
-    comment = ""
-    options = ""
-    tool_summary = ""
-    media_notes = []
-    if not isinstance(text, str):
-        return {
-            "bubbles": [],
-            "summary": "",
-            "comment": "",
-            "options": "",
-            "tool_summary": "",
-            "media_notes": [],
-            "has_closing_pair": False,
-            "issues": [{"code": "invalid_args", "detail": "game_content must be str", "tag": ""}],
-        }
-    scrubbed = _HIDDEN_BLOCK.sub("", text)
-    pos = 0
-    seen_tags = set()
-    while pos < len(scrubbed):
-        match = _TOP_TAG.search(scrubbed, pos)
-        if not match:
-            break
-        closing, tag, attrs = match.group(1), match.group(2).lower(), match.group(3)
-        if closing:
-            issues.append({"code": "malformed_tag", "detail": f"unexpected </{tag}>", "tag": tag})
-            pos = match.end()
-            continue
-        close_re = re.compile(rf"</{tag}\s*>", re.I)
-        end_match = close_re.search(scrubbed, match.end())
-        if not end_match:
-            issues.append({"code": "unclosed_tag", "detail": f"unclosed <{tag}>", "tag": tag})
-            break
-        inner = scrubbed[match.end() : end_match.start()]
-        pos = end_match.end()
-        if tag == "game":
-            body = inner.strip()
-            if not body:
-                issues.append({"code": "empty_game_ignored", "detail": "", "tag": "game"})
-                continue
-            if strip_period:
-                body = strip_final_period(body)
-            emo_m = _EMOTION_ATTR.search(attrs or "")
-            bubbles.append(
-                {
-                    "text": body,
-                    "emotion": emo_m.group(1).strip() if emo_m else "",
-                    "index": len(bubbles),
-                }
-            )
-        elif tag == "summary":
-            val = inner.strip()
-            if "summary" in seen_tags:
-                issues.append({"code": "duplicate_summary", "detail": "", "tag": "summary"})
-            seen_tags.add("summary")
-            if len(val) > SUMMARY_LIMIT:
-                issues.append({"code": "summary_truncated", "detail": str(len(val)), "tag": "summary"})
-                val = val[:SUMMARY_LIMIT]
-            summary = val
-        elif tag == "comment":
-            val = inner.strip()
-            if "comment" in seen_tags:
-                issues.append({"code": "duplicate_comment", "detail": "", "tag": "comment"})
-            seen_tags.add("comment")
-            comment = val
-        elif tag == "options":
-            if "options" in seen_tags:
-                issues.append({"code": "duplicate_options", "detail": "", "tag": "options"})
-            seen_tags.add("options")
-            options = inner.strip()
-        elif tag == "tool_summary":
-            if not has_tool_results:
-                issues.append({"code": "tool_summary_without_result", "detail": "", "tag": "tool_summary"})
-                continue
-            if "tool_summary" in seen_tags:
-                issues.append({"code": "duplicate_tool_summary", "detail": "", "tag": "tool_summary"})
-            seen_tags.add("tool_summary")
-            tool_summary = inner.strip()
-        elif tag == "chapter":
-            issues.append({"code": "chapter_ignored", "detail": "", "tag": "chapter"})
-        elif tag == "media_notes":
-            allowed = set(allowed_media_ids) if allowed_media_ids is not None else None
-            seen_ids = {}
-            for m_item in _MEDIA_BLOCK.finditer(inner):
-                mid = m_item.group(1).strip()
-                mbody = m_item.group(2)
-                if allowed is not None and mid not in allowed:
-                    issues.append({"code": "media_unknown_id", "detail": mid, "tag": "media"})
-                    continue
-                desc_m = _MEDIA_FIELD("description").search(mbody)
-                desc = desc_m.group(1).strip() if desc_m else ""
-                if not desc:
-                    issues.append({"code": "media_missing_description", "detail": mid, "tag": "media"})
-                    continue
-                rec_m = _MEDIA_FIELD("recognition").search(mbody)
-                imp_m = _MEDIA_FIELD("impression").search(mbody)
-                note = {"id": mid, "description": desc[:200]}
-                if rec_m and rec_m.group(1).strip():
-                    note["recognition"] = rec_m.group(1).strip()[:100]
-                if impressions and imp_m and imp_m.group(1).strip():
-                    note["impression"] = imp_m.group(1).strip()[:60]
-                if mid in seen_ids:
-                    issues.append({"code": "media_duplicate_id", "detail": mid, "tag": "media"})
-                seen_ids[mid] = note
-            media_notes = list(seen_ids.values())
-    has_closing = bool(summary and comment)
-    if (summary or comment) and not has_closing:
-        issues.append({"code": "incomplete_closing_pair", "detail": "", "tag": "summary/comment"})
-    return {
-        "bubbles": bubbles,
-        "summary": summary,
-        "comment": comment,
-        "options": options,
-        "tool_summary": tool_summary,
-        "media_notes": media_notes,
-        "has_closing_pair": has_closing,
-        "issues": issues,
-    }
-
-
 def _parse_preview_output(output, structured, *, has_tool_results=False, allowed_media_ids=None, impressions=True):
-    """Parse preview output with I2 reply_codec when merged, else Stage 1 shim."""
-    stubbed = []
+    """Parse preview output with the real I2 reply_codec (no Stage 1 shim)."""
     if not structured:
         extras = {}
         tools = []
@@ -338,48 +164,27 @@ def _parse_preview_output(output, structured, *, has_tool_results=False, allowed
                 "has_closing_pair": bool(summary and extras.get("comment")),
                 "issues": [],
             },
-            stubbed,
+            [],
         )
-    try:
-        from .reply_codec import parse_game_content
-
-        parsed = parse_game_content(
-            output,
-            allowed_media_ids=allowed_media_ids,
-            has_tool_results=has_tool_results,
-            impressions=impressions,
-            strip_period=True,
-        ).to_dict()
-        return parsed, stubbed
-    except ImportError:
-        stubbed.append("reply_codec")
-        return (
-            _shim_parse_game_content(
-                output,
-                has_tool_results=has_tool_results,
-                allowed_media_ids=allowed_media_ids,
-                impressions=impressions,
-                strip_period=True,
-            ),
-            stubbed,
-        )
+    parsed = parse_game_content(
+        output,
+        allowed_media_ids=allowed_media_ids,
+        has_tool_results=has_tool_results,
+        impressions=impressions,
+        strip_period=True,
+    ).to_dict()
+    return parsed, []
 
 
 def _format_cleaned_history(parsed, config):
-    level = _CLEAN_LEVEL.get(config.get("history_clean", "标准"), "standard")
-    summaries_on = config.get("summaries", "可选") != "关闭"
-    parts = [f"<game>{b['text']}</game>" for b in parsed["bubbles"]]
-    if level == "minimal":
-        if summaries_on and parsed["summary"]:
-            parts.append(f"<summary>{parsed['summary']}</summary>")
-        if parsed["options"]:
-            parts.append(f"<options>{parsed['options']}</options>")
-        if parsed["comment"]:
-            parts.append(f"<comment>{parsed['comment']}</comment>")
-    elif level == "standard":
-        if parsed["comment"]:
-            parts.append(f"<comment>{parsed['comment']}</comment>")
-    return "\n".join(parts)
+    return format_replay_content(
+        parsed["bubbles"],
+        summary=parsed["summary"],
+        comment=parsed["comment"],
+        options=parsed["options"],
+        level=config.get("history_clean", "标准"),
+        summaries_enabled=config.get("summaries", "可选") != "关闭",
+    )
 
 
 def _preview_positions(messages):
