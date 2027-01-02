@@ -1,5 +1,12 @@
 // Pin the order independently of the host's JSON key ordering.
-export const slots = ['opening', 'memory', 'history', 'format']
+export const slots = ['summon', 'bridge', 'role', 'style', 'extra', 'format']
+export const single = (slot) => slot === 'summon' || slot === 'bridge'
+export const available = (list, slot, id) =>
+  slots.includes(slot) && (!single(slot) || !list.some((m) => m.slot === slot && m.id !== id))
+export const injectionsAfter = (injections, slot) =>
+  ['persona', 'memory', 'history']
+    .filter((key) => injections[key].after === slot)
+    .map((key) => injections[key])
 const record = (v) => v && typeof v === 'object' && !Array.isArray(v)
 
 // Permit blank titles and text while typing. Only the server validates a save.
@@ -81,6 +88,20 @@ export function parseGuide(raw) {
 
 function readEntries(obj) {
   if (!record(obj) || ('_layout' in obj && !record(obj._layout))) return null
+  // Mirror guides._layout on the parsed copy. Leave the original setting untouched.
+  const layout = obj._layout || {}
+  if (['opening', 'memory', 'history'].some((key) => key in layout)) {
+    if (Object.entries(layout).some(([key, ids]) =>
+      !['opening', 'memory', 'history', 'format'].includes(key) || !Array.isArray(ids)))
+      return null
+    const { opening = [], memory = [], history = [], format = [] } = layout
+    obj._layout = {
+      summon: opening.slice(0, 1),
+      bridge: memory.slice(0, 1),
+      role: [...opening.slice(1), ...memory.slice(1), ...history],
+      format,
+    }
+  }
   const pending = new Set()
   for (const [id, entry] of Object.entries(obj)) {
     if (id === '_layout') continue
@@ -96,7 +117,7 @@ function readEntries(obj) {
     pending.add(id)
   }
   for (const [slot, ids] of Object.entries(obj._layout || {})) {
-    if (!slots.includes(slot) || !Array.isArray(ids)) return null
+    if (!slots.includes(slot) || !Array.isArray(ids) || (single(slot) && ids.length > 1)) return null
     for (const id of ids) if (!pending.delete(id)) return null
   }
   return pending.size ? null : obj
@@ -124,7 +145,7 @@ export function withLayout(edits, list) {
 
 // Insert before an anchor or at the end of the requested slot.
 export function place(list, entry, slot, before) {
-  if (entry.id === before) return list
+  if (entry.id === before || !available(list, slot, entry.id)) return list
   const others = list.filter((m) => m.id !== entry.id)
   const index = others.findIndex(
     (m) => slots.indexOf(m.slot) > slots.indexOf(slot) || m.id === before,

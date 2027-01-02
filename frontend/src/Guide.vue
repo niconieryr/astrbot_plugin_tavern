@@ -23,7 +23,7 @@ import {
   moveEntry,
   removeEntry,
 } from './store'
-import { slots } from './guide'
+import { slots, available, injectionsAfter, single } from './guide'
 
 const query = ref(''),
   view = ref('full')
@@ -32,11 +32,14 @@ const titleInput = ref(),
   book = ref(),
   catalogue = ref(),
   cursor = ref(-1)
-const current = computed(() => mods.value.find((m) => m.id === ui.module))
+const current = computed(() => mods.value.find((m) =>
+  single(ui.module) ? m.slot === ui.module : m.id === ui.module,
+))
 const section = computed(
   () => current.value?.slot || (slots.includes(ui.module) ? ui.module : slots[0]),
 )
 const on = (m) => m.enabled !== false
+const boundaries = (slot) => injectionsAfter(snapshot.value.injections, slot)
 const active = computed(() => mods.value.filter(on))
 const groups = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -50,7 +53,7 @@ const groups = computed(() => {
             [m.title, m.text, snapshot.value.slots[slot]].join(' ').toLowerCase().includes(term)),
       ),
     }))
-    .filter((g) => !term || g.items.length)
+    .filter((g) => !term || g.items.length || snapshot.value.slots[g.slot].includes(term))
 })
 const siblings = computed(() => mods.value.filter((m) => m.slot === section.value))
 const position = computed(() => siblings.value.indexOf(current.value))
@@ -60,7 +63,10 @@ const title = computed({
 })
 const text = computed({
   get: () => current.value?.text || '',
-  set: (v) => patch(current.value, 'text', v),
+  set: (v) => {
+    if (current.value) patch(current.value, 'text', v)
+    else if (single(section.value) && v) addEntry(section.value, null, v)
+  },
 })
 const titleError = computed(() => {
   if (!current.value) return ''
@@ -87,6 +93,7 @@ function remove() {
   })
 }
 function move(m, slot, before) {
+  if (!available(mods.value, slot, m.id)) return
   moveEntry(m, slot, before)
   query.value = ''
   select(m.id)
@@ -108,7 +115,7 @@ function dragEnd() {
   marker.value = ''
 }
 function dragOver(e, slot, target) {
-  if (!dragging.value) return
+  if (!dragging.value || !available(mods.value, slot, dragging.value)) return
   e.preventDefault()
   e.dataTransfer.dropEffect = 'move'
   const box = e.currentTarget.getBoundingClientRect()
@@ -219,11 +226,14 @@ function follow() {
   <GuideProfiles v-else />
   <Desk v-if="edits" name="guide" left="编辑" right="预览">
     <template #compact>
-      <select aria-label="选择分类或词条" :value="ui.module" @change="select($event.target.value)">
-        <optgroup v-for="{ slot, items } in groups" :key="slot" :label="snapshot.slots[slot]">
-          <option :value="slot">{{ snapshot.slots[slot] }} · {{ items.length }} 条</option>
-          <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title || '未命名' }}</option>
-        </optgroup>
+      <select aria-label="选择分类或词条" :value="single(section) ? section : ui.module" @change="select($event.target.value)">
+        <template v-for="{ slot, items } in groups" :key="slot">
+          <option v-if="single(slot)" :value="slot">{{ snapshot.slots[slot] }}{{ items.length ? '' : ' · 未填写' }}</option>
+          <optgroup v-else :label="snapshot.slots[slot]">
+            <option :value="slot">{{ snapshot.slots[slot] }} · {{ items.length }} 条</option>
+            <option v-for="m in items" :value="m.id" :key="m.id">{{ m.title || '未命名' }}</option>
+          </optgroup>
+        </template>
       </select>
       <label class="inline"
         >全局<input
@@ -264,12 +274,24 @@ function follow() {
           >
             <button
               class="plain section-title"
-              :aria-current="ui.module === slot ? 'true' : null"
+              :aria-current="ui.module === slot || (single(slot) && section === slot) ? 'true' : null"
               @click="select(slot)"
             >
-              {{ snapshot.slots[slot] }} <span class="number">{{ items.length }}</span>
+              {{ snapshot.slots[slot] }}
+              <span v-if="!single(slot)" class="number">{{ items.length }}</span>
+              <span v-else-if="!items.length" class="number">未填写</span>
+              <span v-else-if="items[0].title !== snapshot.slots[slot]" class="number entry-name">{{ items[0].title }}</span>
             </button>
+            <input
+              v-if="single(slot) && items.length"
+              type="checkbox"
+              role="switch"
+              :checked="on(items[0])"
+              :aria-label="'启用' + snapshot.slots[slot]"
+              @change="patch(items[0], 'enabled', $event.target.checked)"
+            />
             <button
+              v-if="!single(slot)"
               class="plain"
               :aria-label="'在' + snapshot.slots[slot] + '新增词条'"
               title="新增词条"
@@ -279,7 +301,7 @@ function follow() {
             </button>
           </div>
           <div
-            v-for="m in items"
+            v-for="m in single(slot) ? [] : items"
             :key="m.id"
             class="module-row"
             :class="{
@@ -312,12 +334,13 @@ function follow() {
             />
           </div>
           <button
-            v-if="snapshot.injections[slot] && !query.trim()"
+            v-for="injection in query.trim() ? [] : boundaries(slot)"
+            :key="injection.title"
             class="plain guide-boundary"
             @click="select(slot)"
-            :title="snapshot.injections[slot].items.join('、')"
+            :title="injection.items.join('、')"
           >
-            <Ico name="down" />{{ snapshot.injections[slot].title }}
+            <Ico name="down" />{{ injection.title }}
           </button>
         </div>
         <div class="empty" v-if="!groups.length">未找到匹配的词条</div>
@@ -343,7 +366,7 @@ function follow() {
         :aria-invalid="!!titleError"
       />
       <h2 v-else>{{ snapshot.slots[section] }}</h2>
-      <button class="link add-entry" @click="add(section, current)">
+      <button v-if="!single(section)" class="link add-entry" @click="add(section, current)">
         <Ico name="plus" />新增词条
       </button>
       <label v-if="current" class="inline end"
@@ -354,7 +377,7 @@ function follow() {
           @change="patch(current, 'enabled', $event.target.checked)"
       /></label>
     </template>
-    <div v-if="!current" class="pad guide-start">
+    <div v-if="!current && !single(section)" class="pad guide-start">
       <button
         v-if="draft.prompt_backend === 'SillyTavern'"
         class="link"
@@ -370,37 +393,24 @@ function follow() {
       <button class="guide-create" @click="add(section)">
         <Ico name="plus" />{{ siblings.length ? '在末尾添加' : '添加第一条' }}
       </button>
-      <div class="guide-note" v-if="snapshot.injections[section]">
-        <div class="row">
-          <Ico name="layers" />
-          <h3>{{ snapshot.injections[section].title }}</h3>
-        </div>
-        <p>本区词条之后，按实际可用资料自动插入。</p>
-        <ul>
-          <li v-for="item in snapshot.injections[section].items" :key="item">{{ item }}</li>
-        </ul>
-        <p v-if="section === 'memory' && !draft.split_memory" class="warning">
-          已关闭记忆分离，自动召回内容保留在原消息中。
-        </p>
-      </div>
-      <div v-else class="guide-note">
-        <h3>本轮回复之前</h3>
-        <p>这里的词条排在聊天记录、当前消息和当轮提醒之后。没有可用历史时，仍排在当前消息之后。</p>
+      <div class="guide-note">
+        <h3>聊天记录注入之后</h3>
+        <p>角色控制 → 文风要求 → 额外设定 → 格式要求。空分类会跳过。</p>
       </div>
     </div>
     <div v-else class="editor">
       <p v-if="titleError" class="warning" role="alert">{{ titleError }}</p>
-      <div class="entry-placement">
+      <div v-if="current" class="entry-placement">
         <select
           :value="current.slot"
           aria-label="插入位置"
           @change="move(current, $event.target.value)"
         >
-          <option v-for="slot in slots" :key="slot" :value="slot">
+          <option v-for="slot in slots" :key="slot" :value="slot" :disabled="!available(mods, slot, current.id)">
             {{ snapshot.slots[slot] }}
           </option>
         </select>
-        <div class="entry-order">
+        <div v-if="!single(section)" class="entry-order">
           <button
             class="plain"
             title="上移"
@@ -431,21 +441,26 @@ function follow() {
         </div>
       </div>
       <div class="row wrap">
-        <span class="hint">标题和正文一起注入</span>
-        <button class="link delete-entry" @click="remove"><Ico name="trash" />删除词条</button>
+        <span class="hint" v-if="!current">本区仅一条，直接填写正文，留空不注入</span>
+        <span class="hint" v-else>{{ single(section) ? '本区仅一条，' : '' }}仅注入正文，标题只供编辑时辨认</span>
+        <button v-if="current" class="link delete-entry" @click="remove"><Ico name="trash" />删除词条</button>
       </div>
-      <p class="hint" v-if="snapshot.injections[section]">
-        本区之后 · {{ snapshot.injections[section].title }}<br />
-        {{ snapshot.injections[section].items.join('、') }}
-      </p>
-      <p class="hint" v-else>在当前消息和当轮提醒之后注入。</p>
-      <p v-if="!on(current)" class="warning">已停用，保存后不参与组装。</p>
+      <div v-if="single(section)" class="guide-inject">
+        <p v-for="injection in boundaries(section)" :key="injection.title">
+          ↓ {{ injection.title }} · {{ injection.items.join('、') }}
+        </p>
+        <p v-if="section === 'bridge' && !draft.split_memory" class="warning">
+          已关闭记忆分离，自动召回内容保留在原消息中。
+        </p>
+      </div>
+      <p class="hint" v-else>在聊天记录、当前消息和当轮提醒之后注入。</p>
+      <p v-if="current && !on(current)" class="warning">已停用，保存后不参与组装。</p>
       <textarea
         ref="editor"
         v-model="text"
         id="bText"
         aria-label="词条正文"
-        placeholder="填写词条正文"
+        :placeholder="single(section) ? '填写' + snapshot.slots[section] + '正文' : '填写词条正文'"
         spellcheck="false"
         @click="follow"
         @keyup="follow"
@@ -492,7 +507,7 @@ function follow() {
           <p v-if="!lines.length">填写正文后可预览。</p>
         </template>
         <template v-else>
-          <p class="hint">按发送顺序显示已启用的词条。自动注入内容以当轮资料为准。</p>
+          <p class="hint">按发送顺序显示正文。分类和词条标题仅供定位，自动注入内容以当轮资料为准。</p>
           <div class="guide-step" v-for="(slot, i) in slots" :key="slot">
             <button class="plain guide-step-name" @click="select(slot)">
               <span class="number">0{{ i + 1 }}</span
@@ -510,12 +525,12 @@ function follow() {
                 <small>{{ line.who }}</small><span>{{ line.body.trim() }}</span>
               </div>
             </div>
-            <div v-if="snapshot.injections[slot]" class="guide-inject">
+            <div v-for="injection in boundaries(slot)" :key="injection.title" class="guide-inject">
               <div class="row">
-                <Ico name="down" /><strong>{{ snapshot.injections[slot].title }}</strong>
+                <Ico name="down" /><strong>{{ injection.title }}</strong>
               </div>
-              <p>{{ snapshot.injections[slot].items.join(' · ') }}</p>
-              <p v-if="slot === 'memory' && !draft.split_memory" class="warning">
+              <p>{{ injection.items.join(' · ') }}</p>
+              <p v-if="injection === snapshot.injections.memory && !draft.split_memory" class="warning">
                 已关闭自动召回记忆分离
               </p>
             </div>

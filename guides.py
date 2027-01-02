@@ -4,17 +4,23 @@ import json
 import re
 
 SLOTS = {
-    "opening": "人设之前",
-    "memory": "记忆之前",
-    "history": "聊天记录之前",
+    "summon": "召唤术",
+    "bridge": "衔接",
+    "role": "角色控制",
+    "style": "文风要求",
+    "extra": "额外设定",
     "format": "格式要求",
 }
+SINGLE = ("summon", "bridge")
+AFTER_CHAT = ("role", "style", "extra", "format")
 INJECTIONS = {
-    "opening": {
+    "persona": {
+        "after": "summon",
         "title": "安安人设注入",
         "items": ["AstrBot 当前人设", "人设示例", "常驻背景"],
     },
     "memory": {
+        "after": "bridge",
         "title": "记忆注入",
         "items": [
             "群背景与群友资料",
@@ -24,6 +30,7 @@ INJECTIONS = {
         ],
     },
     "history": {
+        "after": "bridge",
         "title": "聊天记录注入",
         "items": [
             "近期对话与引用",
@@ -82,9 +89,28 @@ def active_guide(raw, *, validate_all=False):
     return selected
 
 
+def _layout(layout):
+    """Read the four-section layout without dropping or merging user entries."""
+    if not layout.keys() & {"opening", "memory", "history"}:
+        return layout
+    if layout.keys() - {"opening", "memory", "history", "format"} or not all(
+        isinstance(ids, list) for ids in layout.values()
+    ):
+        raise ValueError("旧版引导的插入位置无效。")
+    opening, memory = layout.get("opening", []), layout.get("memory", [])
+    return {
+        "summon": opening[:1],
+        "bridge": memory[:1],
+        "role": opening[1:] + memory[1:] + layout.get("history", []),
+        "format": layout.get("format", []),
+    }
+
+
 def _validate_entries(edits):
     if not isinstance(edits, dict) or not isinstance(edits.get("_layout", {}), dict):
         raise ValueError("猫神引导词条或排版记录无效。")  # noqa: TRY004 - panel validation
+    if "_layout" in edits:
+        edits["_layout"] = _layout(edits["_layout"])
     titles = set()
     pending = set(edits) - {"_layout"}
     for key in pending:
@@ -117,6 +143,8 @@ def _validate_entries(edits):
     for slot, keys in edits.get("_layout", {}).items():
         if slot not in SLOTS or not isinstance(keys, list):
             raise ValueError("猫神引导的插入位置无效。")
+        if slot in SINGLE and len(keys) > 1:
+            raise ValueError(f"「{SLOTS[slot]}」只能放一个词条。")
         for key in keys:
             if not isinstance(key, str) or key not in pending:
                 raise ValueError("排版中有重复或不存在的词条。")
@@ -140,7 +168,8 @@ def assemble(config, stats=None):
             if not entry.get("enabled", True):
                 skipped[key] = "手动关闭"
                 continue
-            parts.append(f"【猫神 · {entry['title']}】\n{entry['text'].strip()}")
+            # Entry names belong to the editor, never the model request.
+            parts.append(entry["text"].strip())
         slots[slot] = "\n\n".join(parts)
     return slots, skipped
 

@@ -1,17 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { catalogue, guideDiff, parseGuide, place, slotIds, withLayout } from '../src/guide.js'
+import { available, catalogue, guideDiff, injectionsAfter, parseGuide, place, slots, slotIds, withLayout } from '../src/guide.js'
 
 const labels = {
-  opening: '人设之前',
-  memory: '记忆之前',
-  history: '聊天记录之前',
+  summon: '召唤术',
+  bridge: '衔接',
+  role: '角色控制',
+  style: '文风要求',
+  extra: '额外设定',
   format: '格式要求',
 }
 const parse = (obj) => parseGuide(JSON.stringify(obj))
 const custom = { title: '称呼', text: '测试文本' }
 
-test('all four slots start empty and accept their first entry', () => {
+test('all six slots start empty and accept their first entry', () => {
   assert.deepEqual(catalogue(parse({})), [])
   for (const slot of Object.keys(labels)) {
     const draft = withLayout({ custom_1: custom }, place([], { id: 'custom_1' }, slot))
@@ -31,14 +33,14 @@ test('moving an entry across an empty category and reordering round trip', () =>
   const old = {
     custom_1: custom,
     custom_2: { title: '补充', text: '另一个' },
-    _layout: { format: ['custom_2'], opening: ['custom_1'] },
+    _layout: { format: ['custom_2'], role: ['custom_1'] },
   }
   const start = catalogue(parse(old))
-  const obj = withLayout(old, place(start, start[1], 'opening', 'custom_1'))
-  assert.deepEqual(slotIds(catalogue(parse(obj)), 'opening'), ['custom_2', 'custom_1'])
+  const obj = withLayout(old, place(start, start[1], 'role', 'custom_1'))
+  assert.deepEqual(slotIds(catalogue(parse(obj)), 'role'), ['custom_2', 'custom_1'])
   assert.deepEqual(slotIds(catalogue(parse(obj)), 'format'), [])
-  const next = withLayout(obj, place(catalogue(obj), start[1], 'history'))
-  assert.deepEqual(slotIds(catalogue(parse(next)), 'history'), ['custom_2'])
+  const next = withLayout(obj, place(catalogue(obj), start[1], 'extra'))
+  assert.deepEqual(slotIds(catalogue(parse(next)), 'extra'), ['custom_2'])
   assert.deepEqual(withLayout(next, place(catalogue(next), start[1], 'format')), old)
 })
 
@@ -46,7 +48,7 @@ test('undo restores deleted entries and keeps independent edits', () => {
   const old = {
     custom_1: custom,
     custom_3: { title: '添加', text: '改写前' },
-    _layout: { opening: ['custom_1', 'custom_3'] },
+    _layout: { style: ['custom_1', 'custom_3'] },
   }
   const draft = {
     custom_3: { ...old.custom_3, text: '改写后' },
@@ -74,6 +76,41 @@ test('saved custom title, text and switch can be undone separately', () => {
     assert.deepEqual(parse(draft), draft)
   }
   assert.deepEqual(draft, old)
+})
+
+test('the rail and preview place three sources in the same order even if the host sorts JSON', () => {
+  const sources = {
+    history: { after: 'bridge', title: '聊天记录' },
+    memory: { after: 'bridge', title: '记忆' },
+    persona: { after: 'summon', title: '人设' },
+  }
+  assert.deepEqual(slots.flatMap((slot) => [
+    labels[slot], ...injectionsAfter(sources, slot).map((s) => s.title)
+  ]), ['召唤术', '人设', '衔接', '记忆', '聊天记录', '角色控制', '文风要求', '额外设定', '格式要求'])
+})
+
+test('occupied single sections reject a second entry and allow a move after deletion', () => {
+  for (const slot of ['summon', 'bridge']) {
+    const list = [{ id:'custom_a', slot, enabled:false }, { id:'custom_b', slot:'role' }]
+    assert.equal(available(list, slot), false)
+    assert.equal(available(list, slot, 'custom_a'), true)
+    assert.deepEqual(place(list, list[1], slot), list)
+    assert.equal(place(list.slice(1), list[1], slot)[0].slot, slot)
+    assert.equal(parse({ custom_a: custom, custom_b: custom, _layout:{ [slot]:['custom_a','custom_b'] } }), null)
+  }
+})
+
+test('legacy lists keep entries, disabled flags and relative order without overwriting raw data', () => {
+  const obj = {
+    ...Object.fromEntries(['a','b','c','d','e','f'].map((key) => ['custom_' + key, { title:key, text:key, enabled:key !== 'c' }])),
+    _layout:{ opening:['custom_a','custom_b'], memory:['custom_c','custom_d'], history:['custom_e'], format:['custom_f'] }
+  }
+  const data = parse(obj)
+  assert.deepEqual(data._layout, { summon:['custom_a'], bridge:['custom_c'], role:['custom_b','custom_d','custom_e'], format:['custom_f'] })
+  assert.equal(catalogue(data)[1].enabled, false)
+  assert.equal(catalogue(data).length, 6)
+  assert.equal(parse({...obj, _layout: { ...obj._layout, role: [] }}), null)
+  assert.deepEqual(parse(data), data)
 })
 
 test('an invalid record is never treated as an empty draft', () => {

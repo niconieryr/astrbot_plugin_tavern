@@ -436,12 +436,14 @@ class SayTests(unittest.IsolatedAsyncioTestCase):
         for wire in self.seen:
             text = str(wire.get("contents") or wire.get("messages"))
             tools_text = str(wire.get("tools"))
-            markers = ["起点甲", "起点乙", "起点丙", "问一下", "末尾丁"]
+            markers = ["起点甲", "起点乙", "问一下", "起点丙", "末尾丁"]
             for token in markers:
                 self.assertEqual(text.count(token), 1)
             offsets = [text.index(token) for token in markers]
             self.assertEqual(offsets, sorted(offsets))
-            self.assertNotIn("【猫神 · 发消息的习惯】", text)
+            self.assertNotIn("【猫神 ·", text)
+            for index in range(4):
+                self.assertNotIn(f"条目{index}", text)
             if structured_media:
                 declaration = next(
                     d

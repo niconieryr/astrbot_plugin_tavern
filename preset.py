@@ -27,7 +27,7 @@ from .context_policy import (
 from .metrics import size
 from .pictures import PictureIndex, record_images, search_images
 from . import visuals
-from .guides import SLOTS, assemble, media_reactions
+from .guides import AFTER_CHAT, SLOTS, assemble, media_reactions
 from .speech import (
     SAY,
     drop_echo,
@@ -454,12 +454,12 @@ class Preset:
                 note.pop("base_key", None)
                 note.pop("fields", None)
 
-    def baseline(self, turn, instructions, intro, tail, notes, group_base):
+    def baseline(self, turn, instructions, tail, notes, group_base):
         # Keep the exact static projection in memory. On reload verify the
         # current configuration against the durable fingerprint, never store
         # the persona, signatures or live plugin material in the notes DB.
-        value = (instructions, intro, tail)
-        turn.base_key = digest("base2", *value)
+        value = (instructions, tail)
+        turn.base_key = digest("base3", *value)
         if group_base:
             turn.base_key = digest(turn.base_key, group_base)
         cached = self.bases.get(turn.scope)
@@ -679,18 +679,18 @@ class Preset:
                 flags=re.DOTALL,
             ).strip()
         # Cache only static text. Never keep recalled memories in the baseline.
-        intro, tail = slots["history"], slots["format"]
+        tail = {f"guide_{key}": slots[key] for key in AFTER_CHAT if slots[key]}
         instructions = [
             "" if turn.structured or turn.use_st else IDENTITY,
             "" if turn.structured else fmt,
-            slots["opening"],
+            slots["summon"],
             ("【系统指令】\n" if turn.use_st else "【当前角色设定】\n") + base_text
             if base_text
             else "",
             example_block,
             "【常驻背景】\n" + config["world"] if config.get("world") else "",
             QQ_CONTEXT,
-            slots["memory"],
+            slots["bridge"],
         ]
         system = "\n\n".join(s for s in instructions if s)
         if turn.use_st:
@@ -714,8 +714,8 @@ class Preset:
                     if i >= cutoff:
                         stats["frozen"] += 1
         if native:
-            (instructions, intro, tail), stats["baseline"] = self.baseline(
-                turn, result[0]["content"], intro, tail, notes, group_base
+            (instructions, tail), stats["baseline"] = self.baseline(
+                turn, result[0]["content"], tail, notes, group_base
             )
             baseline = {"instructions": instructions}
             first_input = {}
@@ -790,8 +790,7 @@ class Preset:
             "引导与规则": len(system)
             - persona_chars
             + (len(CONTEXT_SYSTEM) if native else 0)
-            + len(intro)
-            + len(tail)
+            + sum(map(len, tail.values()))
             + (size(group_base) if native and group_base else 0),
             "历史对话": 0,
             "归档": 0,
@@ -1056,14 +1055,12 @@ class Preset:
                 sizes["末尾同步"] = size(sync)
                 if native and initial:
                     if tail and content:
-                        # Keep multipart input together before the final format.
+                        # Keep multipart input together before the four final sections.
                         content.insert(0, {"type": "text", "text": dumps(payload)})
                     else:
                         sync.update(payload)
-                # Append format after user input, even without history.
-                synced = {**initial_payload, **sync, **live_sync}
-                if tail:
-                    synced["guide_format"] = tail
+                # Keep the guide after user input even on the first turn.
+                synced = {**initial_payload, **sync, **live_sync, **tail}
                 if not native:
                     content.append(
                         {
@@ -1167,8 +1164,6 @@ class Preset:
                     compact.extend(archive[start : start + step])
             memory["archived_chapters"] = compact
             sizes["归档"] = size(compact)
-        if intro:
-            memory["guide_history"] = intro
         if native:
             result.extend(
                 context_pair(

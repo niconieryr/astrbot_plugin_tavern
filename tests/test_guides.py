@@ -14,11 +14,15 @@ def entries():
         "custom_b": {"title": "回忆", "text": "回忆乙"},
         "custom_c": {"title": "对话", "text": "对话丙"},
         "custom_d": {"title": "格式", "text": "格式丁"},
+        "custom_e": {"title": "风格", "text": "文风戊"},
+        "custom_f": {"title": "补充", "text": "设定己"},
         "_layout": {
             "format": ["custom_d"],
-            "memory": ["custom_b"],
-            "opening": ["custom_a"],
-            "history": ["custom_c"],
+            "extra": ["custom_f"],
+            "bridge": ["custom_b"],
+            "summon": ["custom_a"],
+            "style": ["custom_e"],
+            "role": ["custom_c"],
         },
     }
 
@@ -31,7 +35,9 @@ def profiles(active="profile_a"):
     b = entries()
     b["custom_a"]["text"] = "另一个开场"
     b["custom_b"]["enabled"] = False
-    b["_layout"] = {"history": ["custom_c", "custom_a", "custom_b", "custom_d"]}
+    b["_layout"] = {
+        "role": ["custom_c", "custom_a", "custom_b", "custom_d", "custom_e", "custom_f"]
+    }
     return {
         "active": active,
         "profiles": [
@@ -49,6 +55,43 @@ class GuideChecks(unittest.TestCase):
             self.assertEqual(text.count(marker), 1, marker)
         offsets = [text.index(marker) for marker in markers]
         self.assertEqual(offsets, sorted(offsets))
+
+    def test_only_bodies_reach_the_model_and_renaming_preserves_the_baseline(self):
+        obj = entries()
+        obj["custom_g"] = {"title": "另一条", "text": "第二段正文"}
+        obj["_layout"]["style"].append("custom_g")
+        for key in obj.keys() - {"_layout"}:
+            obj[key]["title"] = "EDITOR_LABEL_" + key
+        cfg = config(guide_entries=dumps(obj))
+        blocks, _ = assemble(cfg)
+        self.assertEqual(blocks["style"], "文风戊\n\n第二段正文")
+        for native, structured in [(True, True), (False, True), (False, False)]:
+            t = Turn(dict(cfg), "session", {}, [], "cid", None)
+            p = Preset()
+            inp = [{"role": "user", "content": "当前正文"}]
+            a = p.project(t, inp, structured, context_tools=native)
+            self.assertNotIn("EDITOR_LABEL_", dumps(a))
+            self.assertNotIn("【猫神 ·", dumps(a))
+            self.ordered(
+                a,
+                [
+                    "开场甲",
+                    "回忆乙",
+                    "当前正文",
+                    "对话丙",
+                    "文风戊",
+                    "第二段正文",
+                    "设定己",
+                    "格式丁",
+                ],
+            )
+            t.config["guide_entries"] = cfg["guide_entries"].replace(
+                "EDITOR_LABEL_", "RENAMED_"
+            )
+            b = p.project(t, inp, structured, context_tools=native)
+            self.assertEqual(a, b)
+            if native:
+                self.assertEqual(t.stats["baseline"], "reused")
 
     def test_legacy_and_named_guide_produce_identical_prompts(self):
         single = config()
@@ -75,21 +118,43 @@ class GuideChecks(unittest.TestCase):
             result = preset.project(turn, [{"role": "user", "content": "问题甲"}], True)
             self.assertEqual(turn.stats["guide_profile_id"], key)
             if key == "profile_b":
-                self.ordered(result, ["对话丙", "另一个开场", "格式丁", "问题甲"])
+                self.ordered(
+                    result,
+                    ["问题甲", "对话丙", "另一个开场", "格式丁", "文风戊", "设定己"],
+                )
                 self.assertNotIn("开场甲", dumps(result))
                 self.assertNotIn("回忆乙", dumps(result))
                 self.assertEqual(turn.stats["b_skipped"], {"custom_b": "手动关闭"})
             elif key == "profile_c":
-                self.assertNotIn("【猫神 ·", dumps(result))
+                for text in [
+                    "开场甲",
+                    "另一个开场",
+                    "格式丁",
+                    "对话丙",
+                    "文风戊",
+                    "设定己",
+                ]:
+                    self.assertNotIn(text, dumps(result))
                 self.assertFalse(turn.stats["b_skipped"])
             else:
-                self.ordered(result, ["开场甲", "回忆乙", "对话丙", "问题甲", "格式丁"])
+                self.ordered(
+                    result,
+                    [
+                        "开场甲",
+                        "回忆乙",
+                        "问题甲",
+                        "对话丙",
+                        "文风戊",
+                        "设定己",
+                        "格式丁",
+                    ],
+                )
                 self.assertNotIn("另一个开场", dumps(result))
             self.assertIn(turn.stats["baseline"], {"new", "changed"})
         turn.config["prompt_backend"] = "SillyTavern"
         result = preset.project(turn, [{"role": "user", "content": "问题乙"}], True)
         self.assertNotIn("guide_profile", turn.stats)
-        self.assertNotIn("【猫神 ·", dumps(result))
+        self.assertNotIn("开场甲", dumps(result))
 
     def test_saving_checks_inactive_entries_without_disabling_valid_active_guide(self):
         data = profiles()
@@ -143,11 +208,15 @@ class GuideChecks(unittest.TestCase):
         view = Panel(SimpleNamespace(config=cfg)).snapshot()
         self.assertEqual(
             list(view["slots"].values()),
-            ["人设之前", "记忆之前", "聊天记录之前", "格式要求"],
+            ["召唤术", "衔接", "角色控制", "文风要求", "额外设定", "格式要求"],
         )
         self.assertEqual(
             [x["title"] for x in view["injections"].values()],
             ["安安人设注入", "记忆注入", "聊天记录注入"],
+        )
+        self.assertEqual(
+            [x["after"] for x in view["injections"].values()],
+            ["summon", "bridge", "bridge"],
         )
         self.assertEqual(view["values"]["guide_entries"], "{}")
         self.assertNotIn("b_edits", view["values"])
@@ -226,18 +295,20 @@ class GuideChecks(unittest.TestCase):
                             "成员资料",
                             "召回数据",
                             *(["archived_chapters", "旧输入0"] if count == 7 else []),
-                            "对话丙",
                             *(
                                 [f"旧输入{count - 1}", f"旧回答{count - 1}"]
                                 if count
                                 else []
                             ),
                             "当轮消息",
+                            "对话丙",
+                            "文风戊",
+                            "设定己",
                             "格式丁",
                         ],
                     )
                     self.assertLess(
-                        dumps(result).index("尾部提醒"), dumps(result).index("格式丁")
+                        dumps(result).index("尾部提醒"), dumps(result).index("对话丙")
                     )
                     self.assertNotIn("召回数据", dumps(t.snapshot))
                     self.assertEqual(t.stats["memories"], 1)
@@ -260,7 +331,16 @@ class GuideChecks(unittest.TestCase):
             t = Turn(config(), "demo", {}, [], "cid", None)
             result = Preset().project(t, [message], native)
             self.ordered(
-                result, ["对话丙", "附件问题", "photo.jpg", "补充说明", "格式丁"]
+                result,
+                [
+                    "附件问题",
+                    "photo.jpg",
+                    "补充说明",
+                    "对话丙",
+                    "文风戊",
+                    "设定己",
+                    "格式丁",
+                ],
             )
             self.assertIn("附件问题", describe({"contexts": result})["question"])
 
@@ -283,9 +363,11 @@ class GuideChecks(unittest.TestCase):
                 "背景甲",
                 "回忆乙",
                 "模拟记忆",
-                "对话丙",
                 "周五在哪排练",
                 "本轮测试",
+                "对话丙",
+                "文风戊",
+                "设定己",
                 "格式丁",
             ],
         )
@@ -312,22 +394,86 @@ class GuideChecks(unittest.TestCase):
         self.assertNotIn("第一次召回", dumps(result))
         self.assertNotIn("第二次召回", str(p.bases))
         t.config["guide_entries"] = "{}"
-        self.assertNotIn("【猫神 ·", dumps(p.project(t, messages, True)))
+        self.assertNotIn("开场甲", dumps(p.project(t, messages, True)))
         self.assertEqual(t.stats["baseline"], "changed")
 
     def test_moves_switches_and_deletion_do_not_change_tools(self):
         obj = entries()
-        obj["_layout"] = {"memory": ["custom_c", "custom_a", "custom_d", "custom_b"]}
+        obj["_layout"] = {
+            "style": [
+                "custom_c",
+                "custom_a",
+                "custom_d",
+                "custom_b",
+                "custom_f",
+                "custom_e",
+            ]
+        }
         obj["custom_d"]["enabled"] = False
         obj["custom_a"]["title"] = "召唤术"
         cfg = config(guide_entries=dumps(obj))
         a = preview({"values": cfg, "messages": ["问题甲"]})
         b = preview({"values": DEFAULTS, "messages": ["问题甲"]})
-        self.ordered(a["messages"], ["对话丙", "开场甲", "回忆乙", "问题甲"])
+        self.ordered(
+            a["messages"], ["问题甲", "对话丙", "开场甲", "回忆乙", "设定己", "文风戊"]
+        )
         self.assertNotIn("格式丁", dumps(a["messages"]))
         self.assertEqual(a["stats"]["b_skipped"], {"custom_d": "手动关闭"})
         self.assertEqual(a["schema"], b["schema"])
         self.assertEqual(a["context_schema"], b["context_schema"])
+
+    def test_four_section_compatibility_preserves_every_entry_and_switch(self):
+        obj = entries()
+        obj["_layout"] = {
+            "opening": ["custom_a", "custom_e"],
+            "memory": ["custom_b", "custom_f"],
+            "history": ["custom_c"],
+            "format": ["custom_d"],
+        }
+        obj["custom_e"]["enabled"] = False
+        data = profiles()
+        data["profiles"][0]["entries"] = obj
+        for source in [obj, data]:
+            raw = dumps(source)
+            cfg = config(guide_entries=raw)
+            self.assertEqual(cfg["guide_entries"], raw)
+            edits = active_guide(raw)["entries"]
+            self.assertEqual(edits["_layout"]["summon"], ["custom_a"])
+            self.assertEqual(edits["_layout"]["bridge"], ["custom_b"])
+            self.assertEqual(
+                edits["_layout"]["role"], ["custom_e", "custom_f", "custom_c"]
+            )
+            for key in obj.keys() - {"_layout"}:
+                self.assertEqual(edits[key], obj[key])
+            out = preview({"values": cfg, "messages": ["问题甲"]})
+            self.ordered(
+                out["messages"],
+                ["开场甲", "回忆乙", "问题甲", "设定己", "对话丙", "格式丁"],
+            )
+            self.assertNotIn("文风戊", dumps(out["messages"]))
+            self.assertEqual(out["stats"]["b_skipped"], {"custom_e": "手动关闭"})
+
+    def test_single_slots_reject_second_entry_including_disabled_and_inactive(self):
+        for slot in ["summon", "bridge"]:
+            data = profiles()
+            obj = data["profiles"][0]["entries"]
+            obj["custom_c"]["enabled"] = False
+            obj["_layout"][slot].extend(obj["_layout"].pop("role"))
+            data["active"] = "profile_c"
+            with self.assertRaisesRegex(ValueError, SLOTS[slot] + ".*只能放一个"):
+                config(guide_entries=dumps(data))
+            self.assertFalse(any(assemble({"guide_entries": dumps(data)})[0].values()))
+
+    def test_each_tail_section_on_its_own_follows_the_current_message(self):
+        for slot in ["role", "style", "extra", "format"]:
+            obj = {
+                "custom_x": {"title": "示例", "text": "单段正文"},
+                "_layout": {slot: ["custom_x"]},
+            }
+            cfg = config(guide_entries=dumps(obj))
+            result = preview({"values": cfg, "messages": ["当前正文"]})
+            self.ordered(result["messages"], ["当前正文", "单段正文"])
+            self.assertIn("guide_" + slot, dumps(result["messages"]))
 
     def test_long_guide_entries_reach_preview_intact(self):
         obj = entries()

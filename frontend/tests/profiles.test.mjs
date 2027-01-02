@@ -12,15 +12,17 @@ import {
 } from '../src/guide.js'
 
 const labels = {
-  opening: '人设之前',
-  memory: '记忆之前',
-  history: '聊天记录之前',
+  summon: '召唤术',
+  bridge: '衔接',
+  role: '角色控制',
+  style: '文风要求',
+  extra: '额外设定',
   format: '格式要求',
 }
 const entries = {
   custom_a: { title: '称呼', text: '甲', enabled: false },
   custom_b: { title: '习惯', text: '乙' },
-  _layout: { history: ['custom_b', 'custom_a'] },
+  _layout: { style: ['custom_b', 'custom_a'] },
 }
 const read = (data) => parseProfiles(JSON.stringify(data))
 const single = read(entries)
@@ -44,7 +46,7 @@ test('copies preserve order and disabled flags and own all their data', () => {
   const next = data.profiles[1]
   assert.notEqual(next.id, data.active)
   assert.deepEqual(next.entries, entries)
-  next.entries._layout.history.reverse()
+  next.entries._layout.style.reverse()
   next.entries.custom_a.enabled = true
   next.entries.custom_a.text = '新内容'
   assert.deepEqual(original.entries, entries)

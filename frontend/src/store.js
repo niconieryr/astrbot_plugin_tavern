@@ -3,6 +3,8 @@ import { animate } from 'motion-v'
 import { bridge } from './common'
 import {
   slots,
+  available,
+  single,
   parseProfiles,
   profileById,
   previewValues,
@@ -18,7 +20,7 @@ export const draft = shallowReactive({})
 export const ui = reactive({
   page: 'trace',
   traceTarget: null,
-  module: 'opening',
+  module: slots[0],
   data: 'entries',
   policy: 'backend',
   busy: false,
@@ -176,11 +178,13 @@ export function applyProfiles(data) {
 function applyEdits(entries) {
   applyProfiles(updateProfile(guides.value, editingProfile.value.id, { entries }))
 }
-export function addEntry(slot, after) {
+export function addEntry(slot, after, text = '') {
+  if (!available(mods.value, slot)) return
   const id = 'custom_' + crypto.getRandomValues(new Uint32Array(2)).join('_')
-  let title = '新词条'
-  for (let n = 2; mods.value.some((m) => m.title === title); n++) title = '新词条 ' + n
-  const obj = { ...edits.value, [id]: { title, text: '' } }
+  const base = single(slot) ? snapshot.value.slots[slot] : '新词条'
+  let title = base
+  for (let n = 2; mods.value.some((m) => m.title === title); n++) title = base + ' ' + n
+  const obj = { ...edits.value, [id]: { title, text } }
   const next = after ? mods.value[mods.value.indexOf(after) + 1] : null
   const list = place(mods.value, { id }, slot, next?.id)
   applyEdits(withLayout(obj, list))
@@ -237,9 +241,9 @@ export async function sync(save = false, confirmed = false) {
     if (
       !data?.values ||
       !data.revision ||
-      !slots.every(
-        (s) => data.slots?.[s] && (s === 'format' || data.injections?.[s]?.items?.length),
-      )
+      !slots.every((s) => data.slots?.[s]) ||
+      !['persona', 'memory', 'history'].every((k) =>
+        data.injections?.[k]?.items?.length && slots.includes(data.injections[k].after))
     )
       throw Error('配置不完整，请刷新后重试。')
     snapshot.value = data

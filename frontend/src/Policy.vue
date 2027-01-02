@@ -420,7 +420,7 @@ function budget() {
           <button class="jump-link" @click="go('data', 'world')">
             常驻背景与注入<Ico name="next" />
           </button>
-          <button class="jump-link" @click="go('guide', 'memory')">
+          <button class="jump-link" @click="go('guide', 'bridge')">
             查看记忆注入位置<Ico name="next" />
           </button>
           <button class="jump-link" @click="lab('parts')">检查组装后的同步区<Ico name="next" /></button>

@@ -608,6 +608,8 @@ button.guide-boundary {
   min-height: 30px;
 }
 .guide-boundary .ico, .guide-inject .ico { width: 15px; }
+.guide-boundary + .guide-boundary, .guide-inject + .guide-inject { margin-top: 4px; }
+.slot-cap input[role='switch'] { transform: scale(0.82); margin-right: 9px; }
 [data-view='guide'] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

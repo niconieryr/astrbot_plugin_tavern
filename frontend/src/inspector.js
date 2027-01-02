@@ -563,6 +563,9 @@ export function attachInspector(go, guides, selectProfile) {
     const rows = []
     const labels = {
       guide_history: '聊天记录之前',
+      guide_role: '角色控制',
+      guide_style: '文风要求',
+      guide_extra: '额外设定',
       guide_format: '格式要求',
       guide_rules: '猫神引导对白',
       current_time: '本轮时间',
@@ -733,7 +736,7 @@ export function attachInspector(go, guides, selectProfile) {
             v.context === 'sync' ? '末尾同步 · ' : v.context === 'init_world' ? '初始设定 · ' : ''
           if (
             ['init_world', 'sync'].includes(v.context) &&
-            ['instructions', 'guide_rules', 'guide_history', 'guide_format'].includes(key) &&
+            ['instructions', 'guide_rules', 'guide_history', 'guide_role', 'guide_style', 'guide_extra', 'guide_format'].includes(key) &&
             typeof value === 'string' &&
             /【(?:猫神|B) · /.test(value)
           ) {
