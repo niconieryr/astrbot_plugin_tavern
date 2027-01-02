@@ -14,7 +14,12 @@ from astrbot.api.event import MessageChain
 
 from .dialogue import SPEAKING
 from .dialogue_card import mood
-from .reply_flow import REPLY_TOOL, ReplyFlow
+from .reply_flow import (
+    REPLY_TOOL,
+    ReplyFlow,
+    effective_call_id,
+    is_explicit_call_id,
+)
 from .speech import SAY, arguments, spoken_text
 
 _CURRENT = ContextVar("tavern_say", default=None)
@@ -153,9 +158,10 @@ class Batch:
 
     def receive(self, fc, *, call_id=None, call_pos=None):
         raw_id = call_id or getattr(fc, "id", None)
-        key = raw_id
-        if not key:
-            key = f"pos_{call_pos if call_pos is not None else self._pos}"
+        pos = call_pos if call_pos is not None else self._pos
+        explicit = is_explicit_call_id(raw_id, fc.name)
+        key = effective_call_id(raw_id, fc.name, pos)
+        if not explicit and call_pos is None:
             self._pos += 1
         partial = getattr(fc, "partial_args", None)
         will_continue = getattr(fc, "will_continue", False)
@@ -163,7 +169,7 @@ class Batch:
             if self.flow and fc.name == self.reply_name and isinstance(partial, str):
                 self.flow.feed_fragment(key, partial, request_id=self.request_id)
             return
-        if raw_id:
+        if explicit:
             self._done_ids.add(str(raw_id))
         if call_pos is not None:
             self._done_pos.add(int(call_pos))
@@ -188,6 +194,7 @@ class Batch:
                 offset_ms=offset,
                 has_emotion=getattr(self.turn, "expressions", None) is not None,
                 mood_fn=mood,
+                call_pos=pos,
             )
             if accepted and new_rows:
                 self.rows.extend(new_rows)
@@ -251,7 +258,9 @@ class Batch:
                             continue
                         if fc:
                             raw_id = getattr(fc, "id", None)
-                            if fc.name != self.reply_name and raw_id:
+                            if fc.name != self.reply_name and is_explicit_call_id(
+                                raw_id, fc.name
+                            ):
                                 rid = str(raw_id)
                                 if rid in seen_real_ids:
                                     continue
@@ -282,15 +291,16 @@ class Batch:
                             zip(item.tools_call_name, item.tools_call_args)
                         ):
                             raw_id = ids[idx] if idx < len(ids) and ids[idx] else None
-                            if (raw_id and str(raw_id) in self._done_ids) or (
+                            explicit = is_explicit_call_id(raw_id, name)
+                            if (explicit and str(raw_id) in self._done_ids) or (
                                 idx in self._done_pos
                             ):
                                 continue
-                            cid = raw_id or f"pos_{idx}"
+                            cid = effective_call_id(raw_id, name, idx)
                             if self.use_new and self.flow is not None:
                                 self.receive(
                                     SimpleNamespace(name=name, args=args, id=cid),
-                                    call_id=cid,
+                                    call_id=raw_id if explicit else None,
                                     call_pos=idx,
                                 )
                             elif name == SAY:

@@ -26,6 +26,18 @@ DELIVERY_STATES = frozenset(
 USING_CODEC_STUB = False
 
 
+def is_explicit_call_id(raw_id, tool_name: str) -> bool:
+    """Distinguish a real provider call ID from AstrBot Gemini's tool-name backfill."""
+    return bool(raw_id) and str(raw_id) != str(tool_name)
+
+
+def effective_call_id(raw_id, tool_name: str, call_pos: int) -> str:
+    """Return a stable per-call internal key without merging backfilled tool names."""
+    if is_explicit_call_id(raw_id, tool_name):
+        return str(raw_id)
+    return f"pos_{call_pos}"
+
+
 @dataclass
 class BubbleRecord:
     bubble_id: str
@@ -41,6 +53,7 @@ class BubbleRecord:
     offset_ms: int = 0
     start_ms: int | None = None
     sent_ms: int | None = None
+    call_pos: int | None = None
 
     def to_dict(self) -> dict:
         data = {
@@ -61,6 +74,8 @@ class BubbleRecord:
             data["start_ms"] = self.start_ms
         if self.sent_ms is not None:
             data["sent_ms"] = self.sent_ms
+        if self.call_pos is not None:
+            data["call_pos"] = self.call_pos
         return data
 
 
@@ -160,6 +175,7 @@ class ReplyFlow:
         offset_ms: int = 0,
         has_emotion: bool = False,
         mood_fn=None,
+        call_pos: int | None = None,
     ) -> tuple[bool, list[dict], object]:
         req_id = request_id or self.active_request_id or "req_1"
         ck = str(call_key)
@@ -206,6 +222,7 @@ class ReplyFlow:
                 status="queued",
                 received_ms=received_ms,
                 offset_ms=offset_ms,
+                call_pos=call_pos,
             )
             row = rec.to_dict()
             self.bubbles.append(row)
@@ -218,17 +235,15 @@ class ReplyFlow:
             self.summary = ""
             self.comment = ""
 
-        # Closing pair is accepted only when BOTH non-empty closed top-level
-        # <summary> and <comment> appear in the same complete call and no real
-        # tool call has already taken priority in this request.
-        # Individual non-empty <summary>/<comment> are preserved per v1.1 rule #6
-        # without ever stitching two separate calls into has_closing_pair=True.
+        # Closing pair is atomic: a late single annotation must NOT half-overwrite
+        # an already-established complete closing pair. Only a new body, real tool,
+        # or another complete closing pair may change it.
         if parsed.has_closing_pair and not self.real_tool_pending:
             self.has_closing_pair = True
             self.closing_source_call = key
             self.summary = parsed.summary
             self.comment = parsed.comment
-        elif not self.real_tool_pending:
+        elif not self.real_tool_pending and not self.has_closing_pair:
             if parsed.summary:
                 self.summary = parsed.summary
             if parsed.comment:

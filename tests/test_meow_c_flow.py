@@ -484,5 +484,94 @@ class Fix2RegressionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("XYZ", repr((notes.get("summary"), notes.get("extras"))))
 
 
+class Fix3RegressionTests(unittest.IsolatedAsyncioTestCase):
+    def test_r1_r4_r5_effective_call_id_distinguishes_backfill(self):
+        from astrbot_plugin_tavern.reply_flow import (
+            effective_call_id,
+            is_explicit_call_id,
+        )
+
+        self.assertFalse(is_explicit_call_id(None, "lookup_book"))
+        self.assertFalse(is_explicit_call_id("", "lookup_book"))
+        self.assertFalse(is_explicit_call_id("lookup_book", "lookup_book"))
+        self.assertTrue(is_explicit_call_id("call_123", "lookup_book"))
+        self.assertEqual(effective_call_id("lookup_book", "lookup_book", 2), "pos_2")
+        self.assertEqual(effective_call_id("call_123", "lookup_book", 2), "call_123")
+
+    def test_r3_atomic_closing_pair_ignores_late_single_annotation(self):
+        flow = ReplyFlow()
+        req = flow.begin_request()
+        flow.complete_call(
+            "c1",
+            gc("<game>纸船</game><summary>第一份摘要</summary><comment>第一份留言</comment>"),
+            request_id=req,
+        )
+        # Late summary-only call must NOT half-overwrite the established closing pair.
+        flow.complete_call("c2", gc("<summary>另一份摘要</summary>"), request_id=req)
+        # Late comment-only call must NOT half-overwrite either.
+        flow.complete_call("c3", gc("<comment>另一份留言</comment>"), request_id=req)
+        for r in flow.bubbles:
+            r["status"] = "sent"
+        res = flow.result()
+        self.assertTrue(res.has_closing_pair)
+        self.assertEqual(res.summary, "第一份摘要")
+        self.assertEqual(res.comment, "第一份留言")
+        # A second complete closing pair DOES replace atomically.
+        flow.complete_call(
+            "c4",
+            gc("<summary>第二份摘要</summary><comment>第二份留言</comment>"),
+            request_id=req,
+        )
+        res2 = flow.result()
+        self.assertTrue(res2.has_closing_pair)
+        self.assertEqual((res2.summary, res2.comment), ("第二份摘要", "第二份留言"))
+
+    def test_r4_pure_real_tool_batch_dedups_only_explicit_duplicate_ids(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        t = Turn({}, "s", {"name": "tester"}, [], "c", None)
+        t.structured = True
+        # Explicit duplicate ID -> deduplicated to 1.
+        r_dup = LLMResponse(
+            "tool",
+            tools_call_name=["lookup_book", "lookup_book"],
+            tools_call_ids=["same", "same"],
+            tools_call_args=[{"book": "A"}, {"book": "A"}],
+        )
+        b.complete(t, r_dup, can_retry=False)
+        self.assertEqual(r_dup.tools_call_ids, ["same"])
+        # Backfilled tool-name IDs -> NEVER deduplicated!
+        r_backfill = LLMResponse(
+            "tool",
+            tools_call_name=["lookup_book", "lookup_book"],
+            tools_call_ids=["lookup_book", "lookup_book"],
+            tools_call_args=[{"book": "A"}, {"book": "B"}],
+        )
+        b.complete(t, r_backfill, can_retry=False)
+        self.assertEqual(r_backfill.tools_call_args, [{"book": "A"}, {"book": "B"}])
+
+    def test_r5_host_path_no_id_multiple_replies_and_closing_pair(self):
+        b = Bridge()
+        self.addCleanup(b.close)
+        t = Turn({"history_clean": "轻度"}, "s", {"name": "tester"}, [], "c", None)
+        b.preset.project(t, [{"role": "user", "content": "hi"}], True)
+        # Simulate Gemini adapter backfilling tool name as ID for all 3 calls.
+        r = LLMResponse(
+            "tool",
+            tools_call_name=[REPLY_TOOL, REPLY_TOOL, REPLY_TOOL],
+            tools_call_ids=[REPLY_TOOL, REPLY_TOOL, REPLY_TOOL],
+            tools_call_args=[
+                gc("<game>第一句</game>"),
+                gc("<game>第二句</game>"),
+                gc("<summary>两条已经说完</summary><comment>两条留言</comment>"),
+            ],
+        )
+        b.complete(t, r, can_retry=False)
+        self.assertEqual(r.completion_text, "第一句\n第二句")
+        f = t.reply_flow.result()
+        self.assertTrue(f.has_closing_pair)
+        self.assertEqual((f.summary, f.comment), ("两条已经说完", "两条留言"))
+
+
 if __name__ == "__main__":
     unittest.main()
